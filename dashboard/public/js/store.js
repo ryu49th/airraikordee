@@ -15,6 +15,10 @@ export async function firebaseStore(config) {
   const app = initializeApp(config);
   const auth = A.getAuth(app);
   const db = D.getDatabase(app);
+  if (config.emulator) {
+    A.connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });
+    D.connectDatabaseEmulator(db, "127.0.0.1", 9000);
+  }
   const r = (path) => D.ref(db, path);
 
   return {

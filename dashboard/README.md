@@ -82,6 +82,10 @@ Blaze plan needed):
 **Test:** `node --test test/*.test.mjs` (pure parts), and `emulator/` (the three functions against the Firebase
 emulators with a local stand-in for LINE and Gemini; needs Java 21).
 
+**End to end with the simulators:** `cd emulator && npm run e2e` runs sim_node1/sim_node2, decision, health, uploader
+and config_listener against the emulators and watches the page in Chrome. It needs an MQTT broker (`MQTT_PORT`,
+default 11884), a Python with `gateway/requirements.txt` (`PY=`), and `MINUTES=12` to reach the 10-minute PM alert.
+
 ## Not here yet
 
 - **Database rules**: they live in Farn's card AIR-49 and must match what is published, so this folder has
