@@ -474,10 +474,6 @@ interface Config {
 
 ### Notification channels
 
-The `line` channel has no secret under `deviceSecrets`: the owner links their LINE account with `users/(uid)/linkcode`,
-the bot deletes the code when it is used, and `config.notify.line.enabled` turns its alerts on or off. LINE alerts are
-sent by a Cloud Function when a new `alerts/{key}` appears, so they do not depend on the gateway's own notifier.
-
 Each channel (a name such as `discord`) has two parts, so a new channel needs no new paths:
 
 | Part | Path | Written by | Read by |
@@ -506,6 +502,10 @@ interface NotifyChannel {
 Owner flow on the dashboard (Settings, notifications): paste the webhook URL, Save (writes `deviceSecrets/(deviceId)/discord`, then `config.notify.discord` with `enabled`, `set_ts`, `hint`), Send test (`ui_cmd` `test_notify`), Remove (deletes the secret, sets `enabled: false`). The dashboard never shows the full URL after saving.
 
 `deviceSecrets/(deviceId)/discord` is a string that starts with `https://discord.com/api/webhooks/`. The uploader falls back to `DISCORD_WEBHOOK_URL` in the Jetson `.env` when no secret exists (bench and development).
+
+The `line` channel has no secret under `deviceSecrets`: the owner links their LINE account with `users/(uid)/linkcode`,
+the bot deletes the code when it is used, and `config.notify.line.enabled` turns its alerts on or off. LINE alerts are
+sent by a Cloud Function when a new `alerts/{key}` appears, so they do not depend on the gateway's own notifier.
 
 **`ui_cmd/{push_id}`**: the uploader handles it, then **deletes** it (an unknown `cmd` is deleted without effect). The dashboard treats "gone" as "received".
 ```ts
