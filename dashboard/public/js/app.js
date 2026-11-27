@@ -164,12 +164,31 @@ function subscribeHistory() {
   if (ui.historyUnsub) ui.historyUnsub();
   ui.data.history = null;
   renderHistory();
-  ui.historyUnsub = ui.store.listenLast(
-    "devices/" + ui.deviceId + "/history/node1",
-    L.HISTORY_LIMITS[ui.range],
-    (v) => { ui.data.history = v; renderHistory(); },
+  listenHistory(L.HISTORY_SERIES[ui.range], L.HISTORY_LIMITS[ui.range]);
+}
+
+function listenHistory(series, limit) {
+  ui.historyLimit = limit;
+  let off = null;
+  let dropped = false;
+  off = ui.store.listenLast(
+    "devices/" + ui.deviceId + "/history/" + series,
+    limit,
+    (v) => {
+      if (dropped) return;
+      if (v === null && series !== L.HISTORY_FALLBACK.series) {
+        dropped = true;
+        if (off) off();
+        listenHistory(L.HISTORY_FALLBACK.series, L.HISTORY_FALLBACK.limit);
+        return;
+      }
+      ui.data.history = v || {};
+      renderHistory();
+    },
     onListenError,
   );
+  if (dropped) off();
+  else ui.historyUnsub = off;
 }
 
 function onListenError(e) {
@@ -366,9 +385,10 @@ function renderHistory() {
       dl.appendChild(d);
     }
   }
-  const expected = L.HISTORY_LIMITS[ui.range];
+  const expected = ui.historyLimit;
+  const unit = expected === 672 ? " ช่วง (ช่วงละ 15 นาที)" : " นาที";
   setText("history-note", all.length < expected * 0.9
-    ? "มีข้อมูล " + all.length + " จาก " + expected + " นาที (ช่วงที่เครื่องปิดหรือเน็ตหลุดจะเว้นว่าง)"
+    ? "มีข้อมูล " + all.length + " จาก " + expected + unit + " ช่วงที่เครื่องปิดหรือเน็ตหลุดจะเว้นว่าง"
     : "");
 }
 

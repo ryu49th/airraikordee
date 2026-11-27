@@ -34,7 +34,7 @@ rules only let a signed-in owner read a unit (E5).
 | Tab | Reads | Writes |
 |---|---|---|
 | ภาพรวม (AIR-50, 54) | `telemetry/node1/latest`, `env/latest`, `state`, `cause/latest`, `telemetry/node2/latest` | `feedback/{push}` = `{cause_ts, correct, true_cause}` |
-| ประวัติ (AIR-51) | `history/node1` with `limitToLast(60 / 1440 / 10080)` | |
+| ประวัติ (AIR-51) | 1 h / 24 h: `history/node1` `limitToLast(60 / 1440)`; 7 d: `history/node1_m15` `limitToLast(672)`, or `history/node1` `limitToLast(10080)` while the unit has no 15-minute rows | |
 | ที่ชาร์จ (AIR-53) | `telemetry/node2/latest` | |
 | แจ้งเตือน (AIR-55) | `alerts`, last 50 | |
 | สถานะระบบ (AIR-56) | `health`, `config.filter_reset_ts` | |
@@ -59,8 +59,6 @@ Tests: `node --test dashboard/test/*.test.mjs` (Node 18+).
   no `database.rules.json` yet. Add it here once Farn publishes them.
 - **Uploader side**: the gateway `uploader.py` (branch `gateway/bridge-uploader`) does not yet read `config`
   or `feedback`, and writes `state.alerts` as type strings; the dashboard accepts both strings and objects.
-- **7 days**: `limitToLast(10080)` downloads ~10k rows. If it is slow, add the hourly history the contract
-  mentions and point the 7-day view at it.
 - LINE linking (A-09…A-12).
 - Saving the Discord webhook from the web (`deviceSecrets`, protocol.md): the webhook lives in the Jetson `.env` for now.
 

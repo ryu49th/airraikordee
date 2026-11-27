@@ -2,7 +2,9 @@
 // Field names follow the Firebase data contract (Farn, 13 Nov 2026).
 
 export const STALE_S = 90;            // the unit counts as offline when its data is older than this
-export const HISTORY_LIMITS = { "1h": 60, "24h": 1440, "7d": 10080 };   // rows of history/node1 (1 per minute)
+export const HISTORY_LIMITS = { "1h": 60, "24h": 1440, "7d": 672 };
+export const HISTORY_SERIES = { "1h": "node1", "24h": "node1", "7d": "node1_m15" };
+export const HISTORY_FALLBACK = { series: "node1", limit: 10080 };   // while a unit has no 15-minute rows yet
 export const MAX_CHART_POINTS = 600;
 
 // Thai PM2.5 bands (Pollution Control Department, µg/m³).

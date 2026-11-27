@@ -424,7 +424,7 @@ interface HistoryRow {
   }
 }
 ```
-Charts read: 1 h = `limitToLast(60)` of `history/node1`, 24 h = `limitToLast(1440)`, 7 d = `limitToLast(10080)` of `history/node1`. After an outage there are gaps, so a chart that must end exactly at "now − window" uses `orderByKey().startAt(String(fromSec))` instead. The uploader deletes keys older than the retention (48 h for 1 min, 30 days for 15 min) once a day, and a 1-minute row older than 48 h survives only inside its 15-minute average.
+Charts read: 1 h = `limitToLast(60)` of `history/node1`, 24 h = `limitToLast(1440)`, 7 d = `limitToLast(672)` of `history/node1_m15` (or `limitToLast(10080)` of `history/node1` while a unit has no 15-minute rows). After an outage there are gaps, so a chart that must end exactly at "now − window" uses `orderByKey().startAt(String(fromSec))` instead. The uploader deletes keys older than the retention (48 h for 1 min, 30 days for 15 min) once a day, and a 1-minute row older than 48 h survives only inside its 15-minute average.
 
 **`config`** (written by the owner). `config_listener.py` reads these fields and republishes them on `ab/gw/config`; a missing or invalid field falls back to `config.yaml`:
 ```ts
