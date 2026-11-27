@@ -1,0 +1,179 @@
+// Run: cd dashboard/functions && npm ci && cd ../emulator && npm install && npm test   (needs Java 21)
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import http from "node:http";
+import { readFile } from "node:fs/promises";
+import { SECRET, FAKE_PORT } from "./fake-env.mjs";
+const EMU_PASS = ["emulator", "only", "pw"].join("-");
+
+const NS = "demo-ab";
+const DB = "http://127.0.0.1:9000";
+const AUTH = "http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:";
+const FN = "http://127.0.0.1:5001/demo-ab/asia-southeast1/";
+const DEV = "airraikordee-01";
+
+const replies = [], pushes = [], prompts = [];
+const fake = http.createServer((req, res) => {
+  let body = "";
+  req.on("data", (c) => (body += c));
+  req.on("end", () => {
+    const send = (status, obj) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(obj)); };
+    if (req.url === "/v2/bot/message/reply") { replies.push(JSON.parse(body)); return send(200, {}); }
+    if (req.url === "/v2/bot/message/push") { pushes.push(JSON.parse(body)); return send(200, {}); }
+    if (req.url === "/oauth2/v2.1/verify") {
+      const m = (new URLSearchParams(body).get("id_token") || "").match(/^good-(.+)$/);
+      return m ? send(200, { sub: m[1] }) : send(400, { error: "invalid" });
+    }
+    if (req.url.includes(":generateContent")) {
+      prompts.push(JSON.parse(body).contents[0].parts[0].text);
+      return send(200, { candidates: [{ content: { parts: [{ text: "ตอนนี้ฝุ่นไม่เยอะ" }] } }] });
+    }
+    send(404, {});
+  });
+});
+
+const json = async (url, opts = {}) => {
+  const r = await fetch(url, opts);
+  const text = await r.text();
+  let body = text;
+  try { body = JSON.parse(text); } catch { /* plain text */ }
+  return { status: r.status, body };
+};
+// database REST: token "owner" = admin (bypasses rules), otherwise a user's ID token
+const db = (method, path, value, token = "owner") => {
+  const url = `${DB}/${path}.json?ns=${NS}` + (token === "owner" ? "" : "&auth=" + token);
+  return json(url, { method, headers: token === "owner" ? { Authorization: "Bearer owner" } : {}, body: value === undefined ? undefined : JSON.stringify(value) });
+};
+const account = async (email) => {
+  const r = await json(AUTH + "signUp?key=fake", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, password: EMU_PASS, returnSecureToken: true }) });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  return r.body;
+};
+
+async function webhook(text, userId = "U1", { type = "user", secret = SECRET, kind = "message" } = {}) {
+  const ev = { type: kind, replyToken: "rt", source: { type, userId }, message: { type: "text", text } };
+  const body = JSON.stringify({ events: [ev] });
+  const before = replies.length;
+  const r = await fetch(FN + "lineWebhook", { method: "POST", body, headers: { "Content-Type": "application/json", "x-line-signature": crypto.createHmac("sha256", secret).update(body).digest("base64") } });
+  return { status: r.status, text: replies.slice(before).map((x) => x.messages[0].text).join("\n") };
+}
+const login = (idToken) => json(FN + "lineLogin", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ idToken }) });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function waitPush(n, ms = 15000) {
+  for (let t = 0; t < ms && pushes.length < n; t += 200) await sleep(200);
+  return pushes.length;
+}
+const step = async (name, fn) => { await fn(); console.log("ok -", name); };
+
+await new Promise((r) => fake.listen(FAKE_PORT, "127.0.0.1", r));
+try {
+  const now = Math.floor(Date.now() / 1000);
+  const rules = await readFile(new URL("../database.rules.json", import.meta.url), "utf8");
+  assert.equal((await json(`${DB}/.settings/rules.json?ns=${NS}`, { method: "PUT", headers: { Authorization: "Bearer owner" }, body: rules })).status, 200);
+  await db("PUT", "", null);
+
+  const owner = await account(`owner-${now}@example.com`);
+  const device = await account(`device-${DEV}@devices.airraikordee.example`).catch(async () => {
+    const r = await json(AUTH + "signInWithPassword?key=fake", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: `device-${DEV}@devices.airraikordee.example`, password: EMU_PASS, returnSecureToken: true }) });
+    return r.body;
+  });
+  const uid = owner.localId;
+
+  await step("owner claims the unit and the device writes data (real rules)", async () => {
+    await db("PUT", "claims/AB12-CD34", { deviceId: DEV, used: false });
+    assert.equal((await db("PUT", `users/${uid}/devices/${DEV}`, { code: "AB12-CD34" }, owner.idToken)).status, 200);
+    assert.equal((await db("PATCH", "claims/AB12-CD34", { used: true }, owner.idToken)).status, 200);
+    const t = device.idToken;
+    assert.equal((await db("PUT", `devices/${DEV}/telemetry/node1/latest`, { ts: now, pm25_corrected: 21.4, fan_pct: 25 }, t)).status, 200);
+    assert.equal((await db("PUT", `devices/${DEV}/cause/latest`, { ts: now, cause: "cooking", confidence: 0.74, source: "rules", advice_th: "เปิดพัดลมดูดควัน" }, t)).status, 200);
+  });
+
+  await step("a wrong signature is refused; groups are ignored", async () => {
+    assert.equal((await webhook("ข้อมูล", "U1", { secret: "wrong" })).status, 401);
+    assert.equal((await webhook("ข้อมูล", "U1", { type: "group" })).text, "");
+  });
+
+  await step("before linking, every command explains how to link", async () => {
+    for (const t of ["ข้อมูล", "พัดลม 100", "ห้องฝุ่นเยอะไหม"]) assert.match((await webhook(t)).text, /เชื่อมบัญชีก่อน/);
+    assert.equal((await db("GET", `devices/${DEV}/config`)).body, null);
+  });
+
+  await step("the dashboard code links once", async () => {
+    assert.equal((await db("PUT", `users/${uid}/linkcode`, "K7Q2M9XR", owner.idToken)).status, 200);
+    assert.match((await webhook("เชื่อม ZZZZZZZZ")).text, /ใช้ไม่ได้/);
+    assert.match((await webhook("เชื่อม k7q2-m9xr")).text, /เชื่อมเรียบร้อย/);
+    assert.equal((await db("GET", `users/${uid}/linkcode`)).body, null);
+    assert.equal((await db("GET", "lineLinks/U1")).body.uid, uid);
+    assert.equal((await db("GET", `devices/${DEV}/config/notify/line`)).body.enabled, true);
+    assert.match((await webhook("เชื่อม K7Q2M9XR", "U2")).text, /ใช้ไม่ได้/);
+  });
+
+  await step("clients cannot read or write the link records", async () => {
+    for (const p of ["lineLinks/U1", `users/${uid}/line`]) {
+      assert.equal((await db("GET", p, undefined, owner.idToken)).status, 401, p);
+      assert.equal((await db("PUT", p, { uid: "x" }, owner.idToken)).status, 401, p);
+    }
+  });
+
+  await step("status, cause, fan and AI answers", async () => {
+    assert.match((await webhook("ข้อมูล")).text, /PM2\.5 21/);
+    assert.match((await webhook("สาเหตุ")).text, /ทำอาหาร/);
+    assert.match((await webhook("พัดลม 60")).text, /60%/);
+    let c = (await db("GET", `devices/${DEV}/config`, undefined, owner.idToken)).body;
+    assert.deepEqual([c.fan_mode, c.manual_fan_pct, c.updated_by], ["manual", 60, uid]);
+    await webhook("พัดลม ออโต้");
+    c = (await db("GET", `devices/${DEV}/config`)).body;
+    assert.deepEqual([c.fan_mode, c.manual_fan_pct], ["auto", undefined]);
+    assert.equal((await webhook("ห้องฝุ่นเยอะไหม")).text, "ตอนนี้ฝุ่นไม่เยอะ");
+    assert.match(prompts.at(-1), /PM2\.5 21[\s\S]*ทำอาหาร[\s\S]*ห้องฝุ่นเยอะไหม/);
+    assert.match((await webhook("แดชบอร์ด")).text, /liff\.line\.me\/1234567890-test/);
+  });
+
+  const alert = (key, extra) => db("PUT", `devices/${DEV}/alerts/${key}`, { ts: Math.floor(Date.now() / 1000), type: "pm_high", level: "warn", title: "PM2.5 สูง", text: "PM2.5 68 µg/m³ เกิน 10 นาที", ...extra }, device.idToken);
+
+  await step("a new alert from the device reaches the linked chat once", async () => {
+    assert.equal((await alert("1000000000000001")).status, 200);
+    assert.equal(await waitPush(1), 1);
+    assert.equal(pushes[0].to, "U1");
+    assert.match(pushes[0].messages[0].text, /\[เตือน\] PM2\.5 สูง\nPM2\.5 68[\s\S]*ควรทำ:/);
+    await alert("1000000000000001");
+    await alert("1000000000000002", { ts: now - 3600 });
+    await sleep(4000);
+    assert.equal(pushes.length, 1);
+  });
+
+  await step("the owner can switch LINE alerts off", async () => {
+    assert.equal((await db("PATCH", `devices/${DEV}/config/notify/line`, { enabled: false, set_ts: now }, owner.idToken)).status, 200);
+    await alert("1000000000000003");
+    await sleep(4000);
+    assert.equal(pushes.length, 1);
+    await db("PATCH", `devices/${DEV}/config/notify/line`, { enabled: true }, owner.idToken);
+  });
+
+  await step("LIFF sign-in returns a token for the owner's own account", async () => {
+    assert.equal((await login("bad")).status, 401);
+    assert.equal((await login("good-U9")).status, 403);
+    const r = await login("good-U1");
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.deviceId, DEV);
+    const s = await json(AUTH + "signInWithCustomToken?key=fake", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: r.body.token, returnSecureToken: true }) });
+    assert.equal(s.status, 200);
+    assert.equal((await db("GET", `devices/${DEV}/telemetry/node1/latest`, undefined, s.body.idToken)).status, 200);
+  });
+
+  await step("unlink stops alerts and sign-in", async () => {
+    assert.match((await webhook("ยกเลิก")).text, /เลิกเชื่อมแล้ว/);
+    assert.equal((await db("GET", "lineLinks/U1")).body, null);
+    await alert("1000000000000004");
+    await sleep(4000);
+    assert.equal(pushes.length, 1);
+    assert.equal((await login("good-U1")).status, 403);
+  });
+
+  console.log("ALL PASSED");
+} catch (e) {
+  console.error("FAILED:", e);
+  process.exitCode = 1;
+} finally {
+  fake.close();
+}

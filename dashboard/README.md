@@ -26,8 +26,9 @@ then claim a unit with the code on its sticker.
 the page signs in by itself. Use a throwaway test account. Login cannot be removed for real: the database
 rules only let a signed-in owner read a unit (E5).
 
-**Deploy (DB-12):** `npm i -g firebase-tools`, `firebase login`, then from `dashboard/`:
-`firebase deploy --only hosting --project airraikordee`. Make sure `public/config.js` exists first.
+**Deploy (DB-12):** `npm i -g firebase-tools`, `firebase login`, make sure `public/config.js` exists, then from
+`dashboard/`: `firebase deploy --only hosting --project airraikordee` (page only). The LINE functions are deployed
+separately, see LINE below.
 
 ## Screens
 
@@ -53,13 +54,40 @@ in the contract).
 
 Tests: `node --test dashboard/test/*.test.mjs` (Node 18+).
 
+## LINE
+
+One LINE Official Account is the user's front door. `functions/` holds three Cloud Functions (asia-southeast1,
+Blaze plan needed):
+
+| Function | Trigger | What it does |
+|---|---|---|
+| `lineWebhook` | HTTPS, signed by LINE | `เชื่อม <code>`, `ข้อมูล`, `สาเหตุ`, `พัดลม 60` / `พัดลม ออโต้`, `แดชบอร์ด`, `ยกเลิก`; other text goes to a free-tier LLM (Gemini), 15 questions a day per user |
+| `lineAlert` | new `devices/{id}/alerts/{key}` | pushes the alert with Thai advice to every linked owner of the unit; records older than 15 minutes are not pushed; `config.notify.line.enabled = false` turns it off |
+| `lineLogin` | HTTPS from the LIFF page | checks the LINE ID token and returns a Firebase custom token for the linked account |
+
+**Linking:** the owner signs in on the dashboard, adds the unit, opens Settings > LINE and makes a code
+(`users/(uid)/linkcode`), then sends `เชื่อม <code>` in the chat. The bot uses the code once.
+
+**Setup:**
+1. LINE Developers: a Messaging API channel (auto-reply and greeting off) and, under the same provider, a LINE Login
+   channel with a LIFF app (size Full, scopes `profile openid`, endpoint = the Hosting URL).
+2. `functions/.env.airraikordee` (not secret): `LIFF_ID=...` and `LINE_LOGIN_CHANNEL_ID=...`
+3. `firebase functions:secrets:set LINE_CHANNEL_SECRET`, `LINE_CHANNEL_TOKEN`, `GEMINI_API_KEY`
+4. In `public/config.js` add `export const liff = {...}` (see `config.example.js`).
+5. `cd functions && npm ci`, then `firebase deploy --only functions,hosting --project airraikordee`
+6. Put the `lineWebhook` URL in the Messaging API channel and turn "Use webhook" on.
+7. The service account that runs `lineLogin` needs the role "Service Account Token Creator" (custom tokens).
+8. Rich menu: `LINE_CHANNEL_TOKEN=... LIFF_ID=... node line/richmenu.mjs`
+
+**Test:** `node --test test/*.test.mjs` (pure parts), and `emulator/` (the three functions against the Firebase
+emulators with a local stand-in for LINE and Gemini; needs Java 21).
+
 ## Not here yet
 
 - **Database rules**: they live in Farn's card AIR-49 and must match what is published, so this folder has
   no `database.rules.json` yet. Add it here once Farn publishes them.
 - **Uploader side**: the gateway `uploader.py` (branch `gateway/bridge-uploader`) does not yet read `config`
   or `feedback`, and writes `state.alerts` as type strings; the dashboard accepts both strings and objects.
-- LINE linking (A-09…A-12).
 - Saving the Discord webhook from the web (`deviceSecrets`, protocol.md): the webhook lives in the Jetson `.env` for now.
 
 ## Buttons that reach the unit (ui_cmd)

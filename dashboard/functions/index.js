@@ -9,6 +9,8 @@ const line = require("./line");
 
 initializeApp();
 const REGION = "asia-southeast1";   // same region as the database
+// a database trigger must be in the database's region; the local emulator database counts as us-central1
+const DB_REGION = process.env.FUNCTIONS_EMULATOR ? "us-central1" : REGION;
 const SECRET = defineSecret("LINE_CHANNEL_SECRET");
 const TOKEN = defineSecret("LINE_CHANNEL_TOKEN");
 const GEMINI_KEY = defineSecret("GEMINI_API_KEY");
@@ -138,7 +140,7 @@ exports.lineWebhook = onRequest({ secrets: [SECRET, TOKEN, GEMINI_KEY], region: 
   res.status(200).send("ok");
 });
 
-exports.lineAlert = onValueCreated({ ref: "/devices/{deviceId}/alerts/{key}", secrets: [TOKEN], region: REGION }, async (event) => {
+exports.lineAlert = onValueCreated({ ref: "/devices/{deviceId}/alerts/{key}", secrets: [TOKEN], region: DB_REGION }, async (event) => {
   const a = event.data.val();
   const { deviceId } = event.params;
   if (!a || typeof a.title !== "string" || !line.isFresh(a, Date.now() / 1000)) return;

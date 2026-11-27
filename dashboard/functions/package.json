@@ -2,10 +2,12 @@
   "name": "airraikordee-line",
   "private": true,
   "type": "commonjs",
-  "engines": { "node": "20" },
+  "engines": {
+    "node": "22"
+  },
   "main": "index.js",
   "dependencies": {
-    "firebase-admin": "^12.7.0",
-    "firebase-functions": "^6.1.0"
+    "firebase-admin": "^13.10.0",
+    "firebase-functions": "^7.4.0"
   }
 }
