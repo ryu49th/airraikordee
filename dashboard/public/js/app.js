@@ -136,7 +136,6 @@ function startDevice(id) {
   try { localStorage.setItem("deviceId", id); } catch (e) { /* storage blocked */ }
   ui.data = { node1: null, node2: null, env: null, state: null, cause: null, health: null, config: null, history: null };
   ui.configDirty = false;
-  resetLineCard();
   const base = "devices/" + id + "/";
   const on = (path, key, render) =>
     ui.unsub.push(ui.store.listen(base + path, (v) => { ui.data[key] = v; render(); }, onListenError));
@@ -154,6 +153,7 @@ function startDevice(id) {
 }
 
 function stopDevice() {
+  resetLineCard();
   for (const u of ui.unsub) if (typeof u === "function") u();
   ui.unsub = [];
   if (ui.historyUnsub) ui.historyUnsub();
