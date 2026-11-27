@@ -328,18 +328,21 @@ function renderAlerts(obj) {
   for (const a of items) list.appendChild(alertItem(a));
 }
 
-function onlineText(flag) {
-  return flag === true ? "● ออนไลน์" : flag === false ? "● ออฟไลน์" : "–";
-}
-
 function renderHealth() {
   const h = ui.data.health || {};
   const n1 = $("h-node1"), n2 = $("h-node2");
-  n1.textContent = onlineText(h.node1_online);
+  n1.textContent = L.onlineText(h.node1_online, h.node1_last_seen, nowS());
   n1.dataset.state = h.node1_online === false ? "bad" : h.node1_online ? "ok" : "";
-  n2.textContent = onlineText(h.node2_online);
+  n2.textContent = L.onlineText(h.node2_online, h.node2_last_seen, nowS());
   n2.dataset.state = h.node2_online === false ? "bad" : h.node2_online ? "ok" : "";
   setText("h-cpu", L.fmt(h.cpu_temp_c, 0, "°C"));
+  setText("h-ram", L.isNum(h.ram_pct) ? h.ram_pct + "%" : "–");
+  const full = L.isNum(h.disk_pct) && h.disk_pct > L.DISK_WARN_PCT;
+  setText("h-disk", L.isNum(h.disk_pct) ? h.disk_pct + "%" + (full ? " · ใกล้เต็ม" : "") : "–");
+  $("h-disk").dataset.state = full ? "bad" : "";
+  const filter = L.filterState(h.fan_rpm_ratio);
+  setText("h-filter-state", filter.text);
+  $("h-filter-state").dataset.state = filter.state;
   setText("h-pending", L.isNum(h.pending_rows) ? h.pending_rows + " แถว" : "–");
   setText("h-upload", L.ageText(h.last_upload_ts, nowS()));
   setText("h-filter", L.fmt(h.filter_hours, 0, "ชั่วโมง"));
@@ -497,7 +500,7 @@ function refreshAges() {
   } else if (banner.textContent.startsWith("ไม่ได้รับ") || banner.textContent.startsWith("ยังไม่มี")) {
     banner.hidden = true;
   }
-  if (ui.data.health) setText("h-upload", L.ageText(ui.data.health.last_upload_ts, now));
+  if (ui.data.health) renderHealth();
 }
 
 // ------------------------------------------------------------ tabs

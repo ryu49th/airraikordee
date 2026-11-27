@@ -225,3 +225,20 @@ export const LINK_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";   // 32 charact
 export function newLinkCode(random = (n) => crypto.getRandomValues(new Uint8Array(n))) {
   return Array.from(random(8), (b) => LINK_ALPHABET[b % 32]).join("");
 }
+
+export const DISK_WARN_PCT = 85;
+export const FILTER_CLOGGED_RATIO = 0.7;   // fan_rpm_ratio below this = the filter is clogging
+
+export function onlineText(flag, lastSeen, nowS) {
+  if (flag === true) return "● ออนไลน์";
+  if (flag !== false) return "–";
+  const age = ageSeconds(lastSeen, nowS);
+  if (age === null) return "● ออฟไลน์";
+  return "● ออฟไลน์มา " + (age < 60 ? Math.floor(age) + " วินาที" : age < 3600 ? Math.floor(age / 60) + " นาที" : Math.floor(age / 3600) + " ชั่วโมง");
+}
+
+export function filterState(ratio) {
+  if (!isNum(ratio)) return { text: "–", state: "" };
+  const pct = Math.round(ratio * 100) + "% ของไส้ใหม่";
+  return ratio < FILTER_CLOGGED_RATIO ? { text: "เริ่มตัน · " + pct, state: "bad" } : { text: "ปกติ · " + pct, state: "ok" };
+}
