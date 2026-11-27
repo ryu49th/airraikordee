@@ -2,6 +2,7 @@ import * as L from "./logic.js";
 import { firebaseStore, demoStore } from "./store.js";
 import { demoSeed, startDemo } from "./demo.js";
 import { renderChart } from "./chart.js";
+import { inLine, liffToken } from "./liff.js";
 
 const $ = (id) => document.getElementById(id);
 const nowS = () => Math.floor(Date.now() / 1000);
@@ -27,6 +28,7 @@ async function boot() {
     try {
       const mod = await import("../config.js");
       config = mod.firebaseConfig;
+      ui.liff = mod.liff && mod.liff.id && mod.liff.loginUrl ? mod.liff : null;
       ui.devLogin = mod.devLogin && mod.devLogin.email && mod.devLogin.password ? mod.devLogin : null;
     } catch (e) {
       config = null;   // no config.js yet -> demo mode
@@ -68,6 +70,19 @@ async function onAuth(user) {
       return;   // onAuth runs again with the user
     } catch (err) {
       setText("login-error", "เข้าสู่ระบบอัตโนมัติไม่ได้: " + errorText(err));
+    }
+  }
+  if (!user && ui.liff && !ui.liffTried && inLine()) {
+    ui.liffTried = true;
+    show("loading");
+    $("loading").textContent = "กำลังเข้าสู่ระบบด้วย LINE…";
+    try {
+      const r = await liffToken(ui.liff);
+      if (!r) return;
+      await ui.store.signInWithToken(r.token);
+      return;   // onAuth runs again with the user
+    } catch (err) {
+      setText("login-error", errorText(err));
     }
   }
   if (!user) {
@@ -121,6 +136,7 @@ function startDevice(id) {
   try { localStorage.setItem("deviceId", id); } catch (e) { /* storage blocked */ }
   ui.data = { node1: null, node2: null, env: null, state: null, cause: null, health: null, config: null, history: null };
   ui.configDirty = false;
+  resetLineCard();
   const base = "devices/" + id + "/";
   const on = (path, key, render) =>
     ui.unsub.push(ui.store.listen(base + path, (v) => { ui.data[key] = v; render(); }, onListenError));
@@ -131,7 +147,7 @@ function startDevice(id) {
   on("cause/latest", "cause", renderCause);
   on("telemetry/node2/latest", "node2", () => { renderCharge(); renderOverview(); });
   on("health", "health", renderHealth);
-  on("config", "config", () => { renderConfig(); renderHistory(); renderHealth(); });
+  on("config", "config", () => { renderConfig(); renderHistory(); renderHealth(); renderLineAlerts(); });
   ui.unsub.push(ui.store.listenLast(base + "alerts", 50, renderAlerts, onListenError));
   subscribeHistory();
   show("dash");
@@ -369,6 +385,70 @@ function renderConfig() {
   syncManualFan();
 }
 
+
+let lineCodeOff = null;
+
+function resetLineCard() {
+  if (lineCodeOff) lineCodeOff();
+  lineCodeOff = null;
+  $("line-code-box").hidden = true;
+  setText("line-status", "");
+}
+
+function renderLineAlerts() {
+  const n = ui.data.config && ui.data.config.notify && ui.data.config.notify.line;
+  $("line-alerts-row").hidden = !n;
+  $("line-alerts").checked = Boolean(n && n.enabled);
+}
+
+async function makeLineCode(btn) {
+  resetLineCard();
+  const code = L.newLinkCode();
+  const path = "users/" + ui.user.uid + "/linkcode";
+  busy(btn, true);
+  try {
+    await ui.store.set(path, code);
+  } catch (err) {
+    setText("line-status", "สร้างรหัสไม่สำเร็จ: " + errorText(err));
+    busy(btn, false);
+    return;
+  }
+  busy(btn, false);
+  setText("line-code", "เชื่อม " + code);
+  $("line-code-box").hidden = false;
+  setText("line-status", "รอข้อความจาก LINE…");
+  let seen = false;
+  lineCodeOff = ui.store.listen(path, (v) => {
+    if (v === code) { seen = true; return; }
+    if (seen && v === null) {
+      resetLineCard();
+      setText("line-status", "เชื่อมกับ LINE แล้ว");
+    }
+  }, (err) => setText("line-status", "ติดตามสถานะไม่ได้: " + errorText(err)));
+}
+
+function wireLine() {
+  $("line-code-btn").addEventListener("click", (e) => makeLineCode(e.currentTarget));
+  $("line-copy").addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText($("line-code").textContent);
+      setText("line-status", "คัดลอกแล้ว วางในแชต LINE ได้เลย");
+    } catch (e) {
+      setText("line-status", "คัดลอกไม่ได้ กดค้างที่ข้อความเพื่อคัดลอก");
+    }
+  });
+  $("line-alerts").addEventListener("change", async (e) => {
+    const box = e.currentTarget;
+    try {
+      await ui.store.update("devices/" + ui.deviceId + "/config/notify/line", { enabled: box.checked, set_ts: nowS() });
+      setText("line-status", box.checked ? "เปิดแจ้งเตือนทาง LINE แล้ว" : "ปิดแจ้งเตือนทาง LINE แล้ว");
+    } catch (err) {
+      box.checked = !box.checked;
+      setText("line-status", "บันทึกไม่สำเร็จ: " + errorText(err));
+    }
+  });
+}
+
 function syncManualFan() {
   const f = $("config-form");
   const manual = f.querySelector("input[name=fan_mode]:checked")?.value === "manual";
@@ -436,6 +516,7 @@ function busy(btn, on) {
 }
 
 function wireStatic() {
+  wireLine();
   window.addEventListener("hashchange", () => { if (!$("tabs").hidden) showTab(); });
 
   const login = $("login-form");

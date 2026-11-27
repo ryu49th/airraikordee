@@ -218,3 +218,8 @@ export function uiCmdRecord(cmd, uid, nowS, channel) {
   if (cmd === "test_notify") rec.channel = channel || "discord";
   return rec;
 }
+
+export const LINK_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";   // 32 characters, so byte % 32 is unbiased
+export function newLinkCode(random = (n) => crypto.getRandomValues(new Uint8Array(n))) {
+  return Array.from(random(8), (b) => LINK_ALPHABET[b % 32]).join("");
+}

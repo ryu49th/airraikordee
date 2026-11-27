@@ -22,6 +22,7 @@ export async function firebaseStore(config) {
     onAuth: (cb) => A.onAuthStateChanged(auth, (u) => cb(u ? { uid: u.uid, email: u.email } : null)),
     signIn: (email, pw) => A.signInWithEmailAndPassword(auth, email, pw),
     signUp: (email, pw) => A.createUserWithEmailAndPassword(auth, email, pw),
+    signInWithToken: (token) => A.signInWithCustomToken(auth, token),
     signOut: () => A.signOut(auth),
     listen: (path, cb, onError) => D.onValue(r(path), (s) => cb(s.val()), onError),
     listenLast: (path, n, cb, onError) =>
@@ -102,6 +103,7 @@ export function demoStore(seed) {
     onAuth: (cb) => setTimeout(() => cb(user), 0),
     signIn: async () => user,
     signUp: async () => user,
+    signInWithToken: async () => user,
     signOut: async () => alert("โหมดตัวอย่าง: ไม่มีการออกจากระบบจริง"),
     listen: (path, cb) => add(path, cb, 0),
     listenLast: (path, n, cb) => add(path, cb, n),

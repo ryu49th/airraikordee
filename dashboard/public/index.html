@@ -249,6 +249,19 @@
       </article>
 
       <article class="card">
+        <h2>LINE</h2>
+        <p class="muted">เชื่อมบัญชีนี้กับ LINE เพื่อดูค่าฝุ่น สั่งพัดลม และรับแจ้งเตือนในแชต</p>
+        <button type="button" class="primary" id="line-code-btn">สร้างรหัสเชื่อม LINE</button>
+        <div id="line-code-box" hidden>
+          <p>ส่งข้อความนี้ในแชต LINE ของ AirRaiKorDee (ใช้ได้ครั้งเดียว)</p>
+          <p class="link-code" id="line-code"></p>
+          <button type="button" id="line-copy">คัดลอก</button>
+        </div>
+        <p id="line-status" class="small" role="status"></p>
+        <label class="inline" id="line-alerts-row" hidden><input type="checkbox" id="line-alerts"> รับแจ้งเตือนของเครื่องนี้ทาง LINE</label>
+      </article>
+
+      <article class="card">
         <h2>บัญชี</h2>
         <p class="muted" id="account-email"></p>
         <div class="row">

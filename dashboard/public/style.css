@@ -126,8 +126,13 @@ h2 { font-size: 16px; margin: 0 0 12px; color: var(--muted); font-weight: 600; }
 .row.between { justify-content: space-between; }
 form label { display: block; margin-bottom: 12px; font-size: 15px; }
 form label.inline { display: inline-flex; gap: 6px; margin-right: 16px; }
+label.inline { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; }
+label.inline[hidden] { display: none; }
+input[type=checkbox] { width: 22px; height: 22px; flex: none; accent-color: var(--accent); }
+#line-code-btn, #line-copy { min-height: 44px; }
+.link-code { font: 700 22px/1.4 ui-monospace, monospace; letter-spacing: .06em; margin: 4px 0 10px; user-select: all; overflow-wrap: anywhere; }
 input, select, button { font: inherit; color: inherit; }
-input:not([type=radio]):not([type=range]), select {
+input:not([type=radio]):not([type=range]):not([type=checkbox]), select {
   display: block; width: 100%; margin-top: 4px; padding: 9px 11px; border-radius: 10px;
   border: 1px solid var(--line); background: var(--bg);
 }
