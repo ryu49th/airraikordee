@@ -71,7 +71,7 @@ Blaze plan needed):
 **Setup:**
 1. LINE Developers: a Messaging API channel (auto-reply and greeting off) and, under the same provider, a LINE Login
    channel with a LIFF app (size Full, scopes `profile openid`, endpoint = the Hosting URL).
-2. `functions/.env.airraikordee` (not secret): `LIFF_ID=...` and `LINE_LOGIN_CHANNEL_ID=...`
+2. `functions/.env.airraikordee` (not secret, committed): `LIFF_ID` and `LINE_LOGIN_CHANNEL_ID`
 3. `firebase functions:secrets:set LINE_CHANNEL_SECRET`, `LINE_CHANNEL_TOKEN`, `GEMINI_API_KEY`
 4. In `public/config.js` add `export const liff = {...}` (see `config.example.js`).
 5. `cd functions && npm ci`, then `firebase deploy --only functions,hosting --project airraikordee`
