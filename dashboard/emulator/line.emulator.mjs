@@ -16,7 +16,7 @@ const replies = [], pushes = [], prompts = [], llmCalls = [], loadings = [];
 const fake = http.createServer((req, res) => {
   let body = "";
   req.on("data", (c) => (body += c));
-  req.on("end", () => {
+  req.on("end", async () => {
     const send = (status, obj) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(obj)); };
     if (req.url === "/v2/bot/message/reply") { replies.push(JSON.parse(body)); return send(200, {}); }
     if (req.url === "/v2/bot/message/push") { pushes.push(JSON.parse(body)); return send(200, {}); }
@@ -29,6 +29,7 @@ const fake = http.createServer((req, res) => {
       const sent = JSON.parse(body);
       prompts.push(sent.contents[0].parts[0].text);
       llmCalls.push({ url: req.url, config: sent.generationConfig });
+      if (prompts.at(-1).includes("ตอบช้า")) { await new Promise((r) => setTimeout(r, 9500)); return send(200, { candidates: [{ content: { parts: [{ text: "สายไปแล้ว" }] } }] }); }
       if (prompts.at(-1).includes("ตอบว่าง")) return send(200, { candidates: [{ finishReason: "MAX_TOKENS", content: { parts: [] } }] });
       return send(200, { candidates: [{ content: { parts: [{ text: "ตอนนี้ฝุ่นไม่เยอะ" }] } }] });
     }
@@ -54,8 +55,8 @@ const account = async (email) => {
   return r.body;
 };
 
-async function webhook(text, userId = "U1", { type = "user", secret = SECRET, kind = "message", eventId, redelivery = false } = {}) {
-  const ev = { type: kind, replyToken: "rt", source: { type, userId }, message: { type: "text", text } };
+async function webhook(text, userId = "U1", { type = "user", secret = SECRET, kind = "message", eventId, redelivery = false, msgType = "text" } = {}) {
+  const ev = { type: kind, replyToken: "rt", source: { type, userId }, message: msgType === "text" ? { type: "text", text } : { type: msgType } };
   if (eventId) Object.assign(ev, { webhookEventId: eventId, deliveryContext: { isRedelivery: redelivery } });
   const body = JSON.stringify({ events: [ev] });
   const before = replies.length;
@@ -115,8 +116,13 @@ try {
   });
 
   await step("clients cannot read or write the link records", async () => {
+    const mine = await db("GET", `users/${uid}/line`, undefined, owner.idToken);
+    assert.equal(mine.status, 200);
+    assert.equal(mine.body.userId, "U1");
+    const other = await account("someone-else@example.com");
+    assert.equal((await db("GET", `users/${uid}/line`, undefined, other.idToken)).status, 401);
     for (const p of ["lineLinks/U1", `users/${uid}/line`]) {
-      assert.equal((await db("GET", p, undefined, owner.idToken)).status, 401, p);
+      if (p.startsWith("lineLinks")) assert.equal((await db("GET", p, undefined, owner.idToken)).status, 401, p);
       assert.equal((await db("PUT", p, { uid: "x" }, owner.idToken)).status, 401, p);
     }
   });
@@ -197,11 +203,33 @@ try {
     assert.equal((await login("good-U1")).status, 403);
   });
 
+  await step("a slow AI answer times out after 8 s and the bot still answers", async () => {
+    await db("PUT", `users/${uid}/linkcode_ts`, Math.floor(Date.now() / 1000), owner.idToken);
+    await db("PUT", `users/${uid}/linkcode`, "H2J3K4LM", owner.idToken);
+    assert.match((await webhook("เชื่อม H2J3K4LM")).text, /เชื่อมเรียบร้อย/);
+    const t0 = Date.now();
+    const r = await webhook("ตอบช้า ทดสอบ");
+    assert.match(r.text, /AI ตอบไม่ได้/);
+    assert.ok(Date.now() - t0 < 9400, "answered before the fake model woke up");
+  });
+
+  await step("stickers: unlinked users get the how-to-link text, once per event", async () => {
+    assert.match((await webhook("", "U9", { msgType: "sticker", eventId: "EV-S1" })).text, /เชื่อมบัญชีก่อน/);
+    assert.equal((await webhook("", "U9", { msgType: "sticker", eventId: "EV-S1", redelivery: true })).text, "");
+    assert.match((await webhook("", "U1", { msgType: "sticker" })).text, /พิมพ์:/);
+  });
+
+  await step("lineLogin answers the dashboard origin", async () => {
+    const ask = (origin) => fetch(FN + "lineLogin", { method: "POST", headers: { "Content-Type": "application/json", Origin: origin }, body: JSON.stringify({ idToken: "bad" }) });
+    assert.equal((await ask("https://airraikordee.web.app")).headers.get("access-control-allow-origin"), "https://airraikordee.web.app");
+  });
+
   await step("an old code is refused, and a new link tells the old LINE account", async () => {
     await db("PUT", `users/${uid}/linkcode_ts`, now - 700, owner.idToken);
     await db("PUT", `users/${uid}/linkcode`, "M3N4P5QR", owner.idToken);
     assert.match((await webhook("เชื่อม M3N4P5QR", "U3")).text, /หมดอายุ/);
-    assert.equal((await db("GET", `users/${uid}/linkcode`)).body, null);
+    assert.equal((await db("GET", `users/${uid}/linkcode`)).body, "M3N4P5QR");   // left in place: only users/(uid)/line says "linked"
+    assert.equal((await db("GET", `users/${uid}/line`)).body.userId, "U1");
     assert.equal((await db("GET", "lineLinks/U3")).body, null);
     for (const [code, who] of [["W2X3Y4ZA", "U1"], ["B5C6D7EF", "U2"]]) {
       await db("PUT", `users/${uid}/linkcode_ts`, Math.floor(Date.now() / 1000), owner.idToken);

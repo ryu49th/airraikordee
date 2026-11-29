@@ -119,4 +119,25 @@ test("empty AI answer: no text, and the reason is readable for the log", () => {
   assert.equal(finishReason({}), undefined);
 });
 
-test("the web and bot use the same stale limit", () => { assert.equal(STALE_S, 90); });
+test("the web and bot use the same stale limit, and the bot really uses it", () => {
+  const bot = createRequire(import.meta.url)("../functions/line.js");
+  assert.equal(bot.STALE_S, STALE_S);
+  const snap = { n1: { ts: 1000, pm25: 20 } };
+  assert.match(formatStatus(snap, 1000 + STALE_S), /PM2\.5 20/);
+  assert.match(formatStatus(snap, 1000 + STALE_S + 1), /ออฟไลน์/);
+});
+
+test("LINE and Gemini base URLs: overrides only inside the emulator", () => {
+  const { apiBase } = createRequire(import.meta.url)("../functions/line.js");
+  const env = { LINE_API_BASE: "http://evil.example" };
+  assert.equal(apiBase(env, "LINE_API_BASE", "https://api.line.me"), "https://api.line.me");
+  assert.equal(apiBase({ ...env, FUNCTIONS_EMULATOR: "false" }, "LINE_API_BASE", "https://api.line.me"), "https://api.line.me");
+  assert.equal(apiBase({ ...env, FUNCTIONS_EMULATOR: "true" }, "LINE_API_BASE", "https://api.line.me"), "http://evil.example");
+  assert.equal(apiBase({ FUNCTIONS_EMULATOR: "true" }, "LINE_API_BASE", "https://api.line.me"), "https://api.line.me");
+});
+
+test("lineLogin CORS: exactly the project's hosting origins, never a wildcard", () => {
+  const { LOGIN_ORIGINS } = createRequire(import.meta.url)("../functions/line.js");
+  assert.deepEqual(LOGIN_ORIGINS, ["https://airraikordee.web.app", "https://airraikordee.firebaseapp.com"]);
+  assert.ok(LOGIN_ORIGINS.every((o) => /^https:\/\/[a-z0-9.-]+$/.test(o)));
+});

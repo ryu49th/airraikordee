@@ -185,9 +185,9 @@ Outside `devices/`:
 | `users/(uid)/devices/(deviceId)` | owner | `UserDevice`, proof the owner claimed the unit |
 | `claims/(code)` | admin, then owner sets `used` | `Claim`, one-time claim code |
 | `deviceSecrets/(deviceId)/(channel)` | owner (write only) | one secret string per notification channel, e.g. `discord`; read by the unit's own device account only |
-| `users/(uid)/linkcode`, `users/(uid)/linkcode_ts` | owner | one-time code the owner shows in the dashboard so the LINE bot can link the account (8 characters from `23456789ABCDEFGHJKLMNPQRSTUVWXYZ`), and the unix second it was made; the bot refuses a code older than 10 minutes; the owner reads and writes only their own |
-| `users/(uid)/line`, `lineLinks/(LINE userId)` | LINE bot (admin) | LINE account links: `users/(uid)/line = {userId, ts}`, `lineLinks/(LINE userId) = {uid, ts}`; clients cannot read or write them |
-| `lineEvents/(webhookEventId)` | LINE bot (admin) | unix second a LINE webhook event was handled, so a redelivered event is answered once; clients cannot read or write it |
+| `users/(uid)/linkcode`, `users/(uid)/linkcode_ts` | owner | one-time code the owner shows in the dashboard so the LINE bot can link the account (8 characters from `23456789ABCDEFGHJKLMNPQRSTUVWXYZ`), and the unix second it was made; the bot refuses a code older than 10 minutes; the owner reads and writes only their own; the bot never deletes an expired code, so the dashboard shows a countdown and decides "linked" from `users/(uid)/line` only |
+| `users/(uid)/line`, `lineLinks/(LINE userId)` | LINE bot (admin) | LINE account links: `users/(uid)/line = {userId, ts}`, `lineLinks/(LINE userId) = {uid, ts}`; only the bot writes them; the owner may read their own `users/(uid)/line` (to show "linked since"), nobody reads `lineLinks` |
+| `lineEvents/(yyyy-mm-dd)/(webhookEventId)` | LINE bot (admin) | unix second a LINE webhook event was handled, so a redelivered event is answered once; days older than 2 are removed; clients cannot read or write it |
 | `aiUse/(LINE userId)/(yyyy-mm-dd)` | LINE bot (admin) | count of AI questions that day (Bangkok date); clients cannot read or write it |
 
 ```ts

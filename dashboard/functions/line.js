@@ -8,6 +8,8 @@ const CHARGE_TH = { IDLE: "ไม่มีสาย", DOCKED: "เสียบ�
 // one-time code made by the dashboard (users/{uid}/linkcode): 8 characters without 0/O/1/I
 const LINK_RE = /^[2-9A-HJ-NP-Z]{8}$/;
 const ALERT_MAX_AGE_S = 15 * 60;
+const LOGIN_ORIGINS = ["https://airraikordee.web.app", "https://airraikordee.firebaseapp.com"];
+const STALE_S = 90;   // same limit as the dashboard (public/js/logic.js); a test keeps the two equal
 
 function verifySignature(rawBody, signature, channelSecret) {
   if (!signature || !channelSecret) return false;
@@ -77,6 +79,9 @@ function pmBand(pm) { return PM_BANDS.find(([max]) => pm <= max)[1]; }
 
 function codeFresh(madeAt, now, ttl) { return typeof madeAt === "number" && now - madeAt >= -60 && now - madeAt <= ttl; }
 
+// the LINE and Gemini base URLs may be replaced only inside the local emulator test, never in production
+function apiBase(env, name, fallback) { return env.FUNCTIONS_EMULATOR === "true" && env[name] ? env[name] : fallback; }
+
 function finishReason(resp) { return resp && resp.candidates && resp.candidates[0] && resp.candidates[0].finishReason; }
 
 function ago(ts, now) {
@@ -89,7 +94,7 @@ function ago(ts, now) {
 function formatStatus(snap, now) {
   const n1 = snap.n1;
   if (!n1 || typeof n1.ts !== "number") return "ยังไม่มีข้อมูลจากเครื่อง";
-  if (now - n1.ts > 90) return "เครื่องออฟไลน์ ข้อมูลล่าสุด " + ago(n1.ts, now);
+  if (now - n1.ts > STALE_S) return "เครื่องออฟไลน์ ข้อมูลล่าสุด " + ago(n1.ts, now);
   const pm = typeof n1.pm25_corrected === "number" ? n1.pm25_corrected : n1.pm25;
   // a faulty sensor sends a record without PM2.5: say so, never "0 = very good"
   const lines = [typeof pm === "number" ? `PM2.5 ${Math.round(pm)} µg/m³ (${pmBand(pm)})` : "ยังอ่านค่าฝุ่นไม่ได้ (เซนเซอร์ฝุ่นอาจมีปัญหา)"];
@@ -125,4 +130,4 @@ function isFresh(a, now) { return typeof a.ts !== "number" || now - a.ts <= ALER
 const HOW_TO_LINK = "เชื่อมบัญชีก่อน: เปิดแดชบอร์ด สมัครและเพิ่มเครื่อง แล้วไปที่ ตั้งค่า > LINE กดสร้างรหัส และพิมพ์ \"เชื่อม <รหัส>\" ที่แชตนี้";
 const HELP = "พิมพ์:\n• ข้อมูล\n• สาเหตุ\n• พัดลม 60 หรือ พัดลม ออโต้\n• แดชบอร์ด\n• ยกเลิก (เลิกเชื่อม)\nหรือถามเป็นประโยค เช่น \"ห้องฝุ่นเยอะไหม\"";
 
-module.exports = { buildPrompt, extractAnswer, verifySignature, parseCommand, formatStatus, formatCause, formatAlert, isFresh, fanConfig, pmBand, codeFresh, finishReason, HELP, HOW_TO_LINK, ADVICE_TH, LINK_RE };
+module.exports = { buildPrompt, extractAnswer, verifySignature, parseCommand, formatStatus, formatCause, formatAlert, isFresh, fanConfig, pmBand, codeFresh, finishReason, apiBase, STALE_S, LOGIN_ORIGINS, HELP, HOW_TO_LINK, ADVICE_TH, LINK_RE };

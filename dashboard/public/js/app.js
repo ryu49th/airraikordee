@@ -148,6 +148,9 @@ function startDevice(id) {
   on("health", "health", renderHealth);
   on("config", "config", () => { renderConfig(); renderHistory(); renderHealth(); renderLineAlerts(); });
   ui.unsub.push(ui.store.listenLast(base + "alerts", 50, renderAlerts, onListenError));
+  ui.line = null;
+  renderLineLink();
+  ui.unsub.push(ui.store.listen("users/" + ui.user.uid + "/line", (v) => { ui.line = v; renderLineLink(); }, onListenError));
   subscribeHistory();
   show("dash");
 }
@@ -409,13 +412,26 @@ function renderConfig() {
 }
 
 
-let lineCodeOff = null;
+let lineCodeTimer = null;
+const LINK_CODE_SECONDS = 10 * 60;   // the bot accepts a code for 10 minutes (functions/index.js)
 
 function resetLineCard() {
-  if (lineCodeOff) lineCodeOff();
-  lineCodeOff = null;
+  if (lineCodeTimer) clearInterval(lineCodeTimer);
+  lineCodeTimer = null;
+  ui.lineCodeMadeAt = null;
   $("line-code-box").hidden = true;
   setText("line-status", "");
+}
+
+function renderLineLink() {
+  const l = ui.line;
+  setText("line-linked", l && L.isNum(l.ts)
+    ? "เชื่อมกับ LINE แล้วเมื่อ " + new Date(l.ts * 1000).toLocaleString("th-TH", { timeZone: "Asia/Bangkok", dateStyle: "medium", timeStyle: "short" })
+    : "ยังไม่ได้เชื่อมกับ LINE");
+  if (ui.lineCodeMadeAt && l && L.isNum(l.ts) && l.ts >= ui.lineCodeMadeAt - 5) {
+    resetLineCard();
+    setText("line-status", "เชื่อมกับ LINE แล้ว");
+  }
 }
 
 function renderLineAlerts() {
@@ -427,10 +443,11 @@ function renderLineAlerts() {
 async function makeLineCode(btn) {
   resetLineCard();
   const code = L.newLinkCode();
+  const madeAt = nowS();
   const path = "users/" + ui.user.uid + "/linkcode";
   busy(btn, true);
   try {
-    await ui.store.set(path + "_ts", nowS());
+    await ui.store.set(path + "_ts", madeAt);
     await ui.store.set(path, code);
   } catch (err) {
     setText("line-status", "สร้างรหัสไม่สำเร็จ: " + errorText(err));
@@ -440,15 +457,18 @@ async function makeLineCode(btn) {
   busy(btn, false);
   setText("line-code", "เชื่อม " + code);
   $("line-code-box").hidden = false;
-  setText("line-status", "รอข้อความจาก LINE…");
-  let seen = false;
-  lineCodeOff = ui.store.listen(path, (v) => {
-    if (v === code) { seen = true; return; }
-    if (seen && v === null) {
+  ui.lineCodeMadeAt = madeAt;
+  const tick = () => {
+    const left = madeAt + LINK_CODE_SECONDS - nowS();
+    if (left <= 0) {
       resetLineCard();
-      setText("line-status", "เชื่อมกับ LINE แล้ว");
+      setText("line-status", "รหัสหมดอายุ สร้างรหัสใหม่ได้");
+      return;
     }
-  }, (err) => setText("line-status", "ติดตามสถานะไม่ได้: " + errorText(err)));
+    setText("line-status", "รอข้อความจาก LINE… ใช้ได้อีก " + Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0"));
+  };
+  tick();
+  lineCodeTimer = setInterval(tick, 1000);
 }
 
 function wireLine() {

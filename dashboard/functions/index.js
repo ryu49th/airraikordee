@@ -20,11 +20,9 @@ const LLM_MODEL = defineString("LLM_MODEL", { default: "gemini-2.5-flash" });   
 const AI_PER_DAY = 15;                                                  // per LINE user, keeps the free quota
 const AI_TIMEOUT_MS = 8000;                                             // LINE expects a fast webhook answer
 const LINK_CODE_TTL_S = 10 * 60;                                        // a dashboard link code works for 10 minutes
-const LOGIN_ORIGINS = ["https://airraikordee.web.app", "https://airraikordee.firebaseapp.com"];
 // overridden only inside the local emulator test, which stands in for LINE and Gemini; never in production
-const IN_EMULATOR = process.env.FUNCTIONS_EMULATOR === "true";
-const LINE_API = () => (IN_EMULATOR && process.env.LINE_API_BASE) || "https://api.line.me";
-const LLM_API = () => (IN_EMULATOR && process.env.LLM_API_BASE) || "https://generativelanguage.googleapis.com";
+const LINE_API = () => line.apiBase(process.env, "LINE_API_BASE", "https://api.line.me");
+const LLM_API = () => line.apiBase(process.env, "LLM_API_BASE", "https://generativelanguage.googleapis.com");
 
 const db = () => getDatabase();
 const val = async (path) => (await db().ref(path).get()).val();
@@ -58,7 +56,6 @@ async function link(lineUserId, code) {
   const uid = uids[0];
   const madeAt = await val("users/" + uid + "/linkcode_ts");
   if (!line.codeFresh(madeAt, nowS(), LINK_CODE_TTL_S)) {
-    await db().ref().update({ ["users/" + uid + "/linkcode"]: null, ["users/" + uid + "/linkcode_ts"]: null });   // expired: remove it
     return "รหัสนี้หมดอายุแล้ว (ใช้ได้ 10 นาที) สร้างรหัสใหม่ในแดชบอร์ด (ตั้งค่า > LINE)";
   }
   let used = false;
@@ -106,7 +103,7 @@ async function ask(lineUserId, deviceId, question) {
   const fallback = "ตอนนี้ AI ตอบไม่ได้ ลองพิมพ์ \"ข้อมูล\" แทน";
   const [snapshot, cause] = await Promise.all([status(deviceId), val("devices/" + deviceId + "/cause/latest")]);
   const context = snapshot + "\n" + line.formatCause(cause, Date.now() / 1000);
-  await showLoading(lineUserId);
+  showLoading(lineUserId);   // not awaited: the answer must not wait for it (lineApi never throws)
   try {
     const r = await fetch(LLM_API() + "/v1beta/models/" + LLM_MODEL.value() + ":generateContent", {
       method: "POST",
@@ -155,7 +152,10 @@ async function answer(lineUserId, c) {
 // LINE may send the same event again (slow answer, redelivery): handle each webhookEventId once
 async function firstDelivery(ev) {
   if (!ev.webhookEventId) return true;
-  const r = await db().ref("lineEvents/" + ev.webhookEventId).transaction((c) => (c ? undefined : nowS()));
+  // keyed by day so old days can be dropped: a redelivery arrives within hours, so two days are plenty
+  const day = (t) => new Date(t * 1000).toISOString().slice(0, 10);
+  const r = await db().ref("lineEvents/" + day(nowS()) + "/" + ev.webhookEventId).transaction((c) => (c ? undefined : nowS()));
+  if (r.committed) db().ref("lineEvents/" + day(nowS() - 2 * 86400)).remove().catch(() => {});   // best effort
   return r.committed;
 }
 
@@ -163,8 +163,10 @@ async function handleEvent(ev) {
   if (ev.type === "follow") return reply(ev.replyToken, "ยินดีต้อนรับสู่ AirRaiKorDee\n" + line.HOW_TO_LINK);
   // one-to-one chats only: in a group, anyone could read the unit or change the fan
   if (ev.type !== "message" || ev.source.type !== "user") return;
-  if (ev.message.type !== "text") return reply(ev.replyToken, line.HELP);
   if (!(await firstDelivery(ev))) return;
+  if (ev.message.type !== "text") {
+    return reply(ev.replyToken, (await val("lineLinks/" + ev.source.userId)) ? line.HELP : line.HOW_TO_LINK);
+  }
   let text;
   try {
     text = await answer(ev.source.userId, line.parseCommand(ev.message.text));
@@ -193,7 +195,7 @@ exports.lineAlert = onValueCreated({ ref: "/devices/{deviceId}/alerts/{key}", se
   }));
 });
 
-exports.lineLogin = onRequest({ cors: LOGIN_ORIGINS, region: REGION, maxInstances: 5 }, async (req, res) => {
+exports.lineLogin = onRequest({ cors: line.LOGIN_ORIGINS, region: REGION, maxInstances: 5 }, async (req, res) => {
   try {
     const idToken = req.method === "POST" && req.body && req.body.idToken;
     if (typeof idToken !== "string") return void res.status(400).send("idToken required");
