@@ -21,7 +21,7 @@ const fmtT = (t: number, long: boolean) =>
 export function History({ d, id }: { d: DeviceData; id: string }) {
   const [range, setRange] = useState<Range>("1h");
   const [metric, setMetric] = useState<Metric>("pm25");
-  const rows = useHistory(id, range);
+  const { rows, series } = useHistory(id, range);
   const meta = METRICS[metric];
   const all = useMemo(() => L.historySeries(rows, metric) as { t: number; v: number | null }[], [rows, metric]);
   const pts = useMemo(() => {
@@ -32,7 +32,7 @@ export function History({ d, id }: { d: DeviceData; id: string }) {
     return out;
   }, [all]);
   const s = L.stats(all) as { min: number; avg: number; max: number } | null;
-  const expected = (L.HISTORY_LIMITS as any)[range] as number;
+  const expected = series === "node1_m15" ? (L.HISTORY_LIMITS as any)[range] as number : range === "7d" ? 10080 : (L.HISTORY_LIMITS as any)[range] as number;
   const threshold = metric === "pm25" && L.isNum(d.config?.pm_alert) ? d.config!.pm_alert : null;
   const long = pts.length > 1 && pts[pts.length - 1].t - pts[0].t > 2 * 86400;
 

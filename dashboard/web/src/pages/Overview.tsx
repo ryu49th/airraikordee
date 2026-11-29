@@ -1,7 +1,7 @@
-import { useState } from "react";
-import { Area, AreaChart, ResponsiveContainer, YAxis } from "recharts";
+import { lazy, Suspense } from "react";
 import { Camera, Wind } from "lucide-react";
 import * as L from "../lib/logic.js";
+const Trend = lazy(() => import("./Trend"));
 import { useCmd, useHistory, useNow } from "../lib/hooks";
 import type { DeviceData } from "../lib/types";
 import { Btn, Card, Note, Stat } from "../ui/kit";
@@ -40,7 +40,7 @@ export function Overview({ d, id, uid }: { d: DeviceData; id: string; uid?: stri
             <Note>{L.isNum(n1.pm25_corrected) && L.isNum(n1.pm25) ? `ค่าดิบจากเซนเซอร์ ${L.fmt(n1.pm25, 0)} · ปรับตามความชื้นแล้ว` : " "}</Note>
             <Note>{d.node1 ? "อัปเดต " + L.ageText(d.node1.ts, now) : ""}</Note>
           </div>
-          <div className="min-w-0"><Trend id={id} /></div>
+          <div className="min-w-0"><Suspense fallback={<Note>กำลังโหลดแนวโน้ม…</Note>}><Trend id={id} /></Suspense></div>
         </div>
         <div className="mt-5"><PmScale value={pm} threshold={d.config?.pm_alert} /></div>
       </Card>
@@ -49,7 +49,7 @@ export function Overview({ d, id, uid }: { d: DeviceData; id: string; uid?: stri
         <Card title="แจ้งเตือนที่ยังเกิดอยู่">
           {active.length ? <ul className="grid gap-2">{active.map((a, i) => <AlertItem key={i} a={a} />)}</ul> : <Note>ไม่มี</Note>}
         </Card>
-        <CausePanel id={id} cause={d.cause} />
+        <CausePanel id={id} cause={d.cause} uid={uid} />
       </div>
 
       <Card className="xl:col-span-4" title="สภาพห้อง">
@@ -91,22 +91,3 @@ export function Overview({ d, id, uid }: { d: DeviceData; id: string; uid?: stri
   );
 }
 
-function Trend({ id }: { id: string }) {
-  const rows = useHistory(id, "1h");
-  const [h, setH] = useState(false);
-  const pts = L.historySeries(rows, "pm25") as { t: number; v: number }[];
-  if (!pts.length) return <Note>{rows === null ? "กำลังโหลดแนวโน้ม…" : "ยังไม่มีข้อมูลชั่วโมงที่ผ่านมา"}</Note>;
-  return (
-    <figure className="m-0" onPointerEnter={() => setH(true)} onPointerLeave={() => setH(false)}>
-      <div className="h-24 w-full" role="img" aria-label="แนวโน้ม PM2.5 ในชั่วโมงที่ผ่านมา">
-        <ResponsiveContainer width="100%" height="100%">
-          <AreaChart data={pts} margin={{ top: 4, right: 0, bottom: 0, left: 0 }}>
-            <YAxis hide domain={[0, "dataMax + 10"]} />
-            <Area type="monotone" dataKey="v" stroke="var(--accent)" strokeWidth={2} fill="var(--accent)" fillOpacity={h ? 0.2 : 0.1} dot={false} isAnimationActive={false} />
-          </AreaChart>
-        </ResponsiveContainer>
-      </div>
-      <figcaption className="mt-1 text-xs text-muted">PM2.5 ชั่วโมงที่ผ่านมา</figcaption>
-    </figure>
-  );
-}

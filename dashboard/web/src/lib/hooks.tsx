@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useReducer, useRef, useState, typ
 import type { Store, User } from "./store";
 import { emptyData, type DeviceData } from "./types";
 import { nowS } from "./env";
-import { HISTORY_LIMITS } from "./logic.js";
+import { HISTORY_FALLBACK, HISTORY_LIMITS, HISTORY_SERIES } from "./logic.js";
 
 export const StoreCtx = createContext<Store>(null as unknown as Store);
 export const useStore = () => useContext(StoreCtx);
@@ -50,12 +50,24 @@ export function useDevice(id: string | null) {
 export function useHistory(id: string | null, range: Range) {
   const store = useStore();
   const [rows, setRows] = useState<Record<string, any> | null>(null);
+  const [series, setSeries] = useState<string>("node1");
   useEffect(() => {
     if (!id) return;
     setRows(null);
-    return store.listenLast(`devices/${id}/history/node1`, (HISTORY_LIMITS as any)[range], setRows);
+    let off: (() => void) | undefined;
+    let closed = false;
+    const listen = (name: string, limit: number) => {
+      setSeries(name);
+      off = store.listenLast(`devices/${id}/history/${name}`, limit, (v) => {
+        if (closed) return;
+        if (v === null && name !== HISTORY_FALLBACK.series) { off?.(); listen(HISTORY_FALLBACK.series, HISTORY_FALLBACK.limit); return; }
+        setRows(v || {});
+      });
+    };
+    listen((HISTORY_SERIES as any)[range], (HISTORY_LIMITS as any)[range]);
+    return () => { closed = true; off?.(); };
   }, [store, id, range]);
-  return rows;
+  return { rows, series };
 }
 
 export type CmdState = { phase: "idle" | "sending" | "waiting" | "done" | "failed"; text: string };

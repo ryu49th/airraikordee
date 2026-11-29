@@ -1,6 +1,3 @@
-import { initializeApp } from "firebase/app";
-import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut } from "firebase/auth";
-import { getDatabase, ref, onValue, query, limitToLast, get, set, update, push } from "firebase/database";
 
 export type User = { uid: string; email: string | null };
 export type Unsub = () => void;
@@ -16,27 +13,9 @@ export interface Store {
   set(path: string, v: unknown): Promise<unknown>;
   update(path: string, v: Record<string, unknown>): Promise<unknown>;
   push(path: string, v: unknown): Promise<{ key: string | null }>;
+  signInWithToken?(token: string): Promise<unknown>;
+  serverOffsetS: number;
   _write?(path: string, v: unknown): void;
-}
-
-export function firebaseStore(config: object): Store {
-  const app = initializeApp(config);
-  const auth = getAuth(app);
-  const db = getDatabase(app);
-  const r = (p: string) => ref(db, p);
-  return {
-    demo: false,
-    onAuth: (cb) => onAuthStateChanged(auth, (u) => cb(u ? { uid: u.uid, email: u.email } : null)),
-    signIn: (e, p) => signInWithEmailAndPassword(auth, e, p),
-    signUp: (e, p) => createUserWithEmailAndPassword(auth, e, p),
-    signOut: () => signOut(auth),
-    listen: (p, cb, err) => onValue(r(p), (s) => cb(s.val()), err),
-    listenLast: (p, n, cb, err) => onValue(query(r(p), limitToLast(n)), (s) => cb(s.val()), err),
-    get: async (p) => (await get(r(p))).val(),
-    set: (p, v) => set(r(p), v),
-    update: (p, v) => update(r(p), v),
-    push: async (p, v) => ({ key: (await push(r(p), v)).key }),
-  };
 }
 
 const parts = (p: string) => p.split("/").filter(Boolean);
@@ -86,6 +65,8 @@ export function demoStore(seed: { tree: any }): Store {
   const user = { uid: "demo-user", email: "demo@airraikordee.example" };
   return {
     demo: true,
+    serverOffsetS: 0,
+    signInWithToken: async () => user,
     onAuth: (cb) => void setTimeout(() => cb(user), 0),
     signIn: async () => user,
     signUp: async () => user,

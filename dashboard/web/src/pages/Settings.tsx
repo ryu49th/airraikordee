@@ -5,6 +5,7 @@ import { useCmd, useStore } from "../lib/hooks";
 import type { DeviceData } from "../lib/types";
 import { Btn, Card, Note } from "../ui/kit";
 import { errorText } from "./Gate";
+import { LineCard } from "./LineCard";
 
 const input = "min-h-11 rounded-xl border border-line bg-raised px-3 text-text";
 type Form = { pm_alert: string; fan_mode: "auto" | "manual"; manual_fan_pct: string; night_start: string; night_end: string };
@@ -94,6 +95,8 @@ export function Settings({ d, id, user, onAdd }: { d: DeviceData; id: string; us
           <span role="status" className="text-sm text-muted">{notify.st.text}</span>
         </div>
       </Card>
+
+      <LineCard uid={user.uid} id={id} d={d} />
 
       <Card title="บัญชี">
         <Note>{"เข้าสู่ระบบเป็น " + (user.email || user.uid)}</Note>

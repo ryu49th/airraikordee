@@ -1,10 +1,11 @@
 import { useState } from "react";
 import * as L from "../lib/logic.js";
-import { useNow, useStore } from "../lib/hooks";
+import { useCmd, useNow, useStore } from "../lib/hooks";
 import { Btn, Card, Note } from "../ui/kit";
 
-export function CausePanel({ id, cause }: { id: string; cause: any }) {
+export function CausePanel({ id, cause, uid }: { id: string; cause: any; uid?: string }) {
   const store = useStore();
+  const survey = useCmd(id, uid);
   const now = useNow();
   const [answered, setAnswered] = useState<number | null>(null);
   const [fixing, setFixing] = useState(false);
@@ -45,6 +46,10 @@ export function CausePanel({ id, cause }: { id: string; cause: any }) {
           {err && <p role="alert" className="mt-2 text-sm text-bad">{err}</p>}
         </>
       )}
+      <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-line/60 pt-3">
+        <Btn disabled={survey.st.phase === "sending" || survey.st.phase === "waiting"} onClick={() => survey.send("survey_now", L.uiCmdRecord, L.UI_CMD_TIMEOUT_S)}>หาสาเหตุตอนนี้</Btn>
+        <span role="status" className="text-sm text-muted">{survey.st.text}</span>
+      </div>
     </Card>
   );
 }

@@ -1,11 +1,13 @@
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import * as L from "./lib/logic.js";
-import { createStore, nowS } from "./lib/env";
+import { LIFF, createStore, nowS } from "./lib/env";
+import type { Store } from "./lib/store";
 import { Provide, useAuth, useDevice, useNow, useStore } from "./lib/hooks";
 import { Shell, TABS, type TabId } from "./ui/Shell";
 import { Overview } from "./pages/Overview";
 import { Claim, Login } from "./pages/Gate";
-import { History } from "./pages/History";
+import { inLine, liffToken } from "./lib/liff.js";
+const History = lazy(() => import("./pages/History").then((m) => ({ default: m.History })));
 import { Charge } from "./pages/Charge";
 import { Alerts } from "./pages/Alerts";
 import { Health } from "./pages/Health";
@@ -31,7 +33,7 @@ function Dash({ user, ids, onAdd }: { user: { uid: string; email: string | null 
     <Shell tab={tab} demo={store.demo} online={online} devices={ids} device={id} onDevice={setId}>
       {error && <p role="alert" className="mb-4 rounded-xl border border-bad/50 bg-bad/10 p-3 text-sm text-bad">อ่านข้อมูลไม่ได้ ({error}) ลองออกจากระบบแล้วเข้าใหม่</p>}
       {tab === "overview" && <Overview d={data} id={id} uid={user.uid} />}
-      {tab === "history" && <History d={data} id={id} />}
+      {tab === "history" && <Suspense fallback={<p className="text-muted">กำลังโหลด…</p>}><History d={data} id={id} /></Suspense>}
       {tab === "charge" && <Charge d={data} id={id} uid={user.uid} />}
       {tab === "alerts" && <Alerts d={data} />}
       {tab === "health" && <Health d={data} />}
@@ -52,14 +54,32 @@ function Root() {
   }, [store, uid]);
   useEffect(() => { reload(); }, [reload]);
 
-  if (auth.state === "loading" || (auth.state === "in" && ids === null)) return <p className="p-8 text-center text-muted">กำลังโหลด…</p>;
-  if (auth.state === "out") return <Login />;
+  const [liffState, setLiff] = useState<"idle" | "trying" | "failed">("idle");
+  const [liffErr, setLiffErr] = useState("");
+  useEffect(() => {
+    if (auth.state !== "out" || liffState !== "idle" || store.demo || !inLine()) return;
+    setLiff("trying");
+    (async () => {
+      try {
+        const r = await liffToken(LIFF);
+        if (r) await store.signInWithToken!(r.token);
+        else return;
+        if (r.deviceId) try { localStorage.setItem("deviceId", r.deviceId); } catch { /* blocked */ }
+      } catch (e) { setLiffErr(String((e as any)?.message ?? e)); }
+      setLiff("failed");
+    })();
+  }, [auth.state, liffState, store]);
+
+  if (auth.state === "loading" || (auth.state === "in" && ids === null) || (auth.state === "out" && liffState === "trying")) return <p className="p-8 text-center text-muted">กำลังโหลด…</p>;
+  if (auth.state === "out") return <Login note={liffErr} />;
   if (!ids || !ids.length || adding) return <Claim uid={auth.user.uid} onCancel={ids?.length ? () => setAdding(false) : undefined} onClaimed={(id) => { try { localStorage.setItem("deviceId", id); } catch { /* */ } setAdding(false); reload(); }} />;
   return <Dash user={auth.user} ids={ids} onAdd={() => setAdding(true)} />;
 }
 
 export default function App() {
-  const { store } = useMemo(createStore, []);
+  const [store, setStore] = useState<Store | null>(null);
+  useEffect(() => { createStore().then((r) => setStore(r.store)); }, []);
   void nowS;
+  if (!store) return <p className="p-8 text-center text-muted">กำลังโหลด…</p>;
   return <Provide store={store}><Root /></Provide>;
 }

@@ -18,7 +18,7 @@ export function errorText(e: any): string {
 const input = "min-h-11 w-full rounded-xl border border-line bg-raised px-3 text-text placeholder:text-muted/60";
 const Centered = ({ children }: { children: ReactNode }) => <div className="mx-auto grid min-h-dvh max-w-md content-center gap-4 p-4">{children}</div>;
 
-export function Login() {
+export function Login({ note }: { note?: string }) {
   const store = useStore();
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
@@ -39,7 +39,7 @@ export function Login() {
         <form className="grid gap-3" onSubmit={(e) => run(e, "in", e.currentTarget)}>
           <label className="grid gap-1 text-sm text-muted">อีเมล<input name="email" type="email" autoComplete="username" required className={input} /></label>
           <label className="grid gap-1 text-sm text-muted">รหัสผ่าน<input name="password" type="password" autoComplete="current-password" minLength={6} required className={input} /></label>
-          {err && <p role="alert" className="text-sm text-bad">{err}</p>}
+          {(err || note) && <p role="alert" className="text-sm text-bad">{err || note}</p>}
           <div className="flex gap-2">
             <Btn type="submit" kind="primary" disabled={busy}>เข้าสู่ระบบ</Btn>
             <Btn type="button" disabled={busy} onClick={(e) => run(null, "up", e.currentTarget.form!)}>สมัครใหม่</Btn>

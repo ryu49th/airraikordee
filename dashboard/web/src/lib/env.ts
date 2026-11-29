@@ -1,12 +1,18 @@
 import { demoSeed, startDemo } from "./demo.js";
-import { demoStore, firebaseStore, type Store } from "./store";
+import { demoStore, type Store } from "./store";
+
+export const LIFF = {
+  id: import.meta.env.VITE_LIFF_ID || "2012849012-TL62vtQo",
+  loginUrl: import.meta.env.VITE_LINE_LOGIN_URL || "https://asia-southeast1-airraikordee.cloudfunctions.net/lineLogin",
+};
 
 export const nowS = () => Math.floor(Date.now() / 1000);
 
-export function createStore(): { store: Store; deviceId?: string } {
+export async function createStore(): Promise<{ store: Store; deviceId?: string }> {
   const e = import.meta.env;
   const demo = new URLSearchParams(location.search).has("demo") || !e.VITE_FIREBASE_API_KEY;
   if (!demo) {
+    const { firebaseStore } = await import("./firebaseStore");
     return {
       store: firebaseStore({
         apiKey: e.VITE_FIREBASE_API_KEY, authDomain: e.VITE_FIREBASE_AUTH_DOMAIN,
