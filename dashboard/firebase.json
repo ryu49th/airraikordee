@@ -7,7 +7,7 @@
     ]
   },
   "database": { "rules": "database.rules.json" },
-  "functions": { "source": "functions", "runtime": "nodejs22", "ignore": ["node_modules", ".env.local", ".secret.local", "*.log"] },
+  "functions": { "source": "functions", "runtime": "nodejs22", "ignore": ["node_modules", ".env.local", ".secret.local", ".env.demo-ab", "*.log"] },
   "emulators": {
     "auth": { "port": 9099 },
     "database": { "port": 9000 },

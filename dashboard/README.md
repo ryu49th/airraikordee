@@ -88,8 +88,6 @@ default 11884), a Python with `gateway/requirements.txt` (`PY=`), and `MINUTES=1
 
 ## Not here yet
 
-- **Database rules**: they live in Farn's card AIR-49 and must match what is published, so this folder has
-  no `database.rules.json` yet. Add it here once Farn publishes them.
 - **Uploader side**: the gateway `uploader.py` (branch `gateway/bridge-uploader`) does not yet read `config`
   or `feedback`, and writes `state.alerts` as type strings; the dashboard accepts both strings and objects.
 - Saving the Discord webhook from the web (`deviceSecrets`, protocol.md): the webhook lives in the Jetson `.env` for now.

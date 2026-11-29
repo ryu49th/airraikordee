@@ -16,11 +16,15 @@ const TOKEN = defineSecret("LINE_CHANNEL_TOKEN");
 const GEMINI_KEY = defineSecret("GEMINI_API_KEY");
 const LIFF_ID = defineString("LIFF_ID");
 const LOGIN_CHANNEL_ID = defineString("LINE_LOGIN_CHANNEL_ID");
-const LLM_MODEL = defineString("LLM_MODEL", { default: "gemini-flash-latest" });
+const LLM_MODEL = defineString("LLM_MODEL", { default: "gemini-2.5-flash" });          // pinned: an alias like "-latest" can change mid-semester
 const AI_PER_DAY = 15;                                                  // per LINE user, keeps the free quota
-// overridden only by the local emulator test, which stands in for LINE and Gemini
-const LINE_API = () => process.env.LINE_API_BASE || "https://api.line.me";
-const LLM_API = () => process.env.LLM_API_BASE || "https://generativelanguage.googleapis.com";
+const AI_TIMEOUT_MS = 8000;                                             // LINE expects a fast webhook answer
+const LINK_CODE_TTL_S = 10 * 60;                                        // a dashboard link code works for 10 minutes
+const LOGIN_ORIGINS = ["https://airraikordee.web.app", "https://airraikordee.firebaseapp.com"];
+// overridden only inside the local emulator test, which stands in for LINE and Gemini; never in production
+const IN_EMULATOR = process.env.FUNCTIONS_EMULATOR === "true";
+const LINE_API = () => (IN_EMULATOR && process.env.LINE_API_BASE) || "https://api.line.me";
+const LLM_API = () => (IN_EMULATOR && process.env.LLM_API_BASE) || "https://generativelanguage.googleapis.com";
 
 const db = () => getDatabase();
 const val = async (path) => (await db().ref(path).get()).val();
@@ -28,14 +32,21 @@ const nowS = () => Math.floor(Date.now() / 1000);
 const devicesOf = async (uid) => Object.keys((await val("users/" + uid + "/devices")) || {}).sort();
 
 async function lineApi(path, body) {
-  const r = await fetch(LINE_API() + "/v2/bot/" + path, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: "Bearer " + TOKEN.value() },
-    body: JSON.stringify(body),
-  });
-  if (!r.ok) console.error("line api", path, r.status);
-  return r.ok;
+  try {
+    const r = await fetch(LINE_API() + "/v2/bot/" + path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + TOKEN.value() },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!r.ok) console.error("line api", path, r.status);
+    return r.ok;
+  } catch (e) {
+    console.error("line api", path, e.message);   // network error or timeout: the caller goes on
+    return false;
+  }
 }
+const showLoading = (chatId) => lineApi("chat/loading/start", { chatId, loadingSeconds: 10 });
 const reply = (replyToken, text) => lineApi("message/reply", { replyToken, messages: [{ type: "text", text }] });
 const push = (to, text) => lineApi("message/push", { to, messages: [{ type: "text", text }] });
 
@@ -45,6 +56,11 @@ async function link(lineUserId, code) {
   const uids = Object.keys(found || {});
   if (uids.length !== 1) return bad;
   const uid = uids[0];
+  const madeAt = await val("users/" + uid + "/linkcode_ts");
+  if (!line.codeFresh(madeAt, nowS(), LINK_CODE_TTL_S)) {
+    await db().ref().update({ ["users/" + uid + "/linkcode"]: null, ["users/" + uid + "/linkcode_ts"]: null });   // expired: remove it
+    return "รหัสนี้หมดอายุแล้ว (ใช้ได้ 10 นาที) สร้างรหัสใหม่ในแดชบอร์ด (ตั้งค่า > LINE)";
+  }
   let used = false;
   const res = await db().ref("users/" + uid + "/linkcode").transaction((c) => {
     used = c === code;
@@ -57,9 +73,20 @@ async function link(lineUserId, code) {
   const up = { ["lineLinks/" + lineUserId]: { uid, ts }, ["users/" + uid + "/line"]: { userId: lineUserId, ts } };
   if (before && before.uid !== uid) up["users/" + before.uid + "/line"] = null;
   if (old && old.userId !== lineUserId) up["lineLinks/" + old.userId] = null;
+  up["users/" + uid + "/linkcode_ts"] = null;
   const devices = await devicesOf(uid);
-  for (const id of devices) up["devices/" + id + "/config/notify/line"] = { enabled: true, set_ts: ts };
-  await db().ref().update(up);
+  // switch alerts on for a new link, but do not undo an owner who turned them off (the switch belongs to the unit)
+  for (const id of devices) {
+    if (!(await val("devices/" + id + "/config/notify/line"))) up["devices/" + id + "/config/notify/line"] = { enabled: true, set_ts: ts };
+  }
+  try {
+    await db().ref().update(up);
+  } catch (e) {
+    console.error("link failed", e.message);
+    await db().ref().update({ ["users/" + uid + "/linkcode"]: code, ["users/" + uid + "/linkcode_ts"]: ts }).catch(() => {});   // give the code back
+    return "เชื่อมไม่สำเร็จ ลองส่งรหัสเดิมอีกครั้ง";
+  }
+  if (old && old.userId !== lineUserId) await push(old.userId, "บัญชีนี้ถูกเชื่อมกับ LINE อื่นแล้ว แจ้งเตือนจะไม่ส่งมาที่แชตนี้อีก ถ้าไม่ใช่คุณ ให้เปลี่ยนรหัสผ่านและเชื่อมใหม่");
   return devices.length
     ? "เชื่อมเรียบร้อย จะส่งแจ้งเตือนมาที่แชตนี้\nพิมพ์ \"ข้อมูล\" เพื่อดูค่าฝุ่นตอนนี้"
     : "เชื่อมเรียบร้อย บัญชีนี้ยังไม่มีเครื่อง เพิ่มเครื่องในแดชบอร์ดด้วยรหัสบนสติกเกอร์";
@@ -73,20 +100,25 @@ async function status(deviceId) {
 
 async function ask(lineUserId, deviceId, question) {
   const day = new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10);   // Bangkok date
-  const used = await db().ref("aiUse/" + lineUserId + "/" + day).transaction((n) => (n || 0) + 1);
-  if (used.snapshot.val() > AI_PER_DAY) return "วันนี้ถามครบ " + AI_PER_DAY + " ข้อแล้ว พิมพ์ \"ข้อมูล\" เพื่อดูค่าล่าสุดได้เลย";
+  // one node per user holding only today's count, so old days do not pile up
+  const used = await db().ref("aiUse/" + lineUserId).transaction((cur) => ({ [day]: ((cur && cur[day]) || 0) + 1 }));
+  if (used.snapshot.val()[day] > AI_PER_DAY) return "วันนี้ถามครบ " + AI_PER_DAY + " ข้อแล้ว พิมพ์ \"ข้อมูล\" เพื่อดูค่าล่าสุดได้เลย";
   const fallback = "ตอนนี้ AI ตอบไม่ได้ ลองพิมพ์ \"ข้อมูล\" แทน";
   const [snapshot, cause] = await Promise.all([status(deviceId), val("devices/" + deviceId + "/cause/latest")]);
   const context = snapshot + "\n" + line.formatCause(cause, Date.now() / 1000);
+  await showLoading(lineUserId);
   try {
     const r = await fetch(LLM_API() + "/v1beta/models/" + LLM_MODEL.value() + ":generateContent", {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_KEY.value() },
-      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: line.buildPrompt(question, context) }] }], generationConfig: { maxOutputTokens: 1024, temperature: 0.3 } }),
-      signal: AbortSignal.timeout(20000),
+      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: line.buildPrompt(question, context) }] }], generationConfig: { maxOutputTokens: 1024, temperature: 0.3, thinkingConfig: { thinkingBudget: 0 } } }),
+      signal: AbortSignal.timeout(AI_TIMEOUT_MS),
     });
     if (!r.ok) { console.error("llm", r.status); return fallback; }
-    return line.extractAnswer(await r.json()) || "ไม่แน่ใจ ลองพิมพ์ \"ข้อมูล\" เพื่อดูค่าล่าสุด";
+    const body = await r.json();
+    const text = line.extractAnswer(body);
+    if (!text) console.error("llm empty answer", line.finishReason(body));
+    return text || "ไม่แน่ใจ ลองพิมพ์ \"ข้อมูล\" เพื่อดูค่าล่าสุด";
   } catch (e) {
     console.error("llm", e.message);
     return fallback;
@@ -120,10 +152,19 @@ async function answer(lineUserId, c) {
   return ask(lineUserId, id, c.arg);
 }
 
+// LINE may send the same event again (slow answer, redelivery): handle each webhookEventId once
+async function firstDelivery(ev) {
+  if (!ev.webhookEventId) return true;
+  const r = await db().ref("lineEvents/" + ev.webhookEventId).transaction((c) => (c ? undefined : nowS()));
+  return r.committed;
+}
+
 async function handleEvent(ev) {
   if (ev.type === "follow") return reply(ev.replyToken, "ยินดีต้อนรับสู่ AirRaiKorDee\n" + line.HOW_TO_LINK);
   // one-to-one chats only: in a group, anyone could read the unit or change the fan
-  if (ev.type !== "message" || ev.message.type !== "text" || ev.source.type !== "user") return;
+  if (ev.type !== "message" || ev.source.type !== "user") return;
+  if (ev.message.type !== "text") return reply(ev.replyToken, line.HELP);
+  if (!(await firstDelivery(ev))) return;
   let text;
   try {
     text = await answer(ev.source.userId, line.parseCommand(ev.message.text));
@@ -152,17 +193,22 @@ exports.lineAlert = onValueCreated({ ref: "/devices/{deviceId}/alerts/{key}", se
   }));
 });
 
-exports.lineLogin = onRequest({ cors: true, region: REGION, maxInstances: 5 }, async (req, res) => {
-  const idToken = req.method === "POST" && req.body && req.body.idToken;
-  if (typeof idToken !== "string") return void res.status(400).send("idToken required");
-  const r = await fetch(LINE_API() + "/oauth2/v2.1/verify", {
-    method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ id_token: idToken, client_id: LOGIN_CHANNEL_ID.value() }),
-  });
-  if (!r.ok) return void res.status(401).send("invalid token");
-  const { sub } = await r.json();
-  const linked = await val("lineLinks/" + sub);
-  if (!linked) return void res.status(403).send("not linked");
-  const devices = await devicesOf(linked.uid);
-  res.json({ token: await getAuth().createCustomToken(linked.uid), deviceId: devices[0] || null });
+exports.lineLogin = onRequest({ cors: LOGIN_ORIGINS, region: REGION, maxInstances: 5 }, async (req, res) => {
+  try {
+    const idToken = req.method === "POST" && req.body && req.body.idToken;
+    if (typeof idToken !== "string") return void res.status(400).send("idToken required");
+    const r = await fetch(LINE_API() + "/oauth2/v2.1/verify", {
+      method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ id_token: idToken, client_id: LOGIN_CHANNEL_ID.value() }),
+    });
+    if (!r.ok) return void res.status(401).send("invalid token");
+    const { sub } = await r.json();
+    const linked = await val("lineLinks/" + sub);
+    if (!linked) return void res.status(403).send("not linked");
+    const devices = await devicesOf(linked.uid);
+    res.json({ token: await getAuth().createCustomToken(linked.uid), deviceId: devices[0] || null });
+  } catch (e) {
+    console.error("lineLogin", e.message);
+    res.status(502).send("sign-in unavailable");
+  }
 });

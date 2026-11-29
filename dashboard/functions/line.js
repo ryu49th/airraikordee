@@ -72,7 +72,12 @@ function extractAnswer(resp) {
   return text ? text.slice(0, 900) : null;
 }
 
-function pmBand(pm) { return PM_BANDS.find(([max]) => pm < max)[1]; }
+// same edges as the dashboard (public/js/logic.js): 15 is still "ดีมาก"; a test keeps the two equal
+function pmBand(pm) { return PM_BANDS.find(([max]) => pm <= max)[1]; }
+
+function codeFresh(madeAt, now, ttl) { return typeof madeAt === "number" && now - madeAt >= -60 && now - madeAt <= ttl; }
+
+function finishReason(resp) { return resp && resp.candidates && resp.candidates[0] && resp.candidates[0].finishReason; }
 
 function ago(ts, now) {
   const s = Math.max(0, Math.round(now - ts));
@@ -85,8 +90,9 @@ function formatStatus(snap, now) {
   const n1 = snap.n1;
   if (!n1 || typeof n1.ts !== "number") return "ยังไม่มีข้อมูลจากเครื่อง";
   if (now - n1.ts > 90) return "เครื่องออฟไลน์ ข้อมูลล่าสุด " + ago(n1.ts, now);
-  const pm = n1.pm25_corrected != null ? n1.pm25_corrected : n1.pm25;
-  const lines = [`PM2.5 ${Math.round(pm)} µg/m³ (${pmBand(pm)})`];
+  const pm = typeof n1.pm25_corrected === "number" ? n1.pm25_corrected : n1.pm25;
+  // a faulty sensor sends a record without PM2.5: say so, never "0 = very good"
+  const lines = [typeof pm === "number" ? `PM2.5 ${Math.round(pm)} µg/m³ (${pmBand(pm)})` : "ยังอ่านค่าฝุ่นไม่ได้ (เซนเซอร์ฝุ่นอาจมีปัญหา)"];
   const env = snap.env;
   if (env && env.temp_c != null && env.rh != null) lines.push(`อุณหภูมิ ${env.temp_c.toFixed(1)} °C · ความชื้น ${Math.round(env.rh)}%`);
   if (n1.fan_pct != null) lines.push(`พัดลม ${n1.fan_pct}%` + (snap.state && MODE_TH[snap.state.mode] ? ` · ${MODE_TH[snap.state.mode]}` : ""));
@@ -119,4 +125,4 @@ function isFresh(a, now) { return typeof a.ts !== "number" || now - a.ts <= ALER
 const HOW_TO_LINK = "เชื่อมบัญชีก่อน: เปิดแดชบอร์ด สมัครและเพิ่มเครื่อง แล้วไปที่ ตั้งค่า > LINE กดสร้างรหัส และพิมพ์ \"เชื่อม <รหัส>\" ที่แชตนี้";
 const HELP = "พิมพ์:\n• ข้อมูล\n• สาเหตุ\n• พัดลม 60 หรือ พัดลม ออโต้\n• แดชบอร์ด\n• ยกเลิก (เลิกเชื่อม)\nหรือถามเป็นประโยค เช่น \"ห้องฝุ่นเยอะไหม\"";
 
-module.exports = { buildPrompt, extractAnswer, verifySignature, parseCommand, formatStatus, formatCause, formatAlert, isFresh, fanConfig, pmBand, HELP, HOW_TO_LINK, ADVICE_TH, LINK_RE };
+module.exports = { buildPrompt, extractAnswer, verifySignature, parseCommand, formatStatus, formatCause, formatAlert, isFresh, fanConfig, pmBand, codeFresh, finishReason, HELP, HOW_TO_LINK, ADVICE_TH, LINK_RE };

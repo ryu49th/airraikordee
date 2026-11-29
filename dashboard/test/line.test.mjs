@@ -4,7 +4,8 @@ import crypto from "node:crypto";
 import { createRequire } from "node:module";
 const { buildPrompt, extractAnswer, verifySignature, parseCommand, formatStatus, formatCause, formatAlert, isFresh, fanConfig, pmBand, ADVICE_TH } =
   createRequire(import.meta.url)("../functions/line.js");
-import { ALERT_TITLES, LINK_ALPHABET, newLinkCode } from "../public/js/logic.js";
+import { ALERT_TITLES, LINK_ALPHABET, newLinkCode, pmBand as webBand, STALE_S } from "../public/js/logic.js";
+const { codeFresh, finishReason } = createRequire(import.meta.url)("../functions/line.js");
 
 test("signature: valid, wrong secret, missing", () => {
   const body = '{"events":[]}', sec = "s3cret";
@@ -87,3 +88,35 @@ test("llm prompt and answer", () => {
   assert.equal(extractAnswer({}), null);
   assert.equal(extractAnswer({ candidates: [{ content: { parts: [{ text: "ก".repeat(2000) }] } }] }).length, 900);
 });
+
+test("sensor with no PM2.5 says so, never 0 and a good band", () => {
+  const t = formatStatus({ n1: { ts: 1000, fan_pct: 25 } }, 1010);
+  assert.match(t, /ยังอ่านค่าฝุ่นไม่ได้/);
+  assert.doesNotMatch(t, /PM2\.5 0|ดีมาก/);
+  assert.match(formatStatus({ n1: { ts: 1000, pm25: null, pm25_corrected: null } }, 1010), /ยังอ่านค่าฝุ่นไม่ได้/);
+  assert.match(formatStatus({ n1: { ts: 1000, pm25_corrected: null, pm25: 30 } }, 1010), /PM2\.5 30 .*ปานกลาง/);
+});
+
+test("PM bands: bot and dashboard agree on every edge", () => {
+  for (const v of [0, 14.9, 15, 15.1, 25, 25.1, 37.5, 37.6, 75, 75.1, 300]) assert.equal(pmBand(v), webBand(v).label, String(v));
+  assert.equal(pmBand(15), "ดีมาก");
+});
+
+test("link code lifetime: 10 minutes, and a code without a time is refused", () => {
+  assert.equal(codeFresh(1000, 1000 + 600, 600), true);
+  assert.equal(codeFresh(1000, 1000 + 601, 600), false);
+  assert.equal(codeFresh(undefined, 1000, 600), false);
+  assert.equal(codeFresh("1000", 1000, 600), false);
+  assert.equal(codeFresh(1000 + 30, 1000, 600), true);
+  assert.equal(codeFresh(1000 + 3600, 1000, 600), false);
+});
+
+test("empty AI answer: no text, and the reason is readable for the log", () => {
+  const cut = { candidates: [{ finishReason: "MAX_TOKENS", content: { parts: [] } }] };
+  assert.equal(extractAnswer(cut), null);
+  assert.equal(finishReason(cut), "MAX_TOKENS");
+  assert.equal(extractAnswer({ candidates: [{ content: { parts: [{ text: "  " }] } }] }), null);
+  assert.equal(finishReason({}), undefined);
+});
+
+test("the web and bot use the same stale limit", () => { assert.equal(STALE_S, 90); });

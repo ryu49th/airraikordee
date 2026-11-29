@@ -430,6 +430,7 @@ async function makeLineCode(btn) {
   const path = "users/" + ui.user.uid + "/linkcode";
   busy(btn, true);
   try {
+    await ui.store.set(path + "_ts", nowS());
     await ui.store.set(path, code);
   } catch (err) {
     setText("line-status", "สร้างรหัสไม่สำเร็จ: " + errorText(err));

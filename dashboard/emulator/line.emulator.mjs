@@ -12,7 +12,7 @@ const AUTH = "http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:"
 const FN = "http://127.0.0.1:5001/demo-ab/asia-southeast1/";
 const DEV = "airraikordee-01";
 
-const replies = [], pushes = [], prompts = [];
+const replies = [], pushes = [], prompts = [], llmCalls = [], loadings = [];
 const fake = http.createServer((req, res) => {
   let body = "";
   req.on("data", (c) => (body += c));
@@ -20,12 +20,16 @@ const fake = http.createServer((req, res) => {
     const send = (status, obj) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(obj)); };
     if (req.url === "/v2/bot/message/reply") { replies.push(JSON.parse(body)); return send(200, {}); }
     if (req.url === "/v2/bot/message/push") { pushes.push(JSON.parse(body)); return send(200, {}); }
+    if (req.url === "/v2/bot/chat/loading/start") { loadings.push(JSON.parse(body)); return send(200, {}); }
     if (req.url === "/oauth2/v2.1/verify") {
       const m = (new URLSearchParams(body).get("id_token") || "").match(/^good-(.+)$/);
       return m ? send(200, { sub: m[1] }) : send(400, { error: "invalid" });
     }
     if (req.url.includes(":generateContent")) {
-      prompts.push(JSON.parse(body).contents[0].parts[0].text);
+      const sent = JSON.parse(body);
+      prompts.push(sent.contents[0].parts[0].text);
+      llmCalls.push({ url: req.url, config: sent.generationConfig });
+      if (prompts.at(-1).includes("ตอบว่าง")) return send(200, { candidates: [{ finishReason: "MAX_TOKENS", content: { parts: [] } }] });
       return send(200, { candidates: [{ content: { parts: [{ text: "ตอนนี้ฝุ่นไม่เยอะ" }] } }] });
     }
     send(404, {});
@@ -50,8 +54,9 @@ const account = async (email) => {
   return r.body;
 };
 
-async function webhook(text, userId = "U1", { type = "user", secret = SECRET, kind = "message" } = {}) {
+async function webhook(text, userId = "U1", { type = "user", secret = SECRET, kind = "message", eventId, redelivery = false } = {}) {
   const ev = { type: kind, replyToken: "rt", source: { type, userId }, message: { type: "text", text } };
+  if (eventId) Object.assign(ev, { webhookEventId: eventId, deliveryContext: { isRedelivery: redelivery } });
   const body = JSON.stringify({ events: [ev] });
   const before = replies.length;
   const r = await fetch(FN + "lineWebhook", { method: "POST", body, headers: { "Content-Type": "application/json", "x-line-signature": crypto.createHmac("sha256", secret).update(body).digest("base64") } });
@@ -99,6 +104,7 @@ try {
   });
 
   await step("the dashboard code links once", async () => {
+    assert.equal((await db("PUT", `users/${uid}/linkcode_ts`, now, owner.idToken)).status, 200);
     assert.equal((await db("PUT", `users/${uid}/linkcode`, "K7Q2M9XR", owner.idToken)).status, 200);
     assert.match((await webhook("เชื่อม ZZZZZZZZ")).text, /ใช้ไม่ได้/);
     assert.match((await webhook("เชื่อม k7q2-m9xr")).text, /เชื่อมเรียบร้อย/);
@@ -127,6 +133,27 @@ try {
     assert.equal((await webhook("ห้องฝุ่นเยอะไหม")).text, "ตอนนี้ฝุ่นไม่เยอะ");
     assert.match(prompts.at(-1), /PM2\.5 21[\s\S]*ทำอาหาร[\s\S]*ห้องฝุ่นเยอะไหม/);
     assert.match((await webhook("แดชบอร์ด")).text, /liff\.line\.me\/1234567890-test/);
+  });
+
+  await step("AI call: pinned model, no thinking budget, loading indicator, empty answer handled", async () => {
+    const call = llmCalls.at(-1);
+    assert.match(call.url, /models\/gemini-2\.5-flash:generateContent/);
+    assert.equal(call.config.thinkingConfig.thinkingBudget, 0);
+    assert.ok(loadings.length >= 1 && loadings[0].chatId === "U1");
+    assert.match((await webhook("ตอบว่าง ทดสอบ")).text, /ไม่แน่ใจ/);
+  });
+
+  await step("a redelivered event is answered once", async () => {
+    const first = await webhook("ข้อมูล", "U1", { eventId: "EV-1" });
+    const again = await webhook("ข้อมูล", "U1", { eventId: "EV-1", redelivery: true });
+    assert.match(first.text, /PM2\.5/);
+    assert.equal(again.status, 200);
+    assert.equal(again.text, "");
+  });
+
+  await step("the client cannot write a bad link code", async () => {
+    assert.equal((await db("PUT", `users/${uid}/linkcode`, "short", owner.idToken)).status, 401);
+    assert.equal((await db("PUT", `users/${uid}/linkcode`, "0O1IABCD", owner.idToken)).status, 401);
   });
 
   const alert = (key, extra) => db("PUT", `devices/${DEV}/alerts/${key}`, { ts: Math.floor(Date.now() / 1000), type: "pm_high", level: "warn", title: "PM2.5 สูง", text: "PM2.5 68 µg/m³ เกิน 10 นาที", ...extra }, device.idToken);
@@ -168,6 +195,27 @@ try {
     await sleep(4000);
     assert.equal(pushes.length, 1);
     assert.equal((await login("good-U1")).status, 403);
+  });
+
+  await step("an old code is refused, and a new link tells the old LINE account", async () => {
+    await db("PUT", `users/${uid}/linkcode_ts`, now - 700, owner.idToken);
+    await db("PUT", `users/${uid}/linkcode`, "M3N4P5QR", owner.idToken);
+    assert.match((await webhook("เชื่อม M3N4P5QR", "U3")).text, /หมดอายุ/);
+    assert.equal((await db("GET", `users/${uid}/linkcode`)).body, null);
+    assert.equal((await db("GET", "lineLinks/U3")).body, null);
+    for (const [code, who] of [["W2X3Y4ZA", "U1"], ["B5C6D7EF", "U2"]]) {
+      await db("PUT", `users/${uid}/linkcode_ts`, Math.floor(Date.now() / 1000), owner.idToken);
+      await db("PUT", `users/${uid}/linkcode`, code, owner.idToken);
+      assert.match((await webhook("เชื่อม " + code, who)).text, /เชื่อมเรียบร้อย/);
+    }
+    assert.match(pushes.at(-1).messages[0].text, /เชื่อมกับ LINE อื่น/);
+    assert.equal(pushes.at(-1).to, "U1");
+    assert.equal((await db("GET", "lineLinks/U1")).body, null);
+    await db("PATCH", `devices/${DEV}/config/notify/line`, { enabled: false }, owner.idToken);
+    await db("PUT", `users/${uid}/linkcode_ts`, Math.floor(Date.now() / 1000), owner.idToken);
+    await db("PUT", `users/${uid}/linkcode`, "G8H9JKLM", owner.idToken);
+    await webhook("เชื่อม G8H9JKLM", "U2");
+    assert.equal((await db("GET", `devices/${DEV}/config/notify/line/enabled`)).body, false);
   });
 
   console.log("ALL PASSED");
