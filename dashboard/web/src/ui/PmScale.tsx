@@ -16,6 +16,7 @@ export function PmScale({ value, threshold }: { value: number | null; threshold?
       )}
       {threshold ? <div className="absolute bottom-[-4px] h-4 w-px bg-text/70" style={{ left: pos(threshold) }} /> : null}
       <div className="num mt-2 flex justify-between text-xs text-muted"><span>0</span><span>25</span><span>50</span><span>75</span><span>100+</span></div>
+      {threshold ? <p className="num mt-1 text-xs text-muted">เส้นขีด = เกณฑ์แจ้งเตือน {threshold}</p> : null}
     </div>
   );
 }

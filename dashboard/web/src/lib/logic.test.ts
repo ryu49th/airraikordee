@@ -5,10 +5,10 @@ import { demoStore } from "./store";
 
 describe("domain rules (same module as the plain dashboard and the LINE bot checks)", () => {
   it("PM bands use <= at every edge", () => {
-    expect(L.pmBand(15).label).toBe("ดีมาก");
-    expect(L.pmBand(15.1).label).toBe("ดี");
-    expect(L.pmBand(75).label).toBe("เริ่มมีผลต่อสุขภาพ");
-    expect(L.pmBand(null).key).toBe("unknown");
+    expect(L.pmBand(15)!.label).toBe("ดีมาก");
+    expect(L.pmBand(15.1)!.label).toBe("ดี");
+    expect(L.pmBand(75)!.label).toBe("เริ่มมีผลต่อสุขภาพ");
+    expect(L.pmBand(null)!.key).toBe("unknown");
   });
   it("offline after 90 s", () => {
     expect(L.isStale(1000, 1090)).toBe(false);

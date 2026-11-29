@@ -29,7 +29,7 @@ export function Overview({ d, id, uid }: { d: DeviceData; id: string; uid?: stri
         </div>
       )}
 
-      <Card className="xl:col-span-7" title="PM2.5 ในห้อง">
+      <Card className="flex flex-col xl:col-span-7" title="PM2.5 ในห้อง">
         <div className="grid gap-5 sm:grid-cols-[auto_1fr] sm:items-center">
           <div>
             <div className="flex items-baseline gap-2">
@@ -42,7 +42,7 @@ export function Overview({ d, id, uid }: { d: DeviceData; id: string; uid?: stri
           </div>
           <div className="min-w-0"><Suspense fallback={<Note>กำลังโหลดแนวโน้ม…</Note>}><Trend id={id} /></Suspense></div>
         </div>
-        <div className="mt-5"><PmScale value={pm} threshold={d.config?.pm_alert} /></div>
+        <div className="mt-auto pt-5"><PmScale value={pm} threshold={d.config?.pm_alert} /></div>
       </Card>
 
       <div className="grid gap-4 xl:col-span-5 xl:content-start">

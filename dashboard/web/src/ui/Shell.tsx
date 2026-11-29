@@ -32,9 +32,9 @@ export function Shell({ tab, demo, online, devices, device, onDevice, children }
     </select>
   );
   const brand = (
-    <div className="flex items-center gap-2 font-semibold">
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 font-semibold">
       <Activity className="h-5 w-5 text-accent" aria-hidden />AirRaiKorDee
-      {demo && <span className="rounded-full bg-warn/20 px-2 py-0.5 text-xs font-semibold text-warn">โหมดตัวอย่าง</span>}
+      {demo && <span className="whitespace-nowrap rounded-full bg-warn/20 px-2 py-0.5 text-xs font-semibold text-warn">โหมดตัวอย่าง</span>}
     </div>
   );
   return (
