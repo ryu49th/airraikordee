@@ -149,13 +149,21 @@ async function answer(lineUserId, c) {
   return ask(lineUserId, id, c.arg);
 }
 
+async function dropOldEvents(now) {
+  try {
+    const keys = Object.keys((await db().ref("lineEvents").orderByKey().endAt(line.dayKey(now - 2 * 86400)).get()).val() || {});
+    if (keys.length) await db().ref("lineEvents").update(Object.fromEntries(line.oldDays(keys, now).map((k) => [k, null])));
+  } catch (e) { console.error("lineEvents cleanup", e.message); }
+}
+
 // LINE may send the same event again (slow answer, redelivery): handle each webhookEventId once
 async function firstDelivery(ev) {
   if (!ev.webhookEventId) return true;
-  // keyed by day so old days can be dropped: a redelivery arrives within hours, so two days are plenty
-  const day = (t) => new Date(t * 1000).toISOString().slice(0, 10);
-  const r = await db().ref("lineEvents/" + day(nowS()) + "/" + ev.webhookEventId).transaction((c) => (c ? undefined : nowS()));
-  if (r.committed) db().ref("lineEvents/" + day(nowS() - 2 * 86400)).remove().catch(() => {});   // best effort
+  // keyed by the event's own day (a redelivery has the same timestamp, so it cannot cross midnight); yesterday is looked up too
+  const now = nowS();
+  if (await val("lineEvents/" + line.dayKey(now - 86400) + "/" + ev.webhookEventId)) return false;
+  const r = await db().ref("lineEvents/" + line.eventDay(ev, now) + "/" + ev.webhookEventId).transaction((c) => (c ? undefined : now));
+  if (r.committed) dropOldEvents(now);
   return r.committed;
 }
 

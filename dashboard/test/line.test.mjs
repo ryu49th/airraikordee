@@ -141,3 +141,14 @@ test("lineLogin CORS: exactly the project's hosting origins, never a wildcard", 
   assert.deepEqual(LOGIN_ORIGINS, ["https://airraikordee.web.app", "https://airraikordee.firebaseapp.com"]);
   assert.ok(LOGIN_ORIGINS.every((o) => /^https:\/\/[a-z0-9.-]+$/.test(o)));
 });
+
+test("dedupe day key comes from the event time; old days are found by range", () => {
+  const { eventDay, oldDays, dayKey } = createRequire(import.meta.url)("../functions/line.js");
+  const t = Date.UTC(2026, 10, 29, 23, 59, 0);
+  assert.equal(eventDay({ timestamp: t }, 0), "2026-11-29");
+  assert.equal(eventDay({ timestamp: t }, (t + 120000) / 1000), "2026-11-29");
+  assert.equal(eventDay({}, t / 1000), "2026-11-29");
+  const now = Date.UTC(2026, 11, 3, 1, 0, 0) / 1000;
+  assert.deepEqual(oldDays(["2020-01-01", "2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03"], now), ["2020-01-01", "2026-11-30", "2026-12-01"]);
+  assert.equal(dayKey(now - 86400), "2026-12-02");
+});

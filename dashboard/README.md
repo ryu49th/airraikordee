@@ -27,8 +27,8 @@ the page signs in by itself. Use a throwaway test account. Login cannot be remov
 rules only let a signed-in owner read a unit (E5).
 
 **Deploy (DB-12):** `npm i -g firebase-tools`, `firebase login`, make sure `public/config.js` exists, then from
-`dashboard/`: `firebase deploy --only hosting --project airraikordee` (page only). The LINE functions are deployed
-separately, see LINE below.
+`dashboard/`: `firebase deploy --only hosting --project airraikordee` (page only). The LINE page needs the newer database
+rules and the functions, so use the full command under LINE below for this branch.
 
 ## Screens
 
@@ -74,7 +74,7 @@ Blaze plan needed):
 2. `functions/.env.airraikordee` (not secret, committed): `LIFF_ID` and `LINE_LOGIN_CHANNEL_ID`
 3. `firebase functions:secrets:set LINE_CHANNEL_SECRET`, `LINE_CHANNEL_TOKEN`, `GEMINI_API_KEY`
 4. In `public/config.js` add `export const liff = {...}` (see `config.example.js`).
-5. `cd functions && npm ci`, then `firebase deploy --only functions,hosting --project airraikordee`
+5. `cd functions && npm ci`, then `firebase deploy --only database,functions,hosting --project airraikordee` (the database rules go first: the page needs `linkcode_ts`, the code format and the owner's read of `users/(uid)/line`; hosting without them shows no linked status and cannot make a code)
 6. Put the `lineWebhook` URL in the Messaging API channel and turn "Use webhook" on.
 7. The service account that runs `lineLogin` needs the role "Service Account Token Creator" (custom tokens).
 8. Rich menu: `LINE_CHANNEL_TOKEN=... LIFF_ID=... node line/richmenu.mjs`

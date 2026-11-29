@@ -82,6 +82,11 @@ function codeFresh(madeAt, now, ttl) { return typeof madeAt === "number" && now 
 // the LINE and Gemini base URLs may be replaced only inside the local emulator test, never in production
 function apiBase(env, name, fallback) { return env.FUNCTIONS_EMULATOR === "true" && env[name] ? env[name] : fallback; }
 
+// LINE sends the same `timestamp` again on a redelivery, so the day key comes from the event, not from the handling time
+const dayKey = (sec) => new Date(sec * 1000).toISOString().slice(0, 10);
+function eventDay(ev, now) { return dayKey(typeof ev.timestamp === "number" ? ev.timestamp / 1000 : now); }
+function oldDays(keys, now, keepDays = 2) { const cut = dayKey(now - keepDays * 86400); return keys.filter((k) => k <= cut); }
+
 function finishReason(resp) { return resp && resp.candidates && resp.candidates[0] && resp.candidates[0].finishReason; }
 
 function ago(ts, now) {
@@ -130,4 +135,4 @@ function isFresh(a, now) { return typeof a.ts !== "number" || now - a.ts <= ALER
 const HOW_TO_LINK = "เชื่อมบัญชีก่อน: เปิดแดชบอร์ด สมัครและเพิ่มเครื่อง แล้วไปที่ ตั้งค่า > LINE กดสร้างรหัส และพิมพ์ \"เชื่อม <รหัส>\" ที่แชตนี้";
 const HELP = "พิมพ์:\n• ข้อมูล\n• สาเหตุ\n• พัดลม 60 หรือ พัดลม ออโต้\n• แดชบอร์ด\n• ยกเลิก (เลิกเชื่อม)\nหรือถามเป็นประโยค เช่น \"ห้องฝุ่นเยอะไหม\"";
 
-module.exports = { buildPrompt, extractAnswer, verifySignature, parseCommand, formatStatus, formatCause, formatAlert, isFresh, fanConfig, pmBand, codeFresh, finishReason, apiBase, STALE_S, LOGIN_ORIGINS, HELP, HOW_TO_LINK, ADVICE_TH, LINK_RE };
+module.exports = { buildPrompt, extractAnswer, verifySignature, parseCommand, formatStatus, formatCause, formatAlert, isFresh, fanConfig, pmBand, codeFresh, finishReason, apiBase, eventDay, oldDays, dayKey, STALE_S, LOGIN_ORIGINS, HELP, HOW_TO_LINK, ADVICE_TH, LINK_RE };

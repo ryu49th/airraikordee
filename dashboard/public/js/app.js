@@ -6,6 +6,7 @@ import { inLine, liffToken } from "./liff.js";
 
 const $ = (id) => document.getElementById(id);
 const nowS = () => Math.floor(Date.now() / 1000);
+const serverNowS = () => nowS() + ((ui.store && ui.store.serverOffsetS) || 0);   // server clock: the bot and the rules judge link codes by it
 
 const ui = {
   store: null,
@@ -150,7 +151,8 @@ function startDevice(id) {
   ui.unsub.push(ui.store.listenLast(base + "alerts", 50, renderAlerts, onListenError));
   ui.line = null;
   renderLineLink();
-  ui.unsub.push(ui.store.listen("users/" + ui.user.uid + "/line", (v) => { ui.line = v; renderLineLink(); }, onListenError));
+  ui.unsub.push(ui.store.listen("users/" + ui.user.uid + "/line", (v) => { ui.line = v; renderLineLink(); },
+    () => { ui.line = null; renderLineLink(); }));
   subscribeHistory();
   show("dash");
 }
@@ -418,7 +420,7 @@ const LINK_CODE_SECONDS = 10 * 60;   // the bot accepts a code for 10 minutes (f
 function resetLineCard() {
   if (lineCodeTimer) clearInterval(lineCodeTimer);
   lineCodeTimer = null;
-  ui.lineCodeMadeAt = null;
+  ui.lineCodeBaseTs = undefined;
   $("line-code-box").hidden = true;
   setText("line-status", "");
 }
@@ -428,7 +430,7 @@ function renderLineLink() {
   setText("line-linked", l && L.isNum(l.ts)
     ? "เชื่อมกับ LINE แล้วเมื่อ " + new Date(l.ts * 1000).toLocaleString("th-TH", { timeZone: "Asia/Bangkok", dateStyle: "medium", timeStyle: "short" })
     : "ยังไม่ได้เชื่อมกับ LINE");
-  if (ui.lineCodeMadeAt && l && L.isNum(l.ts) && l.ts >= ui.lineCodeMadeAt - 5) {
+  if (ui.lineCodeBaseTs !== undefined && l && L.isNum(l.ts) && l.ts !== ui.lineCodeBaseTs) {
     resetLineCard();
     setText("line-status", "เชื่อมกับ LINE แล้ว");
   }
@@ -443,12 +445,11 @@ function renderLineAlerts() {
 async function makeLineCode(btn) {
   resetLineCard();
   const code = L.newLinkCode();
-  const madeAt = nowS();
+  const madeAt = serverNowS();
   const path = "users/" + ui.user.uid + "/linkcode";
   busy(btn, true);
   try {
-    await ui.store.set(path + "_ts", madeAt);
-    await ui.store.set(path, code);
+    await ui.store.update("users/" + ui.user.uid, { linkcode: code, linkcode_ts: madeAt });
   } catch (err) {
     setText("line-status", "สร้างรหัสไม่สำเร็จ: " + errorText(err));
     busy(btn, false);
@@ -457,9 +458,9 @@ async function makeLineCode(btn) {
   busy(btn, false);
   setText("line-code", "เชื่อม " + code);
   $("line-code-box").hidden = false;
-  ui.lineCodeMadeAt = madeAt;
+  ui.lineCodeBaseTs = ui.line && L.isNum(ui.line.ts) ? ui.line.ts : null;
   const tick = () => {
-    const left = madeAt + LINK_CODE_SECONDS - nowS();
+    const left = madeAt + LINK_CODE_SECONDS - serverNowS();
     if (left <= 0) {
       resetLineCard();
       setText("line-status", "รหัสหมดอายุ สร้างรหัสใหม่ได้");

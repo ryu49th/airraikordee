@@ -21,8 +21,9 @@ export async function firebaseStore(config) {
   }
   const r = (path) => D.ref(db, path);
 
-  return {
+  const store = {
     demo: false,
+    serverOffsetS: 0,   // server clock minus this device clock, in seconds (a wrong phone clock must not break link codes)
     onAuth: (cb) => A.onAuthStateChanged(auth, (u) => cb(u ? { uid: u.uid, email: u.email } : null)),
     signIn: (email, pw) => A.signInWithEmailAndPassword(auth, email, pw),
     signUp: (email, pw) => A.createUserWithEmailAndPassword(auth, email, pw),
@@ -36,6 +37,8 @@ export async function firebaseStore(config) {
     update: (path, obj) => D.update(r(path), obj),
     push: (path, value) => D.push(r(path), value),
   };
+  D.onValue(r(".info/serverTimeOffset"), (s) => { store.serverOffsetS = Math.round((s.val() || 0) / 1000); });
+  return store;
 }
 
 // ---------------------------------------------------------------- demo
@@ -104,6 +107,7 @@ export function demoStore(seed) {
   const user = { uid: "demo-user", email: "demo@airraikordee.example" };
   const store = {
     demo: true,
+    serverOffsetS: 0,
     onAuth: (cb) => setTimeout(() => cb(user), 0),
     signIn: async () => user,
     signUp: async () => user,

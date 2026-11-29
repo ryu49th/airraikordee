@@ -157,9 +157,29 @@ try {
     assert.equal(again.text, "");
   });
 
+  await step("dedupe follows the event's own day, and every old day is cleaned up", async () => {
+    const day = (s) => new Date(s * 1000).toISOString().slice(0, 10);
+    const t = Math.floor(Date.now() / 1000);
+    await db("PUT", "lineEvents/2020-01-01/old1", 1);
+    await db("PUT", `lineEvents/${day(t - 3 * 86400)}/old2`, 1);
+    await db("PUT", `lineEvents/${day(t - 86400)}/EV-Y`, t - 86400 + 60);
+    const again = await webhook("ข้อมูล", "U1", { eventId: "EV-Y", redelivery: true });
+    assert.equal(again.text, "");
+    const ev2 = { eventId: "EV-2" };
+    assert.match((await webhook("ข้อมูล", "U1", ev2)).text, /PM2\.5/);
+    await sleep(1500);
+    assert.equal((await db("GET", "lineEvents/2020-01-01")).body, null);
+    assert.equal((await db("GET", `lineEvents/${day(t - 3 * 86400)}`)).body, null);
+    assert.ok((await db("GET", `lineEvents/${day(t)}/EV-2`)).body, "today's key is kept");
+  });
+
   await step("the client cannot write a bad link code", async () => {
     assert.equal((await db("PUT", `users/${uid}/linkcode`, "short", owner.idToken)).status, 401);
     assert.equal((await db("PUT", `users/${uid}/linkcode`, "0O1IABCD", owner.idToken)).status, 401);
+    const t = Math.floor(Date.now() / 1000);
+    assert.equal((await db("PUT", `users/${uid}/linkcode_ts`, t + 3600, owner.idToken)).status, 401);
+    assert.equal((await db("PUT", `users/${uid}/linkcode_ts`, t + 30, owner.idToken)).status, 200);
+    assert.equal((await db("PUT", `users/${uid}/linkcode_ts`, "yesterday", owner.idToken)).status, 401);
   });
 
   const alert = (key, extra) => db("PUT", `devices/${DEV}/alerts/${key}`, { ts: Math.floor(Date.now() / 1000), type: "pm_high", level: "warn", title: "PM2.5 สูง", text: "PM2.5 68 µg/m³ เกิน 10 นาที", ...extra }, device.idToken);
