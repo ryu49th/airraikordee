@@ -142,7 +142,7 @@ export class World {
   }
 
   /** Demo button: someone starts cooking. */
-  cook() { this.burst += 55; }
+  cook() { this.burst += 90; }
   setOnline(houseId: string, v: boolean) {
     const h = this.houses.get(houseId);
     if (!h) return;
