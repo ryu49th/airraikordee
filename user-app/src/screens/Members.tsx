@@ -17,13 +17,14 @@ export function Members({ be, house, onClose, onLeft, onLeaving }: { be: Backend
   const [copied, setCopied] = useState<null | boolean>(null);
   const [ask, setAsk] = useState<Ask | null>(null);
   const [menu, setMenu] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const trig = useRef<HTMLElement | null>(null);
   const ask_ = (a: Ask) => (e: React.MouseEvent<HTMLElement>) => { trig.current = e.currentTarget; setAsk(a); };
   const closeBtn = useRef<HTMLButtonElement>(null);
   // focus goes back to the button that opened the confirm; if that button is gone (a removed member), to the sheet's close button
   const closeAsk = () => { setAsk(null); setTimeout(() => (trig.current?.isConnected ? trig.current : closeBtn.current)?.focus(), 0); };
   const [local, setLocal] = useState<{ code: string; expiresTs: number } | null>(null);
-  const run = async (f: () => Promise<unknown>) => { setErr(null); try { await f(); setMenu(null); } catch (e) { setErr(e instanceof BackendError ? e.message : "ทำไม่สำเร็จ ลองใหม่"); } };
+  const run = async (f: () => Promise<unknown>) => { if (busy) return; setBusy(true); setErr(null); try { await f(); setMenu(null); } catch (e) { setErr(e instanceof BackendError ? e.message : "ทำไม่สำเร็จ ลองใหม่"); } finally { setBusy(false); } };
   const invite = house.invite ?? local;
   const left = invite ? Math.max(0, invite.expiresTs - now) : 0;
   const inv = invite && left > 0 ? invite : null;
@@ -78,7 +79,7 @@ export function Members({ be, house, onClose, onLeft, onLeaving }: { be: Backend
             <p className="text-[16px] font-semibold">{confirmText.t}</p>
             <p className="mt-1 text-[14px] text-ink-dim">{confirmText.d}</p>
             <div className="mt-3 flex gap-2">
-              {confirmText.ok && <button onClick={doAsk} className="min-h-11 flex-1 rounded-full border border-danger text-[15px] font-semibold text-danger">{confirmText.ok}</button>}
+              {confirmText.ok && <button disabled={busy} onClick={doAsk} className="min-h-11 flex-1 rounded-full border border-danger disabled:opacity-60 text-[15px] font-semibold text-danger">{confirmText.ok}</button>}
               <button autoFocus onClick={closeAsk} className="min-h-11 flex-1 rounded-full bg-white font-semibold text-[#12222e]">{confirmText.ok ? "ยกเลิก" : "เข้าใจแล้ว"}</button>
             </div>
           </Card>
@@ -93,7 +94,7 @@ export function Members({ be, house, onClose, onLeft, onLeaving }: { be: Backend
                 <p className="text-center text-[13px] text-ink-dim">ใช้ได้อีก {hrs > 0 ? `${hrs} ชม. ` : ""}{mins} นาที · ให้คนในบ้านกรอกในแอป</p>
                 <button onClick={async () => { try { await navigator.clipboard.writeText(inv.code); setCopied(true); } catch { setCopied(false); } setTimeout(() => setCopied(null), 2000); }} className="mt-3 flex min-h-11 w-full items-center justify-center gap-2 rounded-full border border-glass-line"><Copy size={16} aria-hidden /> {copied === true ? "คัดลอกแล้ว" : copied === false ? "คัดลอกไม่ได้ จดรหัสนี้ไว้" : "คัดลอกรหัส"}</button>
               </>
-            ) : <button onClick={() => run(async () => setLocal(await be.createInvite(house.id)))} className="mt-3 min-h-11 w-full rounded-full bg-white font-semibold text-[#12222e]">สร้างรหัสเชิญ</button>}
+            ) : <button disabled={busy} onClick={() => run(async () => setLocal(await be.createInvite(house.id)))} className="mt-3 min-h-11 w-full rounded-full bg-white font-semibold text-[#12222e] disabled:opacity-60">{busy ? "กำลังสร้าง…" : "สร้างรหัสเชิญ"}</button>}
           </Card>
         )}
         <Card>
