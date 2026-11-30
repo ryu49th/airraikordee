@@ -31,6 +31,7 @@ export interface Device {
   fault: string | null;
   node: { ramPct: number; diskPct: number; uptimeH: number; rssi: number };
   cause: { key: string; label: string; confirmed: boolean | null } | null;
+  charger: { mode: string; batteryPct: number; fault: string | null } | null;
 }
 
 export interface House {

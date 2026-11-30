@@ -1,0 +1,26 @@
+@import "tailwindcss";
+@import "@fontsource/ibm-plex-sans-thai/300.css";
+@import "@fontsource/ibm-plex-sans-thai/400.css";
+@import "@fontsource/ibm-plex-sans-thai/600.css";
+
+@theme {
+  --font-sans: "IBM Plex Sans Thai", system-ui, sans-serif;
+  --color-ink: #eef3f7;
+  --color-ink-dim: #b4c2cf;
+  --color-glass: rgb(255 255 255 / 0.09);
+  --color-glass-line: rgb(255 255 255 / 0.16);
+  --color-band-1: #5fd4a0;
+  --color-band-2: #9bd96b;
+  --color-band-3: #e8d36a;
+  --color-band-4: #f0a04b;
+  --color-band-5: #ef6a5b;
+}
+html, body, #root { height: 100%; margin: 0; }
+body { background: #0b1118; color: var(--color-ink); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
+@layer base {
+  button { font: inherit; color: inherit; cursor: pointer; }
+  :focus-visible { outline: 2px solid #fff; outline-offset: 2px; border-radius: 8px; }
+}
+.scroll-y { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
+.scroll-y::-webkit-scrollbar { display: none; }
+@media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }

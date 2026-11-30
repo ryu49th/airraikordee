@@ -1,0 +1,19 @@
+import { pmBand } from "../lib/logic.js";
+
+export interface BandStyle { key: string; n: 1 | 2 | 3 | 4 | 5; label: string; word: string; hint: string; color: string; bg: string }
+const S: Record<string, Omit<BandStyle, "key" | "label">> = {
+  very_good: { n: 1, word: "อากาศดีมาก", hint: "เปิดหน้าต่างรับลมได้", color: "#5fd4a0", bg: "linear-gradient(170deg,#1c5d63,#173a52 55%,#13222f)" },
+  good: { n: 2, word: "อากาศดี", hint: "ใช้ชีวิตตามปกติได้เลย", color: "#9bd96b", bg: "linear-gradient(170deg,#2d5f45,#1d4247 55%,#13222f)" },
+  moderate: { n: 3, word: "อากาศปานกลาง", hint: "คนแพ้ง่ายควรอยู่ในห้องที่ปิด", color: "#e8d36a", bg: "linear-gradient(170deg,#5d5427,#3a3a2e 55%,#17202a)" },
+  unhealthy_sensitive: { n: 4, word: "เริ่มมีผลต่อสุขภาพ", hint: "ปิดหน้าต่าง ใส่หน้ากากเมื่อออกนอกบ้าน", color: "#f0a04b", bg: "linear-gradient(170deg,#6c4524,#43322d 55%,#1a1c24)" },
+  unhealthy: { n: 5, word: "อากาศไม่ดี", hint: "ปิดหน้าต่าง อยู่ในห้องที่เปิดเครื่อง", color: "#ef6a5b", bg: "linear-gradient(170deg,#6e2d2b,#442a31 55%,#1b1a23)" },
+};
+const UNKNOWN: BandStyle = { key: "unknown", n: 1, label: "ไม่มีข้อมูล", word: "ยังไม่มีข้อมูล", hint: "รอสัญญาณจากเครื่อง", color: "#9aa8b5", bg: "linear-gradient(170deg,#2a3440,#1a222b 60%,#12171d)" };
+
+export function bandStyle(pm: number | null): BandStyle {
+  const b = pmBand(pm) as { key: string; label: string };
+  const s = S[b.key];
+  return s ? { key: b.key, label: b.label, ...s } : UNKNOWN;
+}
+export const OFFLINE_BG = "linear-gradient(170deg,#2b2f35,#1a1d22 60%,#111317)";
+export const personColor = (hue: number) => `oklch(0.74 0.12 ${hue})`;

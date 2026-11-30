@@ -71,7 +71,8 @@ export class World {
       fanMode: "auto", fanPct: 25, nightEnabled: true, nightStart: "22:00", nightEnd: "06:00", nightFanMax: 40,
       pmAlert: 35, filterPct: 82, filterClogging: false, fault: null,
       node: { ramPct: 41, diskPct: 38, uptimeH: 126, rssi: -58 },
-      cause: { key: "cooking", label: causeLabel({ key: "cooking" }) || "ทำอาหาร", confirmed: null },
+      charger: { mode: "พร้อมชาร์จ", batteryPct: 74, fault: null },
+      cause: { key: "cooking", label: causeLabel("cooking"), confirmed: null },
     };
     const h: House = {
       id: this.id("house"), name: "บ้านของเรา", device,
