@@ -8,7 +8,7 @@ import { useNow } from "../lib/useHouse";
 
 type Ask = { kind: "transfer" | "remove" | "leave"; pid: string };
 
-export function Members({ be, house, onClose, onLeft }: { be: Backend; house: House; onClose: () => void; onLeft: () => void }) {
+export function Members({ be, house, onClose, onLeft, onLeaving }: { be: Backend; house: House; onClose: () => void; onLeft: () => void; onLeaving: (v: boolean) => void }) {
   const now = useNow();
   const me = be.me();
   const mine = house.members.find((m) => m.personId === me.id);
@@ -27,12 +27,13 @@ export function Members({ be, house, onClose, onLeft }: { be: Backend; house: Ho
 
   const confirmText = ask && (ask.kind === "transfer" ? { t: `ให้${nameOf(ask.pid)}เป็นเจ้าของแทน?`, d: "คุณจะเป็นสมาชิก เชิญหรือเชิญคนออกไม่ได้อีก", ok: "โอนความเป็นเจ้าของ" }
     : ask.kind === "remove" ? { t: `เชิญ${nameOf(ask.pid)}ออกจากบ้าน?`, d: `${nameOf(ask.pid)}จะดูและปรับเครื่องนี้ไม่ได้อีก จนกว่าจะได้รับเชิญใหม่`, ok: "เชิญออก" }
-    : { t: "ออกจากบ้านนี้?", d: owner && house.members.length === 1 ? "คุณเป็นคนเดียวในบ้าน เครื่องจะถูกปลดออกจากบัญชีและลงทะเบียนใหม่ได้" : "คุณจะไม่เห็นเครื่องนี้อีก จนกว่าจะได้รับเชิญใหม่", ok: "ออกจากบ้าน" });
+    : owner && house.members.length > 1 ? { t: "ออกจากบ้านไม่ได้ตอนนี้", d: "คุณเป็นเจ้าของ ให้เจ้าของคนใหม่ก่อน (กด จัดการ ที่ชื่อสมาชิก แล้วเลือก ให้เป็นเจ้าของ) จึงออกได้", ok: "" }
+    : { t: "ออกจากบ้านนี้?", d: owner ? "คุณเป็นคนเดียวในบ้าน เครื่องจะถูกปลดออกจากบัญชีของคุณ" : "คุณจะไม่เห็นเครื่องนี้อีก จนกว่าจะได้รับเชิญใหม่", ok: "ออกจากบ้าน" });
   const doAsk = () => {
     if (!ask) return;
     if (ask.kind === "transfer") return run(() => be.transferOwner(house.id, ask.pid));
     if (ask.kind === "remove") return run(() => be.removeMember(house.id, ask.pid));
-    return run(async () => { await be.leaveHouse(house.id); onLeft(); });
+    return run(async () => { onLeaving(true); try { await be.leaveHouse(house.id); } catch (e) { onLeaving(false); throw e; } onLeft(); });
   };
 
   return (
@@ -70,8 +71,8 @@ export function Members({ be, house, onClose, onLeft }: { be: Backend; house: Ho
             <p className="text-[16px] font-semibold">{confirmText.t}</p>
             <p className="mt-1 text-[14px] text-ink-dim">{confirmText.d}</p>
             <div className="mt-3 flex gap-2">
-              <button autoFocus onClick={doAsk} className="min-h-11 flex-1 rounded-full bg-white font-semibold text-[#12222e]">{confirmText.ok}</button>
-              <button onClick={() => setAsk(null)} className="min-h-11 flex-1 rounded-full border border-glass-line">ยกเลิก</button>
+              {confirmText.ok && <button autoFocus onClick={doAsk} className="min-h-11 flex-1 rounded-full bg-white font-semibold text-[#12222e]">{confirmText.ok}</button>}
+              <button autoFocus={!confirmText.ok} onClick={() => setAsk(null)} className="min-h-11 flex-1 rounded-full border border-glass-line">{confirmText.ok ? "ยกเลิก" : "เข้าใจแล้ว"}</button>
             </div>
           </Card>
         )}

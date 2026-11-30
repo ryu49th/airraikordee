@@ -29,7 +29,7 @@ export function Home({ be, house, paused, onDetails, onMembers }: { be: Backend;
 
   return (
     <section className="relative flex h-full flex-col overflow-hidden" style={{ background: online ? band.bg : OFFLINE_BG, transition: "background 1s" }} aria-label="หน้าหลัก">
-      <Airflow speed={online ? d.fanPct : 0} color={band.color} paused={paused} />
+      <Airflow speed={online ? d.fanPct ?? 0 : 0} color={band.color} paused={paused} />
       <header className="relative flex items-center justify-between px-5 pt-[max(16px,env(safe-area-inset-top))]">
         <div>
           <h1 className="text-[17px] font-semibold leading-tight">{d.room}</h1>
@@ -67,9 +67,9 @@ export function Home({ be, house, paused, onDetails, onMembers }: { be: Backend;
         <Card>
           <div className="mb-3 flex items-baseline justify-between">
             <span className="text-[16px] font-semibold">พัดลม</span>
-            <span className="text-[14px] text-ink-dim tabular-nums">{online ? `${Math.round(d.fanPct)}% · ${FAN_NOTE[pending ?? d.fanMode]}` : "ไม่ทราบสถานะ"}</span>
+            <span className="text-[14px] text-ink-dim tabular-nums">{online ? `${d.fanPct == null ? "–" : Math.round(d.fanPct) + "%"} · ${FAN_NOTE[pending ?? d.fanMode]}` : "ไม่ทราบสถานะ"}</span>
           </div>
-          <Seg label="โหมดพัดลม" value={pending ?? d.fanMode} options={FAN} disabled={!online} onChange={setFan} />
+          <Seg label="โหมดพัดลม" value={online ? pending ?? d.fanMode : null} options={FAN} disabled={!online} onChange={setFan} />
           {!online && <p className="mt-2 text-[13px] text-ink-dim">ปรับพัดลมไม่ได้ขณะเครื่องออฟไลน์</p>}
           {fanErr && <p role="alert" className="mt-2 text-[13px] text-danger">ส่งคำสั่งไม่สำเร็จ ลองใหม่อีกครั้ง</p>}
         </Card>

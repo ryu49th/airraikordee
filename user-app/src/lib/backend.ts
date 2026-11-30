@@ -20,18 +20,18 @@ export interface Device {
   online: boolean;
   lastSeenTs: number;
   fanMode: FanMode;
-  fanPct: number;
+  fanPct: number | null;
   nightEnabled: boolean;
   nightStart: string;
   nightEnd: string;
   nightFanMax: number;
   pmAlert: number;
-  filterPct: number;
+  filterPct: number | null;
   filterClogging: boolean;
   fault: string | null;
-  node: { ramPct: number; diskPct: number; uptimeH: number; rssi: number };
+  node: { ramPct: number | null; diskPct: number | null };
   cause: { key: string; label: string; ts: number } | null;
-  charger: { mode: string; batteryPct: number; fault: string | null } | null;
+  charger: { mode: string; batteryPct: number | null; fault: string | null } | null;
 }
 
 export interface House {
@@ -69,7 +69,7 @@ export interface Backend {
   setNight(houseId: string, v: { enabled?: boolean; start?: string; end?: string; fanMax?: number }): Promise<void>;
   setPmAlert(houseId: string, v: number): Promise<void>;
   rename(houseId: string, v: { house?: string; room?: string }): Promise<void>;
-  causeFeedback(houseId: string, correct: boolean): Promise<void>;
+  causeFeedback(houseId: string, causeTs: number, correct: boolean): Promise<void>;
   resetFilter(houseId: string): Promise<void>;
 
   createInvite(houseId: string): Promise<{ code: string; expiresTs: number }>;

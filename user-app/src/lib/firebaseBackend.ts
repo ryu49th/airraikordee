@@ -25,7 +25,11 @@ export class FirebaseBackend implements Backend {
 
   async houses() {
     const mine = (await val(this.db, `users/${this.uid}/devices`)) ?? {};
-    return Promise.all(Object.keys(mine).map(async (id) => ({ id, name: ((await val(this.db, `devices/${id}/meta/name`)) as unknown as string) ?? "บ้านของเรา" })));
+    const rows = await Promise.all(Object.keys(mine).map(async (id) => {
+      try { return { id, name: ((await val(this.db, `devices/${id}/meta/name`)) as unknown as string) ?? "บ้านของเรา" }; }
+      catch { return null; }   // a stale link (unit released, access gone) must not block the others
+    }));
+    return rows.filter((r): r is { id: string; name: string } => r !== null);
   }
 
   async claimDevice(code: string, room: string): Promise<House> {
@@ -41,6 +45,7 @@ export class FirebaseBackend implements Backend {
       [`claims/${key}/used`]: true,
       [`devices/${id}/members/${this.uid}`]: { role: "owner", name: me.name, color: me.color, joinedTs: Math.floor(Date.now() / 1000) },
       [`devices/${id}/meta`]: { name: "บ้านของเรา", room: room.trim().slice(0, 30) },
+      [`devices/${id}/activity/${push(ref(this.db, `devices/${id}/activity`)).key}`]: { ts: Math.floor(Date.now() / 1000), uid: this.uid, text: "ลงทะเบียนเครื่อง" },
     });
     return this.read(id);
   }
@@ -54,6 +59,7 @@ export class FirebaseBackend implements Backend {
     await update(ref(this.db), {
       [`users/${this.uid}/devices/${inv.deviceId}`]: { code: "invite:" + code },
       [`devices/${inv.deviceId}/members/${this.uid}`]: { role: "member", name: me.name, color: me.color, joinedTs: Math.floor(Date.now() / 1000) },
+      [`devices/${inv.deviceId}/activity/${push(ref(this.db, `devices/${inv.deviceId}/activity`)).key}`]: { ts: Math.floor(Date.now() / 1000), uid: this.uid, text: "เข้าร่วมบ้าน" },
     });
     return this.read(inv.deviceId);
   }
@@ -75,14 +81,14 @@ export class FirebaseBackend implements Backend {
     const cause = d.cause?.latest ?? null;
     const device: Device = {
       id, room: d.meta?.room ?? "ห้องนั่งเล่น", online, lastSeenTs: last,
-      fanMode: fanModeOf(cfg, st), fanPct: num(n1?.fan_pct) ?? 0,
+      fanMode: fanModeOf(cfg, st), fanPct: num(n1?.fan_pct),
       nightEnabled: cfg?.night_enabled !== false, nightStart: cfg?.night_start ?? "22:00", nightEnd: cfg?.night_end ?? "06:00",
       nightFanMax: num(cfg?.night_fan_max_pct) ?? 40, pmAlert: num(cfg?.pm_alert) ?? 35,
-      filterPct: filterHours == null ? 100 : Math.max(0, Math.round(100 - (filterHours / 2000) * 100)),   // 2,000 h is a placeholder life, to confirm with Lee
+      filterPct: filterHours == null ? null : Math.max(0, Math.round(100 - (filterHours / 2000) * 100)),   // 2,000 h is a placeholder life, to confirm with Lee
       filterClogging: ratio != null && ratio < 0.7, fault: null,
-      node: { ramPct: num(health?.ram_pct) ?? 0, diskPct: num(health?.disk_pct) ?? 0, uptimeH: 0, rssi: -60 },
+      node: { ramPct: num(health?.ram_pct), diskPct: num(health?.disk_pct) },
       cause: cause ? { key: cause.cause, label: causeLabel(cause.cause), ts: num(cause.ts) ?? 0 } : null,
-      charger: n2 ? { mode: String(n2.mode ?? "–"), batteryPct: num(n2.est_percent) ?? 0, fault: n2.fault ?? null } : null,
+      charger: n2 ? { mode: String(n2.mode ?? "–"), batteryPct: num(n2.est_percent), fault: n2.fault ?? null } : null,
     };
     const members: Member[] = Object.entries<any>(d.members ?? {}).map(([pid, m]) => ({ personId: pid, role: m.role, joinedTs: num(m.joinedTs) ?? 0, online: false }));
     const people: Record<string, Person> = Object.fromEntries(Object.entries<any>(d.members ?? {}).map(([pid, m]) => [pid, { id: pid, name: m.name ?? "?", color: num(m.color) ?? 200 }]));
@@ -140,14 +146,20 @@ export class FirebaseBackend implements Backend {
     }));
   }
 
-  private async act(id: string, text: string | null) {
-    if (text) await push(ref(this.db, `devices/${id}/activity`), { ts: Math.floor(Date.now() / 1000), uid: this.uid, text });
+  private write(id: string, paths: Record<string, unknown>, text: string | null) {
+    const o: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(paths)) o[`devices/${id}/${k}`] = v;
+    if (text) {
+      const key = push(ref(this.db, `devices/${id}/activity`)).key;
+      o[`devices/${id}/activity/${key}`] = { ts: Math.floor(Date.now() / 1000), uid: this.uid, text };
+    }
+    return update(ref(this.db), o);
   }
-  private cfg(id: string, v: Record<string, unknown>) { return update(ref(this.db, `devices/${id}/config`), v); }
+  private cfgPaths(v: Record<string, unknown>) { return Object.fromEntries(Object.entries(v).map(([k, x]) => ["config/" + k, x])); }
 
   async setFan(id: string, mode: FanMode) {
-    await this.cfg(id, mode === "auto" ? { fan_mode: "auto", manual_fan_pct: null } : { fan_mode: "manual", manual_fan_pct: mode === "quiet" ? 20 : 100 });
-    await this.act(id, `ปรับพัดลมเป็นโหมด${{ auto: "อัตโนมัติ", quiet: "เงียบ", strong: "แรง" }[mode]}`);
+    const v = mode === "auto" ? { fan_mode: "auto", manual_fan_pct: null } : { fan_mode: "manual", manual_fan_pct: mode === "quiet" ? 20 : 100 };
+    await this.write(id, this.cfgPaths(v), `ปรับพัดลมเป็นโหมด${{ auto: "อัตโนมัติ", quiet: "เงียบ", strong: "แรง" }[mode]}`);
   }
   async setNight(id: string, v: { enabled?: boolean; start?: string; end?: string; fanMax?: number }) {
     const o: Record<string, unknown> = {};
@@ -155,25 +167,23 @@ export class FirebaseBackend implements Backend {
     if (v.start) o.night_start = v.start;
     if (v.end) o.night_end = v.end;
     if (v.fanMax !== undefined) o.night_fan_max_pct = v.fanMax;
-    await this.cfg(id, o); await this.act(id, "ตั้งโหมดกลางคืน");
+    await this.write(id, this.cfgPaths(o), "ตั้งโหมดกลางคืน");
   }
-  async setPmAlert(id: string, v: number) { await this.cfg(id, { pm_alert: v }); await this.act(id, `ตั้งแจ้งเตือนฝุ่นที่ ${v}`); }
+  async setPmAlert(id: string, v: number) { await this.write(id, this.cfgPaths({ pm_alert: v }), `ตั้งแจ้งเตือนฝุ่นที่ ${v}`); }
   async rename(id: string, v: { house?: string; room?: string }) {
     const o: Record<string, string> = {};
     if (v.house) o["meta/name"] = v.house.trim().slice(0, 30);
     if (v.room) o["meta/room"] = v.room.trim().slice(0, 30);
-    await update(ref(this.db, `devices/${id}`), o); await this.act(id, "เปลี่ยนชื่อ");
+    await this.write(id, o, "เปลี่ยนชื่อ");
   }
-  async causeFeedback(id: string, correct: boolean) {
+  async causeFeedback(id: string, causeTs: number, correct: boolean) {
     if (correct) return;
-    const c = (await val(this.db, `devices/${id}/cause/latest`)) as J;
-    if (!c) return;
-    await push(ref(this.db, `devices/${id}/feedback`), feedbackRecord({ ts: c.ts }, false));
+    await push(ref(this.db, `devices/${id}/feedback`), feedbackRecord({ ts: causeTs }, false));
   }
   async resetFilter(id: string) {
     // the real reset is a unit command: it zeroes filter_hours and records a new fan-speed baseline
-    await push(ref(this.db, `devices/${id}/ui_cmd`), uiCmdRecord("reset_filter", this.uid, Math.floor(Date.now() / 1000)));
-    await this.act(id, "เปลี่ยนไส้กรองใหม่");
+    const key = push(ref(this.db, `devices/${id}/ui_cmd`)).key;
+    await this.write(id, { [`ui_cmd/${key}`]: uiCmdRecord("reset_filter", this.uid, Math.floor(Date.now() / 1000)) }, "เปลี่ยนไส้กรองใหม่");
   }
 
   async createInvite(id: string) {
@@ -193,20 +203,22 @@ export class FirebaseBackend implements Backend {
   async removeMember(id: string, pid: string) {
     await this.requireOwner(id);
     if (pid === this.uid) throw new BackendError("denied", "เจ้าของลบตัวเองไม่ได้");
-    await update(ref(this.db), { [`devices/${id}/members/${pid}`]: null, [`users/${pid}/devices/${id}`]: null });   // needs a rule that lets an owner clear a member's link
-    await this.act(id, "เชิญสมาชิกออกจากบ้าน");
+    const akey = push(ref(this.db, `devices/${id}/activity`)).key;
+    await update(ref(this.db), { [`devices/${id}/members/${pid}`]: null, [`users/${pid}/devices/${id}`]: null,
+      [`devices/${id}/activity/${akey}`]: { ts: Math.floor(Date.now() / 1000), uid: this.uid, text: "เชิญสมาชิกออกจากบ้าน" } });   // needs a rule that lets an owner clear a member's link
   }
   async leaveHouse(id: string) {
     const m = (await val(this.db, `devices/${id}/members`)) ?? {};
     const others = Object.keys(m).filter((k) => k !== this.uid);
     if (m[this.uid]?.role === "owner" && others.length > 0) throw new BackendError("denied", "โอนความเป็นเจ้าของก่อนออก");
-    await update(ref(this.db), { [`devices/${id}/members/${this.uid}`]: null, [`users/${this.uid}/devices/${id}`]: null });
+    const akey = push(ref(this.db, `devices/${id}/activity`)).key;
+    await update(ref(this.db), { [`devices/${id}/members/${this.uid}`]: null, [`users/${this.uid}/devices/${id}`]: null,
+      [`devices/${id}/activity/${akey}`]: { ts: Math.floor(Date.now() / 1000), uid: this.uid, text: "ออกจากบ้าน" } });
     // last owner leaving would also have to release claims/(code)/used for resale; that is an admin action and not done here
   }
   async transferOwner(id: string, pid: string) {
     const m = await this.requireOwner(id);
     if (!m[pid]) throw new BackendError("not_found", "ไม่พบสมาชิก");
-    await update(ref(this.db, `devices/${id}/members`), { [`${this.uid}/role`]: "member", [`${pid}/role`]: "owner" });
-    await this.act(id, "โอนความเป็นเจ้าของ");
+    await this.write(id, { [`members/${this.uid}/role`]: "member", [`members/${pid}/role`]: "owner" }, "โอนความเป็นเจ้าของ");
   }
 }

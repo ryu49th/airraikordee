@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { ScanLine, Keyboard, ChevronLeft, Check } from "lucide-react";
 import type { Backend, House } from "../lib/backend";
 import { BackendError } from "../lib/backend";
@@ -20,6 +20,7 @@ export function Register({ be, onDone }: { be: Backend; onDone: (h: House) => vo
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const me = be.me();
+  const uid = useId().replace(/:/g, "");
   const fail = (e: unknown) => setErr(e instanceof BackendError ? e.message : "ทำไม่สำเร็จ ลองใหม่อีกครั้ง");
   const back = step === "code" ? "login" : step === "name" ? "code" : step === "join" ? "login" : null;
 
@@ -64,8 +65,8 @@ export function Register({ be, onDone }: { be: Backend; onDone: (h: House) => vo
             </div>
           ) : (
             <div className="mt-5 flex flex-1 flex-col">
-              <label htmlFor="code" className="text-[14px] text-ink-dim">รหัส 8 ตัว เช่น AB12-CD34</label>
-              <input id="code" className={field + " mt-1 text-center uppercase"} value={code} maxLength={9} autoCapitalize="characters" autoComplete="off" onChange={(e) => { setErr(null); setCode(e.target.value); }} />
+              <label htmlFor={uid + "code"} className="text-[14px] text-ink-dim">รหัส 8 ตัว เช่น AB12-CD34</label>
+              <input id={uid + "code"} className={field + " mt-1 text-center uppercase"} value={code} maxLength={9} autoCapitalize="characters" autoComplete="off" onChange={(e) => { setErr(null); setCode(e.target.value); }} />
               {err && <p role="alert" className="mt-2 text-[14px] text-danger">{err}</p>}
               <div className="flex-1" />
               <button className={primary} disabled={!normalizeClaimCode(code)} onClick={() => setStep("name")}>ต่อไป</button>
@@ -78,8 +79,8 @@ export function Register({ be, onDone }: { be: Backend; onDone: (h: House) => vo
         <div className="flex flex-1 flex-col">
           <div className="mt-2 text-[13px] text-ink-dim">ขั้นที่ 3 จาก 3</div>
           <h1 className="mt-1 text-[26px] font-semibold">เครื่องนี้อยู่ห้องไหน</h1>
-          <label htmlFor="room" className="mt-5 text-[14px] text-ink-dim">ชื่อห้อง</label>
-          <input id="room" className={field + " mt-1"} value={room} maxLength={30} onChange={(e) => setRoom(e.target.value)} />
+          <label htmlFor={uid + "room"} className="mt-5 text-[14px] text-ink-dim">ชื่อห้อง</label>
+          <input id={uid + "room"} className={field + " mt-1"} value={room} maxLength={30} onChange={(e) => setRoom(e.target.value)} />
           <div className="mt-3 flex flex-wrap gap-2">{["ห้องนั่งเล่น", "ห้องนอน", "ห้องทำงาน"].map((r) => <button key={r} onClick={() => setRoom(r)} className="min-h-11 rounded-full border border-glass-line px-4 text-[15px]">{r}</button>)}</div>
           {err && <p role="alert" className="mt-3 text-[14px] text-danger">{err}</p>}
           <div className="flex-1" />
@@ -91,8 +92,8 @@ export function Register({ be, onDone }: { be: Backend; onDone: (h: House) => vo
         <div className="flex flex-1 flex-col">
           <h1 className="mt-6 text-[26px] font-semibold">เข้าร่วมบ้าน</h1>
           <p className="mt-2 text-[15px] text-ink-dim">ขอรหัสเชิญ 6 ตัวจากเจ้าของเครื่อง (ในแอปที่หน้า สมาชิกในบ้าน)</p>
-          <label htmlFor="inv" className="mt-5 text-[14px] text-ink-dim">รหัสเชิญ</label>
-          <input id="inv" className={field + " mt-1 text-center uppercase"} value={invite} maxLength={10} autoCapitalize="characters" autoComplete="off" onChange={(e) => { setErr(null); setInvite(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6)); }} />
+          <label htmlFor={uid + "inv"} className="mt-5 text-[14px] text-ink-dim">รหัสเชิญ</label>
+          <input id={uid + "inv"} className={field + " mt-1 text-center uppercase"} value={invite} maxLength={10} autoCapitalize="characters" autoComplete="off" onChange={(e) => { setErr(null); setInvite(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6)); }} />
           {err && <p role="alert" className="mt-2 text-[14px] text-danger">{err}</p>}
           <div className="flex-1" />
           <button className={primary} disabled={invite.length < 6 || busy} onClick={join}>{busy ? "กำลังเข้าร่วม…" : "เข้าร่วม"}</button>

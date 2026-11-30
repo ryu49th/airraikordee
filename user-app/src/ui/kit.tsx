@@ -3,9 +3,11 @@ import type { Person } from "../lib/backend";
 import { personColor } from "./theme";
 
 export function initial(name: string) {
-  const t = name.trim();
-  const m = t.match(/[ก-ฮA-Za-z0-9]/);
-  return (m ? m[0] : t.slice(0, 1)).toUpperCase();
+  const t = name.trim().replace(/^[เแโใไ]+/, "");
+  const m = t.match(/^ห([งญนมยรลว])/);
+  if (m) return m[1];
+  const c = t.match(/[ก-ฮA-Za-z0-9]/);
+  return (c ? c[0] : name.trim().slice(0, 1)).toUpperCase();
 }
 
 export function Avatar({ p, size = 28, ring }: { p: Person; size?: number; ring?: boolean }) {
@@ -15,11 +17,11 @@ export function Avatar({ p, size = 28, ring }: { p: Person; size?: number; ring?
   );
 }
 
-export function Seg<T extends string>({ value, onChange, options, label, disabled }: { value: T; onChange: (v: T) => void; options: { id: T; label: string }[]; label: string; disabled?: boolean }) {
+export function Seg<T extends string>({ value, onChange, options, label, disabled }: { value: T | null; onChange: (v: T) => void; options: { id: T; label: string }[]; label: string; disabled?: boolean }) {
   return (
     <div role="radiogroup" aria-label={label} className="flex rounded-full bg-black/25 p-1"
       onKeyDown={(e) => {
-        const i = options.findIndex((o) => o.id === value);
+        const i = Math.max(0, options.findIndex((o) => o.id === value));
         const d = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
         if (!d) return;
         e.preventDefault();
@@ -28,7 +30,7 @@ export function Seg<T extends string>({ value, onChange, options, label, disable
         (e.currentTarget.querySelector(`[data-id="${n.id}"]`) as HTMLElement | null)?.focus();
       }}>
       {options.map((o) => (
-        <button key={o.id} data-id={o.id} role="radio" aria-checked={value === o.id} tabIndex={value === o.id ? 0 : -1} disabled={disabled} onClick={() => onChange(o.id)}
+        <button key={o.id} data-id={o.id} role="radio" aria-checked={value === o.id} tabIndex={value === o.id || (value === null && o.id === options[0].id) ? 0 : -1} disabled={disabled} onClick={() => onChange(o.id)}
           className={clsx("min-h-11 flex-1 rounded-full px-2 text-[15px] transition-colors", value === o.id ? "bg-white font-semibold text-[#12222e]" : "text-ink-dim", disabled && "opacity-50")}>{o.label}</button>
       ))}
     </div>

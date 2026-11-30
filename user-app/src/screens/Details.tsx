@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { Sheet } from "../ui/Sheet";
 import { boxMode } from "../lib/logic.js";
 import * as Tabs from "@radix-ui/react-tabs";
@@ -17,6 +17,8 @@ const METRICS: { id: Metric; label: string; unit: string }[] = [
   { id: "rh", label: "ความชื้น", unit: "%" }, { id: "fanPct", label: "พัดลม", unit: "%" },
 ];
 const RANGES: { id: Range; label: string }[] = [{ id: "1h", label: "1 ชม." }, { id: "24h", label: "24 ชม." }, { id: "7d", label: "7 วัน" }];
+// causes already answered on this phone (keyed by house and cause time), so switching tabs cannot send a second answer
+const ANSWERED = new Set<string>();
 const SLOTS = Array.from({ length: 48 }, (_, i) => String(Math.floor(i / 2)).padStart(2, "0") + ":" + (i % 2 ? "30" : "00"));
 const tab = "min-h-11 flex-1 border-b-2 border-transparent px-2 text-[15px] text-ink-dim data-[state=active]:border-white data-[state=active]:font-semibold data-[state=active]:text-ink";
 
@@ -55,9 +57,12 @@ function History({ be, house }: { be: Backend; house: House }) {
   const stat = vals.length ? { min: Math.min(...vals), max: Math.max(...vals), avg: vals.reduce((a, b) => a + b, 0) / vals.length } : null;
   const c = metric === "pm25" ? bandStyle(house.reading.pm25).color : "#8fb4ff";
   const cause = house.device.cause;
-  const [answered, setAnswered] = useState<boolean | null>(null);
+  const gid = "g" + useId().replace(/:/g, "");
+  const key = cause ? `${house.id}:${cause.ts}` : "";
+  const [, bump] = useState(0);
+  const answered = key && ANSWERED.has(key);
   const [fbErr, setFbErr] = useState(false);
-  const answer = (ok: boolean) => { setFbErr(false); be.causeFeedback(house.id, ok).then(() => setAnswered(ok), () => setFbErr(true)); };
+  const answer = (ok: boolean) => { if (!cause || ANSWERED.has(key)) return; setFbErr(false); be.causeFeedback(house.id, cause.ts, ok).then(() => { ANSWERED.add(key); bump((n) => n + 1); }, () => setFbErr(true)); };
   const fmtT = (t: number) => { const d = new Date(t * 1000); return range === "7d" ? d.toLocaleDateString("th-TH", { weekday: "short" }) : d.toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" }); };
   return (
     <div className="space-y-4">
@@ -68,19 +73,19 @@ function History({ be, house }: { be: Backend; house: House }) {
             className={"min-h-11 shrink-0 rounded-full border px-4 text-[15px] " + (metric === x.id ? "border-white bg-white font-semibold text-[#12222e]" : "border-glass-line text-ink-dim")}>{x.label}</button>
         ))}
       </div>
-      <p className="-mb-2 text-[13px] text-ink-dim">{m.label} ({m.unit})</p>
       <Card className="!p-2">
+        <p className="px-2 pt-1 text-[13px] text-ink-dim">{m.label} ({m.unit})</p>
         <div className="h-52" role="img" aria-label={`กราฟ${m.label}ย้อนหลัง`}>
           {rows ? (
             <ResponsiveContainer>
               <AreaChart data={rows} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
-                <defs><linearGradient id="g" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stopColor={c} stopOpacity=".45" /><stop offset="1" stopColor={c} stopOpacity="0" /></linearGradient></defs>
+                <defs><linearGradient id={gid} x1="0" x2="0" y1="0" y2="1"><stop offset="0" stopColor={c} stopOpacity=".45" /><stop offset="1" stopColor={c} stopOpacity="0" /></linearGradient></defs>
                 <CartesianGrid stroke="rgb(255 255 255 / .1)" vertical={false} />
                 <XAxis dataKey="ts" tickFormatter={fmtT} stroke="#8fa0b0" tick={{ fontSize: 11 }} minTickGap={40} />
                 <YAxis stroke="#8fa0b0" tick={{ fontSize: 11 }} width={44} />
                 <Tooltip contentStyle={{ background: "#1b2836", border: "1px solid #3b4b5c", borderRadius: 10, color: "#eef3f7" }} labelFormatter={(t) => fmtT(Number(t))} formatter={(v) => [`${v} ${m.unit}`, m.label]} />
                 {metric === "pm25" && <ReferenceLine y={house.device.pmAlert} stroke="#f0a04b" strokeDasharray="5 4" label={{ value: `เตือนที่ ${house.device.pmAlert}`, fill: "#f0a04b", fontSize: 11, position: "insideTopRight" }} />}
-                <Area dataKey={metric} type="monotone" stroke={c} strokeWidth={2} fill="url(#g)" isAnimationActive={false} connectNulls={false} />
+                <Area dataKey={metric} type="monotone" stroke={c} strokeWidth={2} fill={`url(#${gid})`} isAnimationActive={false} connectNulls={false} />
               </AreaChart>
             </ResponsiveContainer>
           ) : <div className="grid h-full place-items-center text-ink-dim">กำลังโหลด</div>}
@@ -97,7 +102,7 @@ function History({ be, house }: { be: Backend; house: House }) {
         <Card>
           <div className="text-[13px] text-ink-dim">ตอนนี้ระบบคิดว่าฝุ่นมาจาก</div>
           <div className="text-[18px] font-semibold">{cause.label}</div>
-          {answered == null ? (
+          {!answered ? (
             <div className="mt-3 flex gap-2">
               <button onClick={() => answer(true)} className="min-h-11 flex-1 rounded-full bg-white text-[15px] font-semibold text-[#12222e]">ใช่</button>
               <button onClick={() => answer(false)} className="min-h-11 flex-1 rounded-full border border-glass-line text-[15px]">ไม่ใช่</button>
@@ -116,20 +121,22 @@ function Bar({ pct, color }: { pct: number; color: string }) {
 
 function DeviceTab({ be, house }: { be: Backend; house: House }) {
   const d = house.device, now = useNow();
-  const fc = d.filterPct > 30 ? "#5fd4a0" : d.filterPct > 10 ? "#e8d36a" : "#ef6a5b";
+  const fp = d.filterPct ?? 100;
+  const fc = fp > 30 ? "#5fd4a0" : fp > 10 ? "#e8d36a" : "#ef6a5b";
   return (
     <div className="space-y-4">
       <Card>
         <div className="mb-1 flex items-center gap-2 text-[16px] font-semibold"><Filter size={18} aria-hidden /> ไส้กรอง</div>
-        <div className="mb-2 flex justify-between text-[14px]"><span className="text-ink-dim">อายุที่เหลือ</span><span className="tabular-nums">{Math.round(d.filterPct)}% · {d.filterPct > 30 ? "ปกติ" : d.filterPct > 10 ? "ใกล้เปลี่ยน" : "ควรเปลี่ยน"}</span></div>
-        <Bar pct={d.filterPct} color={fc} />
+        {d.filterPct == null ? <p className="text-[14px] text-ink-dim">ยังไม่มีข้อมูลอายุไส้กรอง</p> : <>
+          <div className="mb-2 flex justify-between text-[14px]"><span className="text-ink-dim">อายุที่เหลือ</span><span className="tabular-nums">{Math.round(d.filterPct)}% · {d.filterPct! > 30 ? "ปกติ" : d.filterPct > 10 ? "ใกล้เปลี่ยน" : "ควรเปลี่ยน"}</span></div>
+          <Bar pct={d.filterPct} color={fc} /></>}
         {d.filterClogging && <p className="mt-2 text-[14px] text-[#f0a04b]">ไส้กรองเริ่มตัน ลมออกน้อยกว่าปกติ</p>}
       </Card>
       {d.charger && (
         <Card>
           <div className="mb-1 flex items-center gap-2 text-[16px] font-semibold"><BatteryCharging size={18} aria-hidden /> กล่องชาร์จ</div>
           <Row label="สถานะ" value={(boxMode(d.charger.mode) as { label: string }).label} />
-          <Row label="แบตเตอรี่" value={d.charger.batteryPct + "%"} />
+          <Row label="แบตเตอรี่" value={d.charger.batteryPct == null ? "–" : d.charger.batteryPct + "%"} />
           {d.charger.fault && <p className="text-[14px] text-danger">{d.charger.fault}</p>}
         </Card>
       )}
@@ -140,10 +147,8 @@ function DeviceTab({ be, house }: { be: Backend; house: House }) {
         {d.fault && <p className="text-[14px] text-danger">{d.fault}</p>}
         <details className="mt-1">
           <summary className="flex min-h-11 cursor-pointer items-center text-[14px] text-ink-dim">ข้อมูลสำหรับช่าง</summary>
-          <Row label="หน่วยความจำ" value={d.node.ramPct + "%"} />
-          <Row label="พื้นที่เก็บข้อมูล" value={d.node.diskPct + "%"} />
-          <Row label="เปิดมาแล้ว" value={d.node.uptimeH + " ชม."} />
-          <Row label="สัญญาณ Wi-Fi" value={d.node.rssi > -65 ? "ดี" : "อ่อน"} />
+          <Row label="หน่วยความจำ" value={d.node.ramPct == null ? "–" : d.node.ramPct + "%"} />
+          <Row label="พื้นที่เก็บข้อมูล" value={d.node.diskPct == null ? "–" : d.node.diskPct + "%"} />
         </details>
       </Card>
     </div>
@@ -164,39 +169,47 @@ function Alerts({ be, house }: { be: Backend; house: House }) {
 
 function Settings({ be, house }: { be: Backend; house: House }) {
   const d = house.device;
+  const uid = useId().replace(/:/g, "");
+  const owner = house.members.find((m) => m.personId === be.me().id)?.role === "owner";
   const [room, setRoom] = useState(d.room), [name, setName] = useState(house.name);
   const [pm, setPm] = useState(d.pmAlert);
   const [confirmFilter, setConfirmFilter] = useState(false);
+  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   useEffect(() => setPm(d.pmAlert), [d.pmAlert]);
   useEffect(() => setRoom(d.room), [d.room]);
   useEffect(() => setName(house.name), [house.name]);
-  const field = "min-h-11 w-full rounded-xl border border-glass-line bg-black/25 px-3 text-[16px]";
+  useEffect(() => { if (!note) return; const t = setTimeout(() => setNote(null), 2500); return () => clearTimeout(t); }, [note]);
+  const save = (p: Promise<unknown>, revert?: () => void) =>
+    p.then(() => setNote({ ok: true, text: "บันทึกแล้ว" }), () => { revert?.(); setNote({ ok: false, text: "บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง" }); });
+  const field = "min-h-11 w-full rounded-xl border border-glass-line bg-black/25 px-3 text-[16px] disabled:opacity-70";
   return (
     <div className="space-y-4">
+      <div role="status" aria-live="polite" className={"min-h-5 text-[14px] " + (note ? (note.ok ? "text-[#5fd4a0]" : "text-danger") : "")}>{note?.text}</div>
       <Card>
-        <label className="block text-[14px] text-ink-dim" htmlFor="room">ชื่อห้อง</label>
-        <input id="room" className={field} value={room} maxLength={30} onChange={(e) => setRoom(e.target.value)} onBlur={() => room.trim() && room !== d.room && be.rename(house.id, { room })} />
-        <label className="mt-3 block text-[14px] text-ink-dim" htmlFor="hname">ชื่อบ้าน</label>
-        <input id="hname" className={field} value={name} maxLength={30} onChange={(e) => setName(e.target.value)} onBlur={() => name.trim() && name !== house.name && be.rename(house.id, { house: name })} />
+        <label className="block text-[14px] text-ink-dim" htmlFor={uid + "room"}>ชื่อห้อง</label>
+        <input id={uid + "room"} className={field} value={room} maxLength={30} disabled={!owner} onChange={(e) => setRoom(e.target.value)} onBlur={() => room.trim() && room !== d.room && save(be.rename(house.id, { room }), () => setRoom(d.room))} />
+        <label className="mt-3 block text-[14px] text-ink-dim" htmlFor={uid + "hname"}>ชื่อบ้าน</label>
+        <input id={uid + "hname"} className={field} value={name} maxLength={30} disabled={!owner} onChange={(e) => setName(e.target.value)} onBlur={() => name.trim() && name !== house.name && save(be.rename(house.id, { house: name }), () => setName(house.name))} />
+        {!owner && <p className="mt-2 text-[13px] text-ink-dim">เจ้าของเท่านั้นที่เปลี่ยนชื่อได้</p>}
       </Card>
       <Card>
-        <div className="flex items-baseline justify-between"><label htmlFor="pma" className="text-[16px] font-semibold">แจ้งเตือนเมื่อฝุ่นเกิน</label><span className="tabular-nums">{pm} µg/m³</span></div>
-        <Slider.Root id="pma" className="relative mt-3 flex h-11 touch-none items-center" min={15} max={100} step={5} value={[pm]} onValueChange={([v]) => setPm(v)} onValueCommit={([v]) => be.setPmAlert(house.id, v)} aria-label="ระดับฝุ่นที่แจ้งเตือน">
+        <div className="flex items-baseline justify-between"><label htmlFor={uid + "pma"} className="text-[16px] font-semibold">แจ้งเตือนเมื่อฝุ่นเกิน</label><span className="tabular-nums">{pm} µg/m³</span></div>
+        <Slider.Root className="relative mt-3 flex h-11 touch-none items-center" min={15} max={100} step={5} value={[pm]} onValueChange={([v]) => setPm(v)} onValueCommit={([v]) => save(be.setPmAlert(house.id, v), () => setPm(d.pmAlert))} aria-label="ระดับฝุ่นที่แจ้งเตือน">
           <Slider.Track className="relative h-1.5 grow rounded-full bg-white/20"><Slider.Range className="absolute h-full rounded-full bg-white" /></Slider.Track>
-          <Slider.Thumb className="block size-7 rounded-full bg-white shadow" aria-label="ระดับฝุ่นที่แจ้งเตือน" />
+          <Slider.Thumb id={uid + "pma"} className="block size-7 rounded-full bg-white shadow" aria-label="ระดับฝุ่นที่แจ้งเตือน" />
         </Slider.Root>
       </Card>
       <Card>
         <div className="flex min-h-11 items-center justify-between">
-          <label htmlFor="night" className="text-[16px] font-semibold">โหมดกลางคืน</label>
-          <Switch.Root id="night" checked={d.nightEnabled} onCheckedChange={(v) => be.setNight(house.id, { enabled: v })} className="relative h-11 w-[76px] rounded-full bg-white/20 data-[state=checked]:bg-[#5fd4a0]">
+          <label htmlFor={uid + "night"} className="text-[16px] font-semibold">โหมดกลางคืน</label>
+          <Switch.Root id={uid + "night"} checked={d.nightEnabled} onCheckedChange={(v) => save(be.setNight(house.id, { enabled: v }))} className="relative h-11 w-[76px] rounded-full bg-white/20 data-[state=checked]:bg-[#5fd4a0]">
             <Switch.Thumb className="block size-9 translate-x-1 rounded-full bg-white transition-transform data-[state=checked]:translate-x-[36px]" />
           </Switch.Root>
         </div>
         <p className="text-[14px] text-ink-dim">ช่วง {d.nightStart}–{d.nightEnd} น.</p>
         <div className="mt-3 grid grid-cols-2 gap-3">
-          <label className="text-[13px] text-ink-dim">เริ่ม<select className={field} value={d.nightStart} onChange={(e) => be.setNight(house.id, { start: e.target.value })}>{SLOTS.map((t) => <option key={t} value={t}>{t} น.</option>)}</select></label>
-          <label className="text-[13px] text-ink-dim">สิ้นสุด<select className={field} value={d.nightEnd} onChange={(e) => be.setNight(house.id, { end: e.target.value })}>{SLOTS.map((t) => <option key={t} value={t}>{t} น.</option>)}</select></label>
+          <label className="text-[13px] text-ink-dim">เริ่ม<select className={field} value={d.nightStart} onChange={(e) => save(be.setNight(house.id, { start: e.target.value }))}>{SLOTS.map((t) => <option key={t} value={t}>{t} น.</option>)}</select></label>
+          <label className="text-[13px] text-ink-dim">สิ้นสุด<select className={field} value={d.nightEnd} onChange={(e) => save(be.setNight(house.id, { end: e.target.value }))}>{SLOTS.map((t) => <option key={t} value={t}>{t} น.</option>)}</select></label>
         </div>
       </Card>
       <Card>
@@ -204,7 +217,7 @@ function Settings({ be, house }: { be: Backend; house: House }) {
         <p className="text-[14px] text-ink-dim">นับอายุไส้กรองใหม่เป็น 100%</p>
         {confirmFilter ? (
           <div className="mt-3 flex gap-2">
-            <button onClick={() => { be.resetFilter(house.id); setConfirmFilter(false); }} className="min-h-11 flex-1 rounded-full bg-white font-semibold text-[#12222e]">ยืนยัน</button>
+            <button onClick={() => { save(be.resetFilter(house.id)); setConfirmFilter(false); }} className="min-h-11 flex-1 rounded-full bg-white font-semibold text-[#12222e]">ยืนยัน</button>
             <button onClick={() => setConfirmFilter(false)} className="min-h-11 flex-1 rounded-full border border-glass-line">ยกเลิก</button>
           </div>
         ) : <button onClick={() => setConfirmFilter(true)} className="mt-3 min-h-11 w-full rounded-full border border-glass-line">รีเซ็ตอายุไส้กรอง</button>}

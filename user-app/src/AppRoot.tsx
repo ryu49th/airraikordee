@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { MotionConfig } from "framer-motion";
 import type { Backend, House } from "./lib/backend";
 import { useHouse } from "./lib/useHouse";
@@ -25,10 +25,11 @@ export function AppRoot({ be, modal = true }: { be: Backend; modal?: boolean }) 
   const [removed, setRemoved] = useState(false);
   const [sheet, setSheet] = useState<null | "details" | "members">(null);
   const [host, setHost] = useState<HTMLElement | null>(null);
+  const leaving = useRef(false);   // our own leave also makes the listener say "denied": that is not "removed"
   const { house, error } = useHouse(be, houseId ?? null);
   const load = useCallback(() => { setLoadErr(false); setHouseId(undefined); be.houses().then((l) => setHouseId(l[0]?.id ?? null), () => setLoadErr(true)); }, [be]);
   useEffect(load, [load]);
-  useEffect(() => { if (error?.code === "denied") { setRemoved(true); setSheet(null); setHouseId(null); } }, [error]);
+  useEffect(() => { if (error?.code === "denied" && !leaving.current) { setRemoved(true); setSheet(null); setHouseId(null); } }, [error]);
   useEffect(() => { if (!house && houseId) { const t = setTimeout(() => setLoadErr(true), 12000); return () => clearTimeout(t); } }, [house, houseId]);
 
   return (
@@ -42,7 +43,7 @@ export function AppRoot({ be, modal = true }: { be: Backend; modal?: boolean }) 
           <SheetHost.Provider value={{ el: host, modal }}><div ref={setHost} className="relative h-full overflow-hidden">
             <Home be={be} house={house} paused={sheet !== null} onDetails={() => setSheet("details")} onMembers={() => setSheet("members")} />
             {sheet === "details" && <Suspense fallback={null}><Details be={be} house={house} onClose={() => setSheet(null)} /></Suspense>}
-            {sheet === "members" && <Members be={be} house={house} onClose={() => setSheet(null)} onLeft={() => { setSheet(null); setHouseId(null); }} />}
+            {sheet === "members" && <Members be={be} house={house} onClose={() => setSheet(null)} onLeaving={(v) => { leaving.current = v; }} onLeft={() => { setSheet(null); setHouseId(null); leaving.current = false; }} />}
           </div></SheetHost.Provider>
         )}
     </MotionConfig>

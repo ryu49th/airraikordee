@@ -12,7 +12,7 @@ const UNKNOWN: BandStyle = { key: "unknown", n: 1, label: "ไม่มีข้
 
 export function hintFor(b: BandStyle, indoor: number | null, outdoor: number | null): string {
   const known = indoor != null && outdoor != null;
-  if (b.n <= 2) return known && outdoor! > indoor! + 5 ? "ปิดหน้าต่างไว้ ข้างนอกฝุ่นมากกว่า" : known ? "เปิดหน้าต่างได้ ข้างนอกฝุ่นน้อยกว่า" : "ใช้ชีวิตตามปกติได้เลย";
+  if (b.n <= 2) return known && outdoor! > indoor! + 5 ? "ปิดหน้าต่างไว้ ข้างนอกฝุ่นมากกว่า" : known && outdoor! < indoor! ? "เปิดหน้าต่างได้ ข้างนอกฝุ่นน้อยกว่า" : "ใช้ชีวิตตามปกติได้เลย";
   if (b.n === 3) return "คนแพ้ง่ายอยู่ในห้องที่เปิดเครื่องไว้";
   return b.hint;
 }
