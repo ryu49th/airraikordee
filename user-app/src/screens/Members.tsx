@@ -18,6 +18,7 @@ export function Members({ be, house, onClose, onLeft, onLeaving }: { be: Backend
   const [ask, setAsk] = useState<Ask | null>(null);
   const [menu, setMenu] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [inviting, setInviting] = useState(false);
   const trig = useRef<HTMLElement | null>(null);
   const ask_ = (a: Ask) => (e: React.MouseEvent<HTMLElement>) => { trig.current = e.currentTarget; setAsk(a); };
   const closeBtn = useRef<HTMLButtonElement>(null);
@@ -94,7 +95,7 @@ export function Members({ be, house, onClose, onLeft, onLeaving }: { be: Backend
                 <p className="text-center text-[13px] text-ink-dim">ใช้ได้อีก {hrs > 0 ? `${hrs} ชม. ` : ""}{mins} นาที · ให้คนในบ้านกรอกในแอป</p>
                 <button onClick={async () => { try { await navigator.clipboard.writeText(inv.code); setCopied(true); } catch { setCopied(false); } setTimeout(() => setCopied(null), 2000); }} className="mt-3 flex min-h-11 w-full items-center justify-center gap-2 rounded-full border border-glass-line"><Copy size={16} aria-hidden /> {copied === true ? "คัดลอกแล้ว" : copied === false ? "คัดลอกไม่ได้ จดรหัสนี้ไว้" : "คัดลอกรหัส"}</button>
               </>
-            ) : <button disabled={busy} onClick={() => run(async () => setLocal(await be.createInvite(house.id)))} className="mt-3 min-h-11 w-full rounded-full bg-white font-semibold text-[#12222e] disabled:opacity-60">{busy ? "กำลังสร้าง…" : "สร้างรหัสเชิญ"}</button>}
+            ) : <button disabled={busy} onClick={() => { setInviting(true); run(async () => setLocal(await be.createInvite(house.id))).finally(() => setInviting(false)); }} className="mt-3 min-h-11 w-full rounded-full bg-white font-semibold text-[#12222e] disabled:opacity-60">{inviting ? "กำลังสร้าง…" : "สร้างรหัสเชิญ"}</button>}
           </Card>
         )}
         <Card>
