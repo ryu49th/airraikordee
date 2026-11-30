@@ -29,5 +29,12 @@ describe("labelFor", () => {
     expect(labelFor(all[0], [all[0]])).toBe("ม");
     const l = all.map((p) => labelFor(p, all));
     expect(new Set(l).size).toBe(4);
+    expect(l).toContain("แม");
+    expect(l).not.toContain("มม");
+  });
+  it("lengthens shared prefixes", () => {
+    const all = [P("a", "สมชาย"), P("b", "สมศรี"), P("c", "ปู่"), P("d", "ป้า")];
+    const l = all.map((p) => labelFor(p, all));
+    expect(new Set(l).size).toBe(4);
   });
 });

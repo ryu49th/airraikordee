@@ -19,9 +19,11 @@ export function Members({ be, house, onClose, onLeft, onLeaving }: { be: Backend
   const [menu, setMenu] = useState<string | null>(null);
   const trig = useRef<HTMLElement | null>(null);
   const ask_ = (a: Ask) => (e: React.MouseEvent<HTMLElement>) => { trig.current = e.currentTarget; setAsk(a); };
-  const closeAsk = () => { setAsk(null); setTimeout(() => trig.current?.focus(), 0); };
+  const closeBtn = useRef<HTMLButtonElement>(null);
+  // focus goes back to the button that opened the confirm; if that button is gone (a removed member), to the sheet's close button
+  const closeAsk = () => { setAsk(null); setTimeout(() => (trig.current?.isConnected ? trig.current : closeBtn.current)?.focus(), 0); };
   const [local, setLocal] = useState<{ code: string; expiresTs: number } | null>(null);
-  const run = async (f: () => Promise<unknown>) => { setErr(null); try { await f(); setAsk(null); setMenu(null); } catch (e) { setErr(e instanceof BackendError ? e.message : "ทำไม่สำเร็จ ลองใหม่"); setAsk(null); } };
+  const run = async (f: () => Promise<unknown>) => { setErr(null); try { await f(); setMenu(null); } catch (e) { setErr(e instanceof BackendError ? e.message : "ทำไม่สำเร็จ ลองใหม่"); } closeAsk(); };
   const invite = house.invite ?? local;
   const left = invite ? Math.max(0, invite.expiresTs - now) : 0;
   const inv = invite && left > 0 ? invite : null;
@@ -44,7 +46,7 @@ export function Members({ be, house, onClose, onLeft, onLeaving }: { be: Backend
     <Sheet label="สมาชิกในบ้าน" onClose={onClose}>
       <header className="flex items-center justify-between px-5 pt-[max(14px,env(safe-area-inset-top))]">
         <h2 className="text-[18px] font-semibold" aria-hidden>สมาชิกในบ้าน</h2>
-        <button onClick={onClose} aria-label="ปิด" className="grid size-11 place-items-center rounded-full bg-glass"><X size={20} /></button>
+        <button ref={closeBtn} onClick={onClose} aria-label="ปิด" className="grid size-11 place-items-center rounded-full bg-glass"><X size={20} /></button>
       </header>
       <div className="scroll-y flex-1 space-y-4 px-5 pb-8 pt-4">
         <Card>

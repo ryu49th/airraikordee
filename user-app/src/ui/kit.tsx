@@ -10,19 +10,23 @@ export function initial(name: string) {
   return (c ? c[0] : name.trim().slice(0, 1)).toUpperCase();
 }
 
-/** One letter, or more when people in the house would share it: first letter + second, then first + last (colour alone must not tell them apart). */
+function chars(name: string) {
+  const c = Array.from(name.trim());
+  const i = /^[เแโใไ]/.test(c[0] ?? "") ? 1 : 0;
+  if (c[i] === "ห" && c[i + 1] && "งญนมยรลว".includes(c[i + 1])) c.splice(i, 1);
+  return c;
+}
 export function labelFor(p: Person, all: Person[]) {
   const a = initial(p.name);
   const others = all.filter((o) => o.id !== p.id);
   if (!others.some((o) => initial(o.name) === a)) return a;
-  const letters = (n: string) => Array.from(n.trim().replace(/^[เแโใไ]+/, "").replace(/[^ก-ฮA-Za-z0-9]/g, ""));
-  const mine = letters(p.name);
-  const two = (l: string[]) => (l[0] ?? "") + (l[1] ?? "");
-  const cand = [two(mine), (mine[0] ?? "") + (mine[mine.length - 1] ?? ""), Array.from(p.name.trim()).slice(0, 2).join("")];
-  const taken = (c: string) => others.some((o) => labelFor0(o) === c);
-  return (cand.find((c) => c.length > 1 && !taken(c)) ?? cand[0]).toUpperCase();
+  const mine = chars(p.name);
+  for (let k = 2; k <= 4; k++) {
+    const mk = mine.slice(0, k).join("");
+    if (!others.some((o) => chars(o.name).slice(0, k).join("") === mk)) return mk.toUpperCase();
+  }
+  return mine.slice(0, 2).join("").toUpperCase();
 }
-const labelFor0 = (o: Person) => initial(o.name);
 
 export function Avatar({ p, size = 28, ring, all }: { p: Person; size?: number; ring?: boolean; all?: Person[] }) {
   return (
