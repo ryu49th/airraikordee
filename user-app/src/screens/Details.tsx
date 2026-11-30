@@ -52,7 +52,8 @@ function History({ be, house }: { be: Backend; house: House }) {
   const [range, setRange] = useState<Range>("24h");
   const [metric, setMetric] = useState<Metric>("pm25");
   const [rows, setRows] = useState<HistoryPoint[] | null>(null);
-  useEffect(() => { let on = true; setRows(null); be.history(house.id, range).then((r) => on && setRows(r), () => on && setRows([])); return () => { on = false; }; }, [be, house.id, range]);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => { let on = true; setRows(null); setFailed(false); be.history(house.id, range).then((r) => on && setRows(r), () => { if (on) { setFailed(true); setRows([]); } }); return () => { on = false; }; }, [be, house.id, range]);
   const m = METRICS.find((x) => x.id === metric)!;
   const vals = useMemo(() => (rows ?? []).map((r) => r[metric]).filter((v): v is number => v != null), [rows, metric]);
   const stat = vals.length ? { min: Math.min(...vals), max: Math.max(...vals), avg: vals.reduce((a, b) => a + b, 0) / vals.length } : null;
@@ -90,7 +91,7 @@ function History({ be, house }: { be: Backend; house: House }) {
               </AreaChart>
             </ResponsiveContainer>
           ) : <div className="grid h-full place-items-center text-ink-dim">กำลังโหลด</div>}
-          {rows && rows.length === 0 && <div className="-mt-52 grid h-52 place-items-center text-ink-dim">ยังไม่มีข้อมูลช่วงนี้</div>}
+          {rows && rows.length === 0 && <div className="-mt-52 grid h-52 place-items-center px-6 text-center text-ink-dim">{failed ? "โหลดประวัติไม่สำเร็จ ลองเปลี่ยนช่วงเวลาหรือเปิดใหม่" : "ยังไม่มีข้อมูลช่วงนี้"}</div>}
         </div>
       </Card>
       {stat && (
@@ -159,8 +160,10 @@ function DeviceTab({ be, house }: { be: Backend; house: House }) {
 
 function Alerts({ be, house }: { be: Backend; house: House }) {
   const [rows, setRows] = useState<AlertRow[] | null>(null);
+  const [err, setErr] = useState(false);
   const now = useNow(5000);
-  useEffect(() => { let on = true; const load = () => be.alerts(house.id).then((r) => on && setRows(r), () => on && setRows((x) => x ?? [])); load(); const t = setInterval(load, 4000); return () => { on = false; clearInterval(t); }; }, [be, house.id]);
+  useEffect(() => { let on = true; const load = () => be.alerts(house.id).then((r) => { if (on) { setRows(r); setErr(false); } }, () => on && setErr(true)); load(); const t = setInterval(load, 4000); return () => { on = false; clearInterval(t); }; }, [be, house.id]);
+  if (err && !rows) return <Card><p className="text-[16px] font-semibold">โหลดแจ้งเตือนไม่สำเร็จ</p><p className="mt-1 text-[14px] text-ink-dim">ตรวจอินเทอร์เน็ต แล้วจะลองใหม่ให้เอง</p></Card>;
   if (!rows) return <p className="text-ink-dim">กำลังโหลด</p>;
   if (!rows.length) return <Card><p className="text-[16px] font-semibold">ยังไม่มีแจ้งเตือน</p><p className="mt-1 text-[14px] text-ink-dim">เมื่อฝุ่นสูงกว่า {house.device.pmAlert} µg/m³ จะแจ้งทาง LINE และเก็บไว้ที่นี่</p></Card>;
   const col = { warn: "#f0a04b", bad: "#ef6a5b", info: "#8fb4ff" };

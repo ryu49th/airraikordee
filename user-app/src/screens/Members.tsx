@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { X, Copy, LogOut } from "lucide-react";
 import type { Backend, House } from "../lib/backend";
 import { BackendError } from "../lib/backend";
@@ -17,6 +17,9 @@ export function Members({ be, house, onClose, onLeft, onLeaving }: { be: Backend
   const [copied, setCopied] = useState<null | boolean>(null);
   const [ask, setAsk] = useState<Ask | null>(null);
   const [menu, setMenu] = useState<string | null>(null);
+  const trig = useRef<HTMLElement | null>(null);
+  const ask_ = (a: Ask) => (e: React.MouseEvent<HTMLElement>) => { trig.current = e.currentTarget; setAsk(a); };
+  const closeAsk = () => { setAsk(null); setTimeout(() => trig.current?.focus(), 0); };
   const [local, setLocal] = useState<{ code: string; expiresTs: number } | null>(null);
   const run = async (f: () => Promise<unknown>) => { setErr(null); try { await f(); setAsk(null); setMenu(null); } catch (e) { setErr(e instanceof BackendError ? e.message : "ทำไม่สำเร็จ ลองใหม่"); setAsk(null); } };
   const invite = house.invite ?? local;
@@ -58,8 +61,8 @@ export function Members({ be, house, onClose, onLeft, onLeaving }: { be: Backend
                 </div>
                 {other && menu === p.id && (
                   <div className="mb-1 flex gap-2">
-                    <button onClick={() => setAsk({ kind: "transfer", pid: p.id })} className="min-h-11 flex-1 rounded-full border border-glass-line text-[14px]">ให้เป็นเจ้าของ</button>
-                    <button onClick={() => setAsk({ kind: "remove", pid: p.id })} className="min-h-11 flex-1 rounded-full border border-glass-line text-[14px] text-danger">เชิญออก</button>
+                    <button onClick={ask_({ kind: "transfer", pid: p.id })} className="min-h-11 flex-1 rounded-full border border-glass-line text-[14px]">ให้เป็นเจ้าของ</button>
+                    <button onClick={ask_({ kind: "remove", pid: p.id })} className="min-h-11 flex-1 rounded-full border border-glass-line text-[14px] text-danger">เชิญออก</button>
                   </div>
                 )}
               </div>
@@ -73,7 +76,7 @@ export function Members({ be, house, onClose, onLeft, onLeaving }: { be: Backend
             <p className="mt-1 text-[14px] text-ink-dim">{confirmText.d}</p>
             <div className="mt-3 flex gap-2">
               {confirmText.ok && <button onClick={doAsk} className="min-h-11 flex-1 rounded-full border border-danger text-[15px] font-semibold text-danger">{confirmText.ok}</button>}
-              <button autoFocus onClick={() => setAsk(null)} className="min-h-11 flex-1 rounded-full bg-white font-semibold text-[#12222e]">{confirmText.ok ? "ยกเลิก" : "เข้าใจแล้ว"}</button>
+              <button autoFocus onClick={closeAsk} className="min-h-11 flex-1 rounded-full bg-white font-semibold text-[#12222e]">{confirmText.ok ? "ยกเลิก" : "เข้าใจแล้ว"}</button>
             </div>
           </Card>
         )}
@@ -98,7 +101,7 @@ export function Members({ be, house, onClose, onLeft, onLeaving }: { be: Backend
           ))}
         </Card>
         {err && <p role="alert" className="text-[14px] text-danger">{err}</p>}
-        <button onClick={() => setAsk({ kind: "leave", pid: me.id })} className="flex min-h-11 w-full items-center justify-center gap-2 rounded-full border border-glass-line text-danger"><LogOut size={16} aria-hidden /> ออกจากบ้านนี้</button>
+        <button onClick={ask_({ kind: "leave", pid: me.id })} className="flex min-h-11 w-full items-center justify-center gap-2 rounded-full border border-glass-line text-danger"><LogOut size={16} aria-hidden /> ออกจากบ้านนี้</button>
       </div>
     </Sheet>
   );

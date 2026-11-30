@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { initial } from "./kit";
+import { initial, labelFor } from "./kit";
 import { bandStyle, hintFor } from "./theme";
 
 describe("initial", () => {
@@ -20,5 +20,14 @@ describe("hintFor", () => {
     expect(hintFor(good, 10, 5)).toContain("เปิดหน้าต่าง");
     expect(hintFor(good, 10, 13)).not.toContain("เปิดหน้าต่าง");
     expect(hintFor(good, 10, null)).not.toContain("หน้าต่าง");
+  });
+});
+describe("labelFor", () => {
+  const P = (id: string, name: string) => ({ id, name, color: 0 });
+  it("keeps one letter unless two people share it, then makes them differ", () => {
+    const all = [P("a", "ใหม่"), P("b", "แม่"), P("c", "มด"), P("d", "มะลิ")];
+    expect(labelFor(all[0], [all[0]])).toBe("ม");
+    const l = all.map((p) => labelFor(p, all));
+    expect(new Set(l).size).toBe(4);
   });
 });

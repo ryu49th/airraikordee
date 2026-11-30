@@ -10,18 +10,24 @@ export function initial(name: string) {
   return (c ? c[0] : name.trim().slice(0, 1)).toUpperCase();
 }
 
-/** One letter, or two when two people in the house would show the same one (colour alone must not tell them apart). */
+/** One letter, or more when people in the house would share it: first letter + second, then first + last (colour alone must not tell them apart). */
 export function labelFor(p: Person, all: Person[]) {
   const a = initial(p.name);
-  if (!all.some((o) => o.id !== p.id && initial(o.name) === a)) return a;
-  const raw = p.name.trim();
-  return (raw.slice(0, 1) + a).slice(0, 2) === a + a ? a : (raw.slice(0, 1) === a ? raw.slice(0, 2) : raw.slice(0, 1) + a);
+  const others = all.filter((o) => o.id !== p.id);
+  if (!others.some((o) => initial(o.name) === a)) return a;
+  const letters = (n: string) => Array.from(n.trim().replace(/^[เแโใไ]+/, "").replace(/[^ก-ฮA-Za-z0-9]/g, ""));
+  const mine = letters(p.name);
+  const two = (l: string[]) => (l[0] ?? "") + (l[1] ?? "");
+  const cand = [two(mine), (mine[0] ?? "") + (mine[mine.length - 1] ?? ""), Array.from(p.name.trim()).slice(0, 2).join("")];
+  const taken = (c: string) => others.some((o) => labelFor0(o) === c);
+  return (cand.find((c) => c.length > 1 && !taken(c)) ?? cand[0]).toUpperCase();
 }
+const labelFor0 = (o: Person) => initial(o.name);
 
 export function Avatar({ p, size = 28, ring, all }: { p: Person; size?: number; ring?: boolean; all?: Person[] }) {
   return (
     <span className={clsx("inline-grid shrink-0 place-items-center rounded-full font-semibold text-[#10202c]", ring && "ring-2 ring-[#13222f]")}
-      style={{ width: size, height: size, background: personColor(p.color), fontSize: size * (all && labelFor(p, all).length > 1 ? 0.36 : 0.46) }} aria-hidden>{all ? labelFor(p, all) : initial(p.name)}</span>
+      style={{ width: size, height: size, background: personColor(p.color), fontSize: Math.max(11, size * (all && labelFor(p, all).length > 1 ? 0.38 : 0.46)) }} aria-hidden>{all ? labelFor(p, all) : initial(p.name)}</span>
   );
 }
 

@@ -37,7 +37,7 @@ export function Home({ be, house, paused, onDetails, onMembers }: { be: Backend;
           <p className="text-[13px] text-ink-dim">{house.name}</p>
         </div>
         <button onClick={onMembers} aria-label={`สมาชิกในบ้าน ${house.members.length} คน`} className="flex min-h-11 items-center gap-2 rounded-full bg-glass px-3">
-          <span className="flex -space-x-2">{house.members.slice(0, 3).map((m) => <Avatar key={m.personId} p={house.people[m.personId]} size={26} ring all={ppl} />)}</span>
+          <span className="flex -space-x-1">{house.members.slice(0, 3).map((m) => <Avatar key={m.personId} p={house.people[m.personId]} size={30} ring all={ppl} />)}</span>
           <Users size={16} aria-hidden />
         </button>
       </header>

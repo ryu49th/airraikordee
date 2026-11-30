@@ -27,10 +27,10 @@ export function AppRoot({ be, modal = true }: { be: Backend; modal?: boolean }) 
   const [host, setHost] = useState<HTMLElement | null>(null);
   const leaving = useRef(false);   // our own leave also makes the listener say "denied": that is not "removed"
   const { house, error } = useHouse(be, houseId ?? null);
-  useEffect(() => { leaving.current = false; }, [houseId]);   // cleared only after the old listener is gone
   const load = useCallback(() => { setLoadErr(false); setHouseId(undefined); be.houses().then((l) => setHouseId(l[0]?.id ?? null), () => setLoadErr(true)); }, [be]);
   useEffect(load, [load]);
   useEffect(() => { if (error?.code === "denied" && !leaving.current) { setRemoved(true); setSheet(null); setHouseId(null); } }, [error]);
+  useEffect(() => { leaving.current = false; }, [houseId]);   // cleared only after the old listener is gone
   useEffect(() => { if (!house && houseId) { const t = setTimeout(() => setLoadErr(true), 12000); return () => clearTimeout(t); } }, [house, houseId]);
 
   return (
