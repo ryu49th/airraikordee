@@ -152,7 +152,6 @@ export class World {
   alertsOf(houseId: string): AlertRow[] { return structuredClone(this.alertLog.get(houseId) ?? []); }
 
   history(houseId: string, range: Range): HistoryPoint[] {
-    const h = this.houses.get(houseId);
     const now = this.now();
     const spec = { "1h": [60, 60], "24h": [288, 300], "7d": [336, 1800] } as const;
     const [n, step] = spec[range];
@@ -165,7 +164,7 @@ export class World {
       let pm = 9 + 4 * Math.sin((hr / 24) * 2 * Math.PI);
       for (const peak of [7, 12, 18.5]) pm += 45 * Math.exp(-((hr - peak) ** 2) / 0.15);
       pm = Math.max(2, pm + (r() - 0.5) * 4);
-      out.push({ ts: t, pm25: i === 0 && h?.reading.pm25 != null ? h.reading.pm25 : round1(pm),
+      out.push({ ts: t, pm25: round1(pm),
         tempC: round1(28 + 3 * Math.sin(((hr - 2) / 24) * 2 * Math.PI)), rh: Math.round(65 + 10 * Math.cos((hr / 24) * 2 * Math.PI)),
         fanPct: autoFan(pm) });
     }

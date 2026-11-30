@@ -1,0 +1,33 @@
+# User app (user-app/)
+
+End-user app for normal home users: one air-quality status and the fan on the first screen, the data-heavy views behind "รายละเอียด". Replaces nothing in `dashboard/` (Lee's plain dashboard stays as is).
+
+## Run
+- `cd user-app && npm install && npm run dev` (mock world, no Firebase needed). `npm test`, `npm run typecheck`, `npm run build` (output `user-app/dist`, relative paths, any static server works).
+- `/` shows two pretend phones (owner and member) with a fake LINE chat each; `?view=app` shows only the app, `?view=line` only the chat.
+- Windows demo: `run-demo.bat` starts Lee's dashboard on :8000 and this app on :8001 side by side.
+
+## Layers
+- `src/lib/backend.ts`: the one interface the screens use (houses, claim, invite, fan, night, history, alerts).
+- `src/lib/world.ts`: mock backend. One shared in-memory world; every phone listens to it, so a change by one person reaches the others like Firebase listeners. Sensor values move on their own; "cook" and "device offline" buttons exist for the demo.
+- `src/lib/firebaseBackend.ts`: the real adapter on the protocol.md paths. Not wired into `App.tsx`. Typechecked only, never run against a database.
+- `src/AppRoot.tsx` is what a LIFF page opens; `src/line/LineChat.tsx` is the pretend LINE (rich menu, Flex alert, chat answers, LIFF sheet).
+
+## Multi-person houses: protocol additions (not in protocol.md yet)
+A house is a device. New paths: `devices/(id)/members/(uid)`, `invites/(code)`, `devices/(id)/activity/(push)`, plus `meta` (house and room name). Database rules must allow: a member reads the unit and writes `config`; an owner creates invites and removes members; a joiner reads one invite code and links the unit under `users/(uid)/devices`. This needs a rules change and emulator tests (`dashboard/rules-test`) before any real use, and Lee's agreement. Also open: `night_enabled`, `night_fan_max_pct` (listed in protocol.md, ignored by `decision.py`), filter life (the adapter assumes 2,000 h), outdoor PM2.5 (the app shows it in the mock only).
+
+## Feature map (Lee's dashboard to this app)
+| Lee's feature | Here |
+|---|---|
+| overview, PM2.5 band, fan, room | home |
+| history 1 h / 24 h / 7 d, 4 metrics, threshold | details, ประวัติ |
+| cause and the "not this cause" feedback | details, ประวัติ (bottom card) |
+| charging box (node 2) | details, เครื่อง |
+| system health, filter | details, เครื่อง |
+| alerts | details, แจ้งเตือน |
+| settings (pm alert, night, filter reset, rename) | details, ตั้งค่า |
+| link code to LINE | not needed: the app opens inside LINE (LIFF), the account is the LINE account |
+| members, invite, roles | new, members sheet |
+
+## Not done
+Real LIFF (`liff.init`), real LINE messages (Flex, rich menu images), real QR scan (the camera is a mock), AI chat (canned answer), Firebase rules, Safari and a real phone check.
