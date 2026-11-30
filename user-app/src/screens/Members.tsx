@@ -23,7 +23,7 @@ export function Members({ be, house, onClose, onLeft, onLeaving }: { be: Backend
   // focus goes back to the button that opened the confirm; if that button is gone (a removed member), to the sheet's close button
   const closeAsk = () => { setAsk(null); setTimeout(() => (trig.current?.isConnected ? trig.current : closeBtn.current)?.focus(), 0); };
   const [local, setLocal] = useState<{ code: string; expiresTs: number } | null>(null);
-  const run = async (f: () => Promise<unknown>) => { setErr(null); try { await f(); setMenu(null); } catch (e) { setErr(e instanceof BackendError ? e.message : "ทำไม่สำเร็จ ลองใหม่"); } closeAsk(); };
+  const run = async (f: () => Promise<unknown>) => { setErr(null); try { await f(); setMenu(null); } catch (e) { setErr(e instanceof BackendError ? e.message : "ทำไม่สำเร็จ ลองใหม่"); } };
   const invite = house.invite ?? local;
   const left = invite ? Math.max(0, invite.expiresTs - now) : 0;
   const inv = invite && left > 0 ? invite : null;
@@ -35,11 +35,12 @@ export function Members({ be, house, onClose, onLeft, onLeaving }: { be: Backend
     : ask.kind === "remove" ? { t: `เชิญ${nameOf(ask.pid)}ออกจากบ้าน?`, d: `${nameOf(ask.pid)}จะดูและปรับเครื่องนี้ไม่ได้อีก จนกว่าจะได้รับเชิญใหม่`, ok: "เชิญออก" }
     : owner && house.members.length > 1 ? { t: "ออกจากบ้านไม่ได้ตอนนี้", d: "คุณเป็นเจ้าของ ตั้งเจ้าของคนใหม่ก่อน (กด จัดการ ที่ชื่อสมาชิก แล้วเลือก ให้เป็นเจ้าของ) จึงออกได้", ok: "" }
     : { t: "ออกจากบ้านนี้?", d: owner ? "คุณเป็นคนเดียวในบ้าน เครื่องจะถูกปลดออกจากบัญชีของคุณ" : "คุณจะไม่เห็นเครื่องนี้อีก จนกว่าจะได้รับเชิญใหม่", ok: "ออกจากบ้าน" });
-  const doAsk = () => {
+  const doAsk = async () => {
     if (!ask) return;
-    if (ask.kind === "transfer") return run(() => be.transferOwner(house.id, ask.pid));
-    if (ask.kind === "remove") return run(() => be.removeMember(house.id, ask.pid));
-    return run(async () => { onLeaving(true); try { await be.leaveHouse(house.id); } catch (e) { onLeaving(false); throw e; } onLeft(); });
+    if (ask.kind === "transfer") await run(() => be.transferOwner(house.id, ask.pid));
+    else if (ask.kind === "remove") await run(() => be.removeMember(house.id, ask.pid));
+    else await run(async () => { onLeaving(true); try { await be.leaveHouse(house.id); } catch (e) { onLeaving(false); throw e; } onLeft(); });
+    closeAsk();   // only a confirm returns focus to its opener; the invite button must not
   };
 
   return (
