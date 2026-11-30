@@ -18,7 +18,7 @@ describe("world", () => {
     const mai = mockBackend(w, "p-mai"), mom = mockBackend(w, "p-mom");
     const h = await mai.claimDevice(DEMO_CODE, "ห้องนั่งเล่น");
     const inv = await mai.createInvite(h.id);
-    adv(601);
+    adv(86401);
     await expect(mom.joinHouse(inv.code)).rejects.toMatchObject({ code: "bad_code" });
     const inv2 = await mai.createInvite(h.id);
     await mom.joinHouse(inv2.code);
@@ -39,6 +39,27 @@ describe("world", () => {
     await mai.transferOwner(h.id, "p-mom");
     await mai.leaveHouse(h.id);
     expect(w.houses.get(h.id)!.members.map((m) => m.personId)).toEqual(["p-mom"]);
+  });
+  it("a removed member's listener gets a denied error, and the last owner leaving frees the device", async () => {
+    const { w } = mk();
+    const mai = mockBackend(w, "p-mai"), mom = mockBackend(w, "p-mom");
+    const h = await mai.claimDevice(DEMO_CODE, "r");
+    await mom.joinHouse((await mai.createInvite(h.id)).code);
+    let err = "";
+    mom.watchHouse(h.id, () => {}, (e) => { err = e.code; });
+    await mai.removeMember(h.id, "p-mom");
+    expect(err).toBe("denied");
+    await mai.leaveHouse(h.id);
+    expect(w.houses.size).toBe(0);
+    await expect(mom.claimDevice(DEMO_CODE, "again")).resolves.toBeTruthy();
+  });
+  it("leaving is logged under the person who left", async () => {
+    const { w } = mk();
+    const mai = mockBackend(w, "p-mai"), mom = mockBackend(w, "p-mom");
+    const h = await mai.claimDevice(DEMO_CODE, "r");
+    await mom.joinHouse((await mai.createInvite(h.id)).code);
+    await mom.leaveHouse(h.id);
+    expect(w.houses.get(h.id)!.activity[0]).toMatchObject({ personId: "p-mom", text: "ออกจากบ้าน" });
   });
   it("sensor ticks react to a cooking burst and the fan answers", async () => {
     const { w } = mk();

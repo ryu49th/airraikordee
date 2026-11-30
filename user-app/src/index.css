@@ -6,8 +6,9 @@
 @theme {
   --font-sans: "IBM Plex Sans Thai", system-ui, sans-serif;
   --color-ink: #eef3f7;
-  --color-ink-dim: #b4c2cf;
+  --color-ink-dim: #cdd8e2;
   --color-glass: rgb(255 255 255 / 0.09);
+  --color-danger: #ff9f92;
   --color-glass-line: rgb(255 255 255 / 0.16);
   --color-band-1: #5fd4a0;
   --color-band-2: #9bd96b;

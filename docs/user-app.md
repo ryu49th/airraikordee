@@ -16,6 +16,15 @@ End-user app for normal home users: one air-quality status and the fan on the fi
 ## Multi-person houses: protocol additions (not in protocol.md yet)
 A house is a device. New paths: `devices/(id)/members/(uid)`, `invites/(code)`, `devices/(id)/activity/(push)`, plus `meta` (house and room name). Database rules must allow: a member reads the unit and writes `config`; an owner creates invites and removes members; a joiner reads one invite code and links the unit under `users/(uid)/devices`. This needs a rules change and emulator tests (`dashboard/rules-test`) before any real use, and Lee's agreement. Also open: `night_enabled`, `night_fan_max_pct` (listed in protocol.md, ignored by `decision.py`), filter life (the adapter assumes 2,000 h), outdoor PM2.5 (the app shows it in the mock only).
 
+## Database rules the real adapter needs before any use (blocker, not written yet)
+Client checks (owner-only invite/remove/transfer, last owner cannot leave) exist in the adapter but are NOT security: the rules must enforce all of these, with emulator tests for each (`dashboard/rules-test`), and Lee must agree because `protocol.md` is the team's contract:
+1. `devices/(id)/members/(uid)`: a signed-in user may write only their own entry, with `role:"member"`, and only while a valid invite for that device exists; only an owner changes roles or removes others; the last owner cannot be removed or demoted.
+2. `invites/(code)`: create-only, by an owner of `deviceId`; readable once by the joiner (never listable); `expiresTs` compared with server `now`; deleted or marked used after joining (today it is never removed).
+3. Claim: `users/(uid)/devices/(id)`, `claims/(code)/used` and the owner entry are written in one multi-path update; the rules must allow exactly that combination and refuse a second claimant.
+4. A member reads the unit and writes `config`, `feedback`, `ui_cmd`, `activity` exactly like the owner does today in protocol.md.
+5. `devices/(id)/invite`: written by owners only. `devices/(id)/meta`: written by owners only.
+Known gap: when the last owner leaves, `claims/(code)/used` stays true (an admin must release it for resale). The mock releases it; the adapter cannot.
+
 ## Feature map (Lee's dashboard to this app)
 | Lee's feature | Here |
 |---|---|

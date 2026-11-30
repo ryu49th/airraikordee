@@ -72,7 +72,7 @@ export class World {
       pmAlert: 35, filterPct: 82, filterClogging: false, fault: null,
       node: { ramPct: 41, diskPct: 38, uptimeH: 126, rssi: -58 },
       charger: { mode: "พร้อมชาร์จ", batteryPct: 74, fault: null },
-      cause: { key: "cooking", label: causeLabel("cooking"), confirmed: null },
+      cause: { key: "cooking", label: causeLabel("cooking"), ts: now },
     };
     const h: House = {
       id: this.id("house"), name: "บ้านของเรา", device,
@@ -125,12 +125,20 @@ export class World {
       };
       d.lastSeenTs = now;
       const log = this.alertLog.get(h.id)!;
-      if (h.reading.pm25! >= d.pmAlert && !log.some((a) => a.ts > now - 600)) {
+      if (h.reading.pm25! > d.pmAlert && !log.some((a) => a.ts > now - 600)) {
         log.unshift({ id: this.id("al"), ts: now, level: h.reading.pm25! >= 75 ? "bad" : "warn",
           title: "ฝุ่นสูงใน" + d.room, text: `PM2.5 ${Math.round(h.reading.pm25!)} µg/m³ เกินที่ตั้งไว้ ${d.pmAlert}` });
       }
       this.emit(h.id);
     }
+  }
+
+  /** The last owner left: the house goes away and the device can be registered again (sold, moved). */
+  releaseDevice(houseId: string) {
+    const h = this.houses.get(houseId);
+    if (!h) return;
+    for (const c of this.claims.values()) if (c.deviceId === h.device.id) c.used = false;
+    this.houses.delete(houseId);
   }
 
   /** Demo button: someone starts cooking. */
@@ -152,6 +160,7 @@ export class World {
   alertsOf(houseId: string): AlertRow[] { return structuredClone(this.alertLog.get(houseId) ?? []); }
 
   history(houseId: string, range: Range): HistoryPoint[] {
+    const h = this.houses.get(houseId);
     const now = this.now();
     const spec = { "1h": [60, 60], "24h": [288, 300], "7d": [336, 1800] } as const;
     const [n, step] = spec[range];
@@ -164,6 +173,7 @@ export class World {
       let pm = 9 + 4 * Math.sin((hr / 24) * 2 * Math.PI);
       for (const peak of [7, 12, 18.5]) pm += 45 * Math.exp(-((hr - peak) ** 2) / 0.15);
       pm = Math.max(2, pm + (r() - 0.5) * 4);
+      if (i < 12) pm += ((h?.reading.pm25 ?? pm) - pm) * (1 - i / 12);   // the last hour ends at what the room reads now
       out.push({ ts: t, pm25: round1(pm),
         tempC: round1(28 + 3 * Math.sin(((hr - 2) / 24) * 2 * Math.PI)), rh: Math.round(65 + 10 * Math.cos((hr / 24) * 2 * Math.PI)),
         fanPct: autoFan(pm) });
@@ -199,11 +209,14 @@ export function mockBackend(world: World, personId: string): Backend {
     houses: async () => myHouses().map((h) => ({ id: h.id, name: h.name })),
     claimDevice: async (code, room) => { await delay(null, 500); return world.createHouse(personId, code, room); },
     joinHouse: async (code) => { await delay(null, 400); return world.join(personId, code); },
-    watchHouse: (id, cb) => world.watch(id, cb),
+    watchHouse: (id, cb, onError) => world.watch(id, (h) => {
+      if (!h.members.some((m) => m.personId === personId)) onError?.(new BackendError("denied", "ไม่ได้อยู่ในบ้านนี้แล้ว"));
+      else cb(h);
+    }),
     history: async (id, range) => world.history(id, range),
     alerts: async (id) => world.alertsOf(id),
 
-    setFan: async (id, mode) => world.mutate(id, personId, `ปรับพัดลมเป็น ${FAN_TEXT[mode]}`, (h) => { h.device.fanMode = mode; }),
+    setFan: async (id, mode) => world.mutate(id, personId, `ปรับพัดลมเป็นโหมด${FAN_TEXT[mode]}`, (h) => { h.device.fanMode = mode; }),
     setNight: async (id, v) => world.mutate(id, personId, "ตั้งโหมดกลางคืน", (h) => {
       const d = h.device;
       if (v.enabled !== undefined) d.nightEnabled = v.enabled;
@@ -216,7 +229,7 @@ export function mockBackend(world: World, personId: string): Backend {
       if (v.house) h.name = v.house.trim().slice(0, 30);
       if (v.room) h.device.room = v.room.trim().slice(0, 30);
     }),
-    causeFeedback: async (id, ok) => world.mutate(id, personId, null, (h) => { if (h.device.cause) h.device.cause.confirmed = ok; }),
+    causeFeedback: async () => { await delay(null, 300); },
     resetFilter: async (id) => world.mutate(id, personId, "เปลี่ยนไส้กรองใหม่", (h) => { h.device.filterPct = 100; h.device.filterClogging = false; }),
 
     createInvite: async (id) => {
@@ -225,7 +238,7 @@ export function mockBackend(world: World, personId: string): Backend {
         if (m.role !== "owner") throw new BackendError("denied", "เฉพาะเจ้าของเชิญได้");
         const chars = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
         let c = ""; for (let i = 0; i < 6; i++) c += chars[Math.floor(Math.random() * chars.length)];
-        out = { code: c, expiresTs: world.now() + 600 };
+        out = { code: c, expiresTs: world.now() + 86400 };
         h.invite = out;
       });
       return out;
@@ -243,8 +256,8 @@ export function mockBackend(world: World, personId: string): Backend {
       if (!h || !m) return;
       if (m.role === "owner" && h.members.length > 1) throw new BackendError("denied", "โอนความเป็นเจ้าของก่อนออก");
       h.members = h.members.filter((x) => x.personId !== personId);
-      if (h.members.length === 0) world.houses.delete(id);
-      else world.mutate(id, h.members[0].personId, `${me.name} ออกจากบ้าน`, () => {});
+      if (h.members.length === 0) world.releaseDevice(id);
+      else { h.activity = [{ id: world.id("a"), ts: world.now(), personId, text: "ออกจากบ้าน" }, ...h.activity].slice(0, 30); world.mutate(id, h.members[0].personId, null, () => {}); }
     },
     transferOwner: async (id, pid) => world.mutate(id, personId, `โอนความเป็นเจ้าของให้ ${world.houses.get(id)?.people[pid]?.name ?? ""}`, (h, m) => {
       if (m.role !== "owner") throw new BackendError("denied", "เฉพาะเจ้าของโอนได้");

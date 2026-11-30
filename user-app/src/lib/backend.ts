@@ -30,7 +30,7 @@ export interface Device {
   filterClogging: boolean;
   fault: string | null;
   node: { ramPct: number; diskPct: number; uptimeH: number; rssi: number };
-  cause: { key: string; label: string; confirmed: boolean | null } | null;
+  cause: { key: string; label: string; ts: number } | null;
   charger: { mode: string; batteryPct: number; fault: string | null } | null;
 }
 
@@ -61,7 +61,7 @@ export interface Backend {
   houses(): Promise<{ id: string; name: string }[]>;
   claimDevice(code: string, room: string): Promise<House>;
   joinHouse(inviteCode: string): Promise<House>;
-  watchHouse(houseId: string, cb: (h: House) => void): Unsub;
+  watchHouse(houseId: string, cb: (h: House) => void, onError?: (e: BackendError) => void): Unsub;
   history(houseId: string, range: Range): Promise<HistoryPoint[]>;
   alerts(houseId: string): Promise<AlertRow[]>;
 

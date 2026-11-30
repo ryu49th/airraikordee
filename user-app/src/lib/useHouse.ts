@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import type { Backend, House } from "./backend";
+import type { Backend, BackendError, House } from "./backend";
 
-export function useHouse(be: Backend, id: string | null): House | null {
+export function useHouse(be: Backend, id: string | null): { house: House | null; error: BackendError | null } {
   const [h, setH] = useState<House | null>(null);
-  useEffect(() => { setH(null); return id ? be.watchHouse(id, setH) : undefined; }, [be, id]);
-  return h;
+  const [error, setError] = useState<BackendError | null>(null);
+  useEffect(() => { setH(null); setError(null); return id ? be.watchHouse(id, setH, setError) : undefined; }, [be, id]);
+  return { house: h, error };
 }
 export function useNow(ms = 1000): number {
   const [n, setN] = useState(() => Math.floor(Date.now() / 1000));

@@ -41,8 +41,8 @@ export default function App() {
         </div>
       )}
       <div className="mx-auto flex max-w-[860px] flex-wrap justify-center gap-8">
-        {(wide || who === "p-mai") && <Phone label="โทรศัพท์ของใหม่ (เจ้าของ)"><LineChat be={mai} /></Phone>}
-        {(wide || who === "p-mom") && <Phone label="โทรศัพท์ของแม่ (สมาชิก)"><LineChat be={mom} /></Phone>}
+        {(wide || who === "p-mai") && <Phone label="โทรศัพท์ของใหม่ (เจ้าของ)"><LineChat be={mai} modal={false} /></Phone>}
+        {(wide || who === "p-mom") && <Phone label="โทรศัพท์ของแม่ (สมาชิก)"><LineChat be={mom} modal={false} /></Phone>}
       </div>
     </main>
   );

@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
+import { Sheet } from "../ui/Sheet";
+import { boxMode } from "../lib/logic.js";
 import * as Tabs from "@radix-ui/react-tabs";
 import * as Switch from "@radix-ui/react-switch";
 import * as Slider from "@radix-ui/react-slider";
@@ -15,15 +17,15 @@ const METRICS: { id: Metric; label: string; unit: string }[] = [
   { id: "rh", label: "ความชื้น", unit: "%" }, { id: "fanPct", label: "พัดลม", unit: "%" },
 ];
 const RANGES: { id: Range; label: string }[] = [{ id: "1h", label: "1 ชม." }, { id: "24h", label: "24 ชม." }, { id: "7d", label: "7 วัน" }];
+const SLOTS = Array.from({ length: 48 }, (_, i) => String(Math.floor(i / 2)).padStart(2, "0") + ":" + (i % 2 ? "30" : "00"));
 const tab = "min-h-11 flex-1 border-b-2 border-transparent px-2 text-[15px] text-ink-dim data-[state=active]:border-white data-[state=active]:font-semibold data-[state=active]:text-ink";
 
-export function Details({ be, house, onClose }: { be: Backend; house: House; onClose: () => void }) {
-  useEffect(() => { const k = (e: KeyboardEvent) => e.key === "Escape" && onClose(); addEventListener("keydown", k); return () => removeEventListener("keydown", k); }, [onClose]);
+export default function Details({ be, house, onClose }: { be: Backend; house: House; onClose: () => void }) {
   return (
-    <div role="dialog" aria-modal="true" aria-label="รายละเอียด" className="absolute inset-0 z-20 flex flex-col bg-[#101a24]">
+    <Sheet label="รายละเอียด" onClose={onClose}>
       <header className="flex items-center justify-between px-5 pt-[max(14px,env(safe-area-inset-top))]">
         <h2 className="text-[18px] font-semibold">{house.device.room}</h2>
-        <button autoFocus onClick={onClose} aria-label="ปิดรายละเอียด" className="grid size-11 place-items-center rounded-full bg-glass"><X size={20} /></button>
+        <button onClick={onClose} aria-label="ปิดรายละเอียด" className="grid size-11 place-items-center rounded-full bg-glass"><X size={20} /></button>
       </header>
       <Tabs.Root defaultValue="history" className="flex min-h-0 flex-1 flex-col">
         <Tabs.List className="mx-5 mt-2 flex border-b border-glass-line" aria-label="หมวดรายละเอียด">
@@ -39,7 +41,7 @@ export function Details({ be, house, onClose }: { be: Backend; house: House; onC
           <Tabs.Content value="settings"><Settings be={be} house={house} /></Tabs.Content>
         </div>
       </Tabs.Root>
-    </div>
+    </Sheet>
   );
 }
 
@@ -47,12 +49,15 @@ function History({ be, house }: { be: Backend; house: House }) {
   const [range, setRange] = useState<Range>("24h");
   const [metric, setMetric] = useState<Metric>("pm25");
   const [rows, setRows] = useState<HistoryPoint[] | null>(null);
-  useEffect(() => { setRows(null); be.history(house.id, range).then(setRows); }, [be, house.id, range]);
+  useEffect(() => { let on = true; setRows(null); be.history(house.id, range).then((r) => on && setRows(r), () => on && setRows([])); return () => { on = false; }; }, [be, house.id, range]);
   const m = METRICS.find((x) => x.id === metric)!;
   const vals = useMemo(() => (rows ?? []).map((r) => r[metric]).filter((v): v is number => v != null), [rows, metric]);
   const stat = vals.length ? { min: Math.min(...vals), max: Math.max(...vals), avg: vals.reduce((a, b) => a + b, 0) / vals.length } : null;
-  const c = bandStyle(house.reading.pm25).color;
+  const c = metric === "pm25" ? bandStyle(house.reading.pm25).color : "#8fb4ff";
   const cause = house.device.cause;
+  const [answered, setAnswered] = useState<boolean | null>(null);
+  const [fbErr, setFbErr] = useState(false);
+  const answer = (ok: boolean) => { setFbErr(false); be.causeFeedback(house.id, ok).then(() => setAnswered(ok), () => setFbErr(true)); };
   const fmtT = (t: number) => { const d = new Date(t * 1000); return range === "7d" ? d.toLocaleDateString("th-TH", { weekday: "short" }) : d.toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" }); };
   return (
     <div className="space-y-4">
@@ -63,6 +68,7 @@ function History({ be, house }: { be: Backend; house: House }) {
             className={"min-h-11 shrink-0 rounded-full border px-4 text-[15px] " + (metric === x.id ? "border-white bg-white font-semibold text-[#12222e]" : "border-glass-line text-ink-dim")}>{x.label}</button>
         ))}
       </div>
+      <p className="-mb-2 text-[13px] text-ink-dim">{m.label} ({m.unit})</p>
       <Card className="!p-2">
         <div className="h-52" role="img" aria-label={`กราฟ${m.label}ย้อนหลัง`}>
           {rows ? (
@@ -91,12 +97,13 @@ function History({ be, house }: { be: Backend; house: House }) {
         <Card>
           <div className="text-[13px] text-ink-dim">ตอนนี้ระบบคิดว่าฝุ่นมาจาก</div>
           <div className="text-[18px] font-semibold">{cause.label}</div>
-          {cause.confirmed == null ? (
+          {answered == null ? (
             <div className="mt-3 flex gap-2">
-              <button onClick={() => be.causeFeedback(house.id, true)} className="min-h-11 flex-1 rounded-full bg-white text-[15px] font-semibold text-[#12222e]">ใช่</button>
-              <button onClick={() => be.causeFeedback(house.id, false)} className="min-h-11 flex-1 rounded-full border border-glass-line text-[15px]">ไม่ใช่</button>
+              <button onClick={() => answer(true)} className="min-h-11 flex-1 rounded-full bg-white text-[15px] font-semibold text-[#12222e]">ใช่</button>
+              <button onClick={() => answer(false)} className="min-h-11 flex-1 rounded-full border border-glass-line text-[15px]">ไม่ใช่</button>
             </div>
           ) : <p className="mt-2 text-[14px] text-ink-dim">ขอบคุณ บันทึกคำตอบแล้ว</p>}
+          {fbErr && <p role="alert" className="mt-2 text-[14px] text-danger">บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง</p>}
         </Card>
       )}
     </div>
@@ -121,20 +128,23 @@ function DeviceTab({ be, house }: { be: Backend; house: House }) {
       {d.charger && (
         <Card>
           <div className="mb-1 flex items-center gap-2 text-[16px] font-semibold"><BatteryCharging size={18} aria-hidden /> กล่องชาร์จ</div>
-          <Row label="สถานะ" value={d.charger.mode} />
+          <Row label="สถานะ" value={(boxMode(d.charger.mode) as { label: string }).label} />
           <Row label="แบตเตอรี่" value={d.charger.batteryPct + "%"} />
-          {d.charger.fault && <p className="text-[14px] text-[#ef6a5b]">{d.charger.fault}</p>}
+          {d.charger.fault && <p className="text-[14px] text-danger">{d.charger.fault}</p>}
         </Card>
       )}
       <Card>
         <div className="mb-1 flex items-center gap-2 text-[16px] font-semibold"><Cpu size={18} aria-hidden /> สถานะเครื่อง</div>
         <Row label="การเชื่อมต่อ" value={d.online ? "ออนไลน์" : "ออฟไลน์"} />
         <Row label="ข้อมูลล่าสุด" value={timeAgo(d.lastSeenTs, now)} />
-        <Row label="หน่วยความจำ" value={d.node.ramPct + "%"} />
-        <Row label="พื้นที่เก็บข้อมูล" value={d.node.diskPct + "%"} />
-        <Row label="เปิดมาแล้ว" value={d.node.uptimeH + " ชม."} />
-        <Row label="สัญญาณ Wi-Fi" value={d.node.rssi > -65 ? "ดี" : "อ่อน"} />
-        {d.fault && <p className="text-[14px] text-[#ef6a5b]">{d.fault}</p>}
+        {d.fault && <p className="text-[14px] text-danger">{d.fault}</p>}
+        <details className="mt-1">
+          <summary className="flex min-h-11 cursor-pointer items-center text-[14px] text-ink-dim">ข้อมูลสำหรับช่าง</summary>
+          <Row label="หน่วยความจำ" value={d.node.ramPct + "%"} />
+          <Row label="พื้นที่เก็บข้อมูล" value={d.node.diskPct + "%"} />
+          <Row label="เปิดมาแล้ว" value={d.node.uptimeH + " ชม."} />
+          <Row label="สัญญาณ Wi-Fi" value={d.node.rssi > -65 ? "ดี" : "อ่อน"} />
+        </details>
       </Card>
     </div>
   );
@@ -158,6 +168,8 @@ function Settings({ be, house }: { be: Backend; house: House }) {
   const [pm, setPm] = useState(d.pmAlert);
   const [confirmFilter, setConfirmFilter] = useState(false);
   useEffect(() => setPm(d.pmAlert), [d.pmAlert]);
+  useEffect(() => setRoom(d.room), [d.room]);
+  useEffect(() => setName(house.name), [house.name]);
   const field = "min-h-11 w-full rounded-xl border border-glass-line bg-black/25 px-3 text-[16px]";
   return (
     <div className="space-y-4">
@@ -177,14 +189,14 @@ function Settings({ be, house }: { be: Backend; house: House }) {
       <Card>
         <div className="flex min-h-11 items-center justify-between">
           <label htmlFor="night" className="text-[16px] font-semibold">โหมดกลางคืน</label>
-          <Switch.Root id="night" checked={d.nightEnabled} onCheckedChange={(v) => be.setNight(house.id, { enabled: v })} className="relative h-8 w-14 rounded-full bg-white/20 data-[state=checked]:bg-[#5fd4a0]">
-            <Switch.Thumb className="block size-6 translate-x-1 rounded-full bg-white transition-transform data-[state=checked]:translate-x-7" />
+          <Switch.Root id="night" checked={d.nightEnabled} onCheckedChange={(v) => be.setNight(house.id, { enabled: v })} className="relative h-11 w-[76px] rounded-full bg-white/20 data-[state=checked]:bg-[#5fd4a0]">
+            <Switch.Thumb className="block size-9 translate-x-1 rounded-full bg-white transition-transform data-[state=checked]:translate-x-[36px]" />
           </Switch.Root>
         </div>
-        <p className="text-[14px] text-ink-dim">{d.nightStart}–{d.nightEnd} พัดลมไม่เกิน {d.nightFanMax}% ในโหมดอัตโนมัติ</p>
+        <p className="text-[14px] text-ink-dim">ช่วง {d.nightStart}–{d.nightEnd} น.</p>
         <div className="mt-3 grid grid-cols-2 gap-3">
-          <label className="text-[13px] text-ink-dim">เริ่ม<input type="time" className={field} value={d.nightStart} onChange={(e) => e.target.value && be.setNight(house.id, { start: e.target.value })} /></label>
-          <label className="text-[13px] text-ink-dim">สิ้นสุด<input type="time" className={field} value={d.nightEnd} onChange={(e) => e.target.value && be.setNight(house.id, { end: e.target.value })} /></label>
+          <label className="text-[13px] text-ink-dim">เริ่ม<select className={field} value={d.nightStart} onChange={(e) => be.setNight(house.id, { start: e.target.value })}>{SLOTS.map((t) => <option key={t} value={t}>{t} น.</option>)}</select></label>
+          <label className="text-[13px] text-ink-dim">สิ้นสุด<select className={field} value={d.nightEnd} onChange={(e) => be.setNight(house.id, { end: e.target.value })}>{SLOTS.map((t) => <option key={t} value={t}>{t} น.</option>)}</select></label>
         </div>
       </Card>
       <Card>

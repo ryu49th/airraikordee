@@ -2,19 +2,34 @@ import clsx from "clsx";
 import type { Person } from "../lib/backend";
 import { personColor } from "./theme";
 
+export function initial(name: string) {
+  const t = name.trim();
+  const m = t.match(/[ก-ฮA-Za-z0-9]/);
+  return (m ? m[0] : t.slice(0, 1)).toUpperCase();
+}
+
 export function Avatar({ p, size = 28, ring }: { p: Person; size?: number; ring?: boolean }) {
   return (
     <span className={clsx("inline-grid shrink-0 place-items-center rounded-full font-semibold text-[#10202c]", ring && "ring-2 ring-[#13222f]")}
-      style={{ width: size, height: size, background: personColor(p.color), fontSize: size * 0.46 }} aria-hidden>{p.name.slice(0, 1)}</span>
+      style={{ width: size, height: size, background: personColor(p.color), fontSize: size * 0.46 }} aria-hidden>{initial(p.name)}</span>
   );
 }
 
-export function Seg<T extends string>({ value, onChange, options, label }: { value: T; onChange: (v: T) => void; options: { id: T; label: string }[]; label: string }) {
+export function Seg<T extends string>({ value, onChange, options, label, disabled }: { value: T; onChange: (v: T) => void; options: { id: T; label: string }[]; label: string; disabled?: boolean }) {
   return (
-    <div role="radiogroup" aria-label={label} className="flex rounded-full bg-black/25 p-1">
+    <div role="radiogroup" aria-label={label} className="flex rounded-full bg-black/25 p-1"
+      onKeyDown={(e) => {
+        const i = options.findIndex((o) => o.id === value);
+        const d = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+        if (!d) return;
+        e.preventDefault();
+        const n = options[(i + d + options.length) % options.length];
+        onChange(n.id);
+        (e.currentTarget.querySelector(`[data-id="${n.id}"]`) as HTMLElement | null)?.focus();
+      }}>
       {options.map((o) => (
-        <button key={o.id} role="radio" aria-checked={value === o.id} onClick={() => onChange(o.id)}
-          className={clsx("min-h-11 flex-1 rounded-full px-2 text-[15px] transition-colors", value === o.id ? "bg-white font-semibold text-[#12222e]" : "text-ink-dim")}>{o.label}</button>
+        <button key={o.id} data-id={o.id} role="radio" aria-checked={value === o.id} tabIndex={value === o.id ? 0 : -1} disabled={disabled} onClick={() => onChange(o.id)}
+          className={clsx("min-h-11 flex-1 rounded-full px-2 text-[15px] transition-colors", value === o.id ? "bg-white font-semibold text-[#12222e]" : "text-ink-dim", disabled && "opacity-50")}>{o.label}</button>
       ))}
     </div>
   );

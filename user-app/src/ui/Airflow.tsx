@@ -1,9 +1,9 @@
 import { useEffect, useRef } from "react";
 
-export function Airflow({ speed, color }: { speed: number; color: string }) {
+export function Airflow({ speed, color, paused = false }: { speed: number; color: string; paused?: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
-  const live = useRef({ speed, color });
-  live.current = { speed, color };
+  const live = useRef({ speed, color, paused });
+  live.current = { speed, color, paused };
   useEffect(() => {
     const cv = ref.current!;
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
@@ -14,10 +14,11 @@ export function Airflow({ speed, color }: { speed: number; color: string }) {
     size();
     const ro = new ResizeObserver(size); ro.observe(cv);
     const N = 38;
-    const ps = Array.from({ length: N }, () => ({ x: Math.random() * 400, y: Math.random() * 800, r: 1 + Math.random() * 2.2, v: 0.4 + Math.random(), a: 0.08 + Math.random() * 0.18 }));
+    const ps = Array.from({ length: N }, () => ({ x: Math.random() * (cv.clientWidth || 400), y: Math.random() * (cv.clientHeight || 800), r: 1 + Math.random() * 2.2, v: 0.4 + Math.random(), a: 0.08 + Math.random() * 0.18 }));
     const frame = () => {
+      const { speed: sp, color: col, paused: stop } = live.current;
+      if (stop) { raf = requestAnimationFrame(frame); return; }
       g.clearRect(0, 0, w, h);
-      const { speed: sp, color: col } = live.current;
       for (const p of ps) {
         p.y -= p.v * (0.15 + sp / 60); p.x += Math.sin((p.y + p.r * 50) / 60) * 0.25;
         if (p.y < -8) { p.y = h + 8; p.x = Math.random() * w; }
