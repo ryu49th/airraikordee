@@ -24,7 +24,7 @@ export function Register({ be, onDone }: { be: Backend; onDone: (h: House) => vo
   const fail = (e: unknown) => setErr(e instanceof BackendError ? e.message : "ทำไม่สำเร็จ ลองใหม่อีกครั้ง");
   const back = step === "code" ? "login" : step === "name" ? "code" : step === "join" ? "login" : null;
 
-  const claim = async () => { setBusy(true); setErr(null); try { onDone(await be.claimDevice(normalizeClaimCode(code) || code, room)); } catch (e) { fail(e); setMode("type"); setStep("code"); } finally { setBusy(false); } };
+  const claim = async () => { setBusy(true); setErr(null); try { onDone(await be.claimDevice(normalizeClaimCode(code) || code, room)); } catch (e) { fail(e); if (e instanceof BackendError && (e.code === "bad_code" || e.code === "code_used")) { setMode("type"); setStep("code"); } } finally { setBusy(false); } };
   const join = async () => { setBusy(true); setErr(null); try { onDone(await be.joinHouse(invite)); } catch (e) { fail(e); } finally { setBusy(false); } };
 
   return (

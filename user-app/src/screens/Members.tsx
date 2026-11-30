@@ -23,11 +23,12 @@ export function Members({ be, house, onClose, onLeft, onLeaving }: { be: Backend
   const left = invite ? Math.max(0, invite.expiresTs - now) : 0;
   const inv = invite && left > 0 ? invite : null;
   const nameOf = (pid: string) => house.people[pid]?.name ?? "";
+  const ppl = house.members.map((m) => house.people[m.personId]).filter(Boolean);
   const hrs = Math.floor(left / 3600), mins = Math.floor((left % 3600) / 60);
 
   const confirmText = ask && (ask.kind === "transfer" ? { t: `ให้${nameOf(ask.pid)}เป็นเจ้าของแทน?`, d: "คุณจะเป็นสมาชิก เชิญหรือเชิญคนออกไม่ได้อีก", ok: "โอนความเป็นเจ้าของ" }
     : ask.kind === "remove" ? { t: `เชิญ${nameOf(ask.pid)}ออกจากบ้าน?`, d: `${nameOf(ask.pid)}จะดูและปรับเครื่องนี้ไม่ได้อีก จนกว่าจะได้รับเชิญใหม่`, ok: "เชิญออก" }
-    : owner && house.members.length > 1 ? { t: "ออกจากบ้านไม่ได้ตอนนี้", d: "คุณเป็นเจ้าของ ให้เจ้าของคนใหม่ก่อน (กด จัดการ ที่ชื่อสมาชิก แล้วเลือก ให้เป็นเจ้าของ) จึงออกได้", ok: "" }
+    : owner && house.members.length > 1 ? { t: "ออกจากบ้านไม่ได้ตอนนี้", d: "คุณเป็นเจ้าของ ตั้งเจ้าของคนใหม่ก่อน (กด จัดการ ที่ชื่อสมาชิก แล้วเลือก ให้เป็นเจ้าของ) จึงออกได้", ok: "" }
     : { t: "ออกจากบ้านนี้?", d: owner ? "คุณเป็นคนเดียวในบ้าน เครื่องจะถูกปลดออกจากบัญชีของคุณ" : "คุณจะไม่เห็นเครื่องนี้อีก จนกว่าจะได้รับเชิญใหม่", ok: "ออกจากบ้าน" });
   const doAsk = () => {
     if (!ask) return;
@@ -50,7 +51,7 @@ export function Members({ be, house, onClose, onLeft, onLeaving }: { be: Backend
             return (
               <div key={m.personId} className="border-b border-glass-line py-2 last:border-0">
                 <div className="flex min-h-14 items-center gap-3">
-                  <Avatar p={p} size={36} />
+                  <Avatar p={p} size={38} all={ppl} />
                   <div className="flex-1"><div className="text-[16px]">{p.name}{p.id === me.id && <span className="text-ink-dim"> (คุณ)</span>}</div>
                     <div className="text-[13px] text-ink-dim">{m.role === "owner" ? "เจ้าของ" : "สมาชิก"} · เข้าร่วม {timeAgo(m.joinedTs, now)}</div></div>
                   {other && <button aria-expanded={menu === p.id} onClick={() => setMenu(menu === p.id ? null : p.id)} className="min-h-11 rounded-full border border-glass-line px-4 text-[14px]">จัดการ</button>}
@@ -71,8 +72,8 @@ export function Members({ be, house, onClose, onLeft, onLeaving }: { be: Backend
             <p className="text-[16px] font-semibold">{confirmText.t}</p>
             <p className="mt-1 text-[14px] text-ink-dim">{confirmText.d}</p>
             <div className="mt-3 flex gap-2">
-              {confirmText.ok && <button autoFocus onClick={doAsk} className="min-h-11 flex-1 rounded-full bg-white font-semibold text-[#12222e]">{confirmText.ok}</button>}
-              <button autoFocus={!confirmText.ok} onClick={() => setAsk(null)} className="min-h-11 flex-1 rounded-full border border-glass-line">{confirmText.ok ? "ยกเลิก" : "เข้าใจแล้ว"}</button>
+              {confirmText.ok && <button onClick={doAsk} className="min-h-11 flex-1 rounded-full border border-danger text-[15px] font-semibold text-danger">{confirmText.ok}</button>}
+              <button autoFocus onClick={() => setAsk(null)} className="min-h-11 flex-1 rounded-full bg-white font-semibold text-[#12222e]">{confirmText.ok ? "ยกเลิก" : "เข้าใจแล้ว"}</button>
             </div>
           </Card>
         )}
@@ -93,7 +94,7 @@ export function Members({ be, house, onClose, onLeft, onLeaving }: { be: Backend
           <p className="mb-2 text-[16px] font-semibold">ความเคลื่อนไหว</p>
           {house.activity.length === 0 && <p className="text-[14px] text-ink-dim">ยังไม่มี</p>}
           {house.activity.slice(0, 8).map((a) => (
-            <div key={a.id} className="flex items-center gap-2 py-1.5 text-[14px]">{house.people[a.personId] && <Avatar p={house.people[a.personId]} size={20} />}<span className="flex-1">{nameOf(a.personId)} {a.text}</span><span className="text-[12px] text-ink-dim">{timeAgo(a.ts, now)}</span></div>
+            <div key={a.id} className="flex items-center gap-2 py-1.5 text-[14px]">{house.people[a.personId] && <Avatar p={house.people[a.personId]} size={22} all={ppl} />}<span className="flex-1">{nameOf(a.personId) || a.name || ""} {a.text}</span><span className="text-[12px] text-ink-dim">{timeAgo(a.ts, now)}</span></div>
           ))}
         </Card>
         {err && <p role="alert" className="text-[14px] text-danger">{err}</p>}

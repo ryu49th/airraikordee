@@ -21,6 +21,8 @@ export class FirebaseBackend implements Backend {
   readonly mock = false;
   constructor(private db: Database, private uid: string, private profile: { name: string; color: number }) {}
 
+  private actEntry(text: string) { return { ts: Math.floor(Date.now() / 1000), uid: this.uid, name: this.profile.name, text }; }
+
   me(): Person { return { id: this.uid, name: this.profile.name, color: this.profile.color }; }
 
   async houses() {
@@ -45,7 +47,7 @@ export class FirebaseBackend implements Backend {
       [`claims/${key}/used`]: true,
       [`devices/${id}/members/${this.uid}`]: { role: "owner", name: me.name, color: me.color, joinedTs: Math.floor(Date.now() / 1000) },
       [`devices/${id}/meta`]: { name: "บ้านของเรา", room: room.trim().slice(0, 30) },
-      [`devices/${id}/activity/${push(ref(this.db, `devices/${id}/activity`)).key}`]: { ts: Math.floor(Date.now() / 1000), uid: this.uid, text: "ลงทะเบียนเครื่อง" },
+      [`devices/${id}/activity/${push(ref(this.db, `devices/${id}/activity`)).key}`]: this.actEntry("ลงทะเบียนเครื่อง"),
     });
     return this.read(id);
   }
@@ -59,14 +61,14 @@ export class FirebaseBackend implements Backend {
     await update(ref(this.db), {
       [`users/${this.uid}/devices/${inv.deviceId}`]: { code: "invite:" + code },
       [`devices/${inv.deviceId}/members/${this.uid}`]: { role: "member", name: me.name, color: me.color, joinedTs: Math.floor(Date.now() / 1000) },
-      [`devices/${inv.deviceId}/activity/${push(ref(this.db, `devices/${inv.deviceId}/activity`)).key}`]: { ts: Math.floor(Date.now() / 1000), uid: this.uid, text: "เข้าร่วมบ้าน" },
+      [`devices/${inv.deviceId}/activity/${push(ref(this.db, `devices/${inv.deviceId}/activity`)).key}`]: this.actEntry("เข้าร่วมบ้าน"),
     });
     return this.read(inv.deviceId);
   }
 
   private async read(id: string): Promise<House> {
-    const d = (await val(this.db, `devices/${id}`)) ?? {};
-    return this.assemble(id, d);
+    const [meta, members] = await Promise.all([val(this.db, `devices/${id}/meta`), val(this.db, `devices/${id}/members`)]);
+    return this.assemble(id, { meta, members });
   }
 
   private assemble(id: string, d: Record<string, any>): House {
@@ -93,7 +95,7 @@ export class FirebaseBackend implements Backend {
     const members: Member[] = Object.entries<any>(d.members ?? {}).map(([pid, m]) => ({ personId: pid, role: m.role, joinedTs: num(m.joinedTs) ?? 0, online: false }));
     const people: Record<string, Person> = Object.fromEntries(Object.entries<any>(d.members ?? {}).map(([pid, m]) => [pid, { id: pid, name: m.name ?? "?", color: num(m.color) ?? 200 }]));
     const activity = Object.entries<any>(d.activity ?? {}).sort(([a], [b]) => (a < b ? 1 : -1)).slice(0, 30)
-      .map(([aid, a]) => ({ id: aid, ts: num(a.ts) ?? 0, personId: a.uid, text: a.text }));
+      .map(([aid, a]) => ({ id: aid, ts: num(a.ts) ?? 0, personId: a.uid, text: a.text, name: a.name }));
     const iv = d.invite && num(d.invite.expiresTs) && d.invite.expiresTs > now ? { code: String(d.invite.code), expiresTs: d.invite.expiresTs } : null;
     return { id, name: d.meta?.name ?? "บ้านของเรา", device, reading, members, people, activity, invite: iv };
   }
@@ -151,7 +153,7 @@ export class FirebaseBackend implements Backend {
     for (const [k, v] of Object.entries(paths)) o[`devices/${id}/${k}`] = v;
     if (text) {
       const key = push(ref(this.db, `devices/${id}/activity`)).key;
-      o[`devices/${id}/activity/${key}`] = { ts: Math.floor(Date.now() / 1000), uid: this.uid, text };
+      o[`devices/${id}/activity/${key}`] = this.actEntry(text);
     }
     return update(ref(this.db), o);
   }
@@ -201,11 +203,11 @@ export class FirebaseBackend implements Backend {
     return m as Record<string, any>;
   }
   async removeMember(id: string, pid: string) {
-    await this.requireOwner(id);
+    const m = await this.requireOwner(id);
     if (pid === this.uid) throw new BackendError("denied", "เจ้าของลบตัวเองไม่ได้");
     const akey = push(ref(this.db, `devices/${id}/activity`)).key;
     await update(ref(this.db), { [`devices/${id}/members/${pid}`]: null, [`users/${pid}/devices/${id}`]: null,
-      [`devices/${id}/activity/${akey}`]: { ts: Math.floor(Date.now() / 1000), uid: this.uid, text: "เชิญสมาชิกออกจากบ้าน" } });   // needs a rule that lets an owner clear a member's link
+      [`devices/${id}/activity/${akey}`]: this.actEntry(`เชิญ${m[pid]?.name ?? "สมาชิก"}ออกจากบ้าน`) });   // needs a rule that lets an owner clear a member's link
   }
   async leaveHouse(id: string) {
     const m = (await val(this.db, `devices/${id}/members`)) ?? {};
@@ -213,12 +215,12 @@ export class FirebaseBackend implements Backend {
     if (m[this.uid]?.role === "owner" && others.length > 0) throw new BackendError("denied", "โอนความเป็นเจ้าของก่อนออก");
     const akey = push(ref(this.db, `devices/${id}/activity`)).key;
     await update(ref(this.db), { [`devices/${id}/members/${this.uid}`]: null, [`users/${this.uid}/devices/${id}`]: null,
-      [`devices/${id}/activity/${akey}`]: { ts: Math.floor(Date.now() / 1000), uid: this.uid, text: "ออกจากบ้าน" } });
+      [`devices/${id}/activity/${akey}`]: this.actEntry("ออกจากบ้าน") });
     // last owner leaving would also have to release claims/(code)/used for resale; that is an admin action and not done here
   }
   async transferOwner(id: string, pid: string) {
     const m = await this.requireOwner(id);
     if (!m[pid]) throw new BackendError("not_found", "ไม่พบสมาชิก");
-    await this.write(id, { [`members/${this.uid}/role`]: "member", [`members/${pid}/role`]: "owner" }, "โอนความเป็นเจ้าของ");
+    await this.write(id, { [`members/${this.uid}/role`]: "member", [`members/${pid}/role`]: "owner" }, `โอนความเป็นเจ้าของให้${m[pid]?.name ?? "สมาชิก"}`);
   }
 }

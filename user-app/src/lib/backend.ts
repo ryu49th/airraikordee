@@ -4,7 +4,7 @@ export type FanMode = "auto" | "quiet" | "strong";
 
 export interface Person { id: string; name: string; color: number }
 export interface Member { personId: string; role: Role; joinedTs: number; online: boolean }
-export interface Activity { id: string; ts: number; personId: string; text: string }
+export interface Activity { id: string; ts: number; personId: string; text: string; name?: string }
 
 export interface Reading {
   ts: number;

@@ -17,6 +17,7 @@ export function Home({ be, house, paused, onDetails, onMembers }: { be: Backend;
   const online = d.online && now - d.lastSeenTs < 90;
   const band = bandStyle(house.reading.pm25);
   const me = be.me();
+  const ppl = house.members.map((m) => house.people[m.personId]).filter(Boolean);
   const ringSize = Math.round(Math.min(236, Math.max(150, (typeof innerHeight === "number" ? innerHeight : 800) * 0.3)));
   const [pending, setPending] = useState<FanMode | null>(null);
   const [fanErr, setFanErr] = useState(false);
@@ -36,7 +37,7 @@ export function Home({ be, house, paused, onDetails, onMembers }: { be: Backend;
           <p className="text-[13px] text-ink-dim">{house.name}</p>
         </div>
         <button onClick={onMembers} aria-label={`สมาชิกในบ้าน ${house.members.length} คน`} className="flex min-h-11 items-center gap-2 rounded-full bg-glass px-3">
-          <span className="flex -space-x-2">{house.members.slice(0, 3).map((m) => <Avatar key={m.personId} p={house.people[m.personId]} size={24} ring />)}</span>
+          <span className="flex -space-x-2">{house.members.slice(0, 3).map((m) => <Avatar key={m.personId} p={house.people[m.personId]} size={26} ring all={ppl} />)}</span>
           <Users size={16} aria-hidden />
         </button>
       </header>
@@ -51,14 +52,14 @@ export function Home({ be, house, paused, onDetails, onMembers }: { be: Backend;
         <Ring value={house.reading.pm25} color={band.color} dim={!online} size={ringSize} />
         <h2 className="mt-3 text-center text-[24px] font-semibold">{online ? band.word : "ไม่มีสัญญาณ"}</h2>
         <p className="mx-8 mt-1 text-center text-[16px] text-ink-dim">{online ? hintFor(band, house.reading.pm25, house.reading.outdoorPm25) : "ตรวจปลั๊กและ Wi-Fi ของเครื่อง"}</p>
-        <p className="mt-2 text-center text-[13px] text-ink-dim">{house.reading.outdoorPm25 != null ? `ฝุ่นข้างนอก ${Math.round(house.reading.outdoorPm25)} · ` : ""}{house.reading.tempC != null ? house.reading.tempC.toFixed(0) : "–"}° · ชื้น {house.reading.rh ?? "–"}%</p>
+        <p className="mt-2 text-center text-[13px] text-ink-dim">{house.reading.outdoorPm25 != null ? `ฝุ่นข้างนอก ${Math.round(house.reading.outdoorPm25)} · ` : ""}{house.reading.tempC != null ? house.reading.tempC.toFixed(0) : "–"}° · ชื้น {house.reading.rh == null ? "–" : Math.round(house.reading.rh)}%</p>
       </div>
 
       <AnimatePresence>
         {showAct && who && (
           <motion.div key={last.id} initial={{ y: 12, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ opacity: 0 }} role="status"
             className="relative mx-5 mb-2 flex items-center gap-2 rounded-xl bg-black/40 px-3 py-2 text-[14px]">
-            <Avatar p={who} size={22} /> {who.name} {last.text}
+            <Avatar p={who} size={24} all={ppl} /> {who.name} {last.text}
           </motion.div>
         )}
       </AnimatePresence>

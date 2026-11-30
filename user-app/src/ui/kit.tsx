@@ -10,10 +10,18 @@ export function initial(name: string) {
   return (c ? c[0] : name.trim().slice(0, 1)).toUpperCase();
 }
 
-export function Avatar({ p, size = 28, ring }: { p: Person; size?: number; ring?: boolean }) {
+/** One letter, or two when two people in the house would show the same one (colour alone must not tell them apart). */
+export function labelFor(p: Person, all: Person[]) {
+  const a = initial(p.name);
+  if (!all.some((o) => o.id !== p.id && initial(o.name) === a)) return a;
+  const raw = p.name.trim();
+  return (raw.slice(0, 1) + a).slice(0, 2) === a + a ? a : (raw.slice(0, 1) === a ? raw.slice(0, 2) : raw.slice(0, 1) + a);
+}
+
+export function Avatar({ p, size = 28, ring, all }: { p: Person; size?: number; ring?: boolean; all?: Person[] }) {
   return (
     <span className={clsx("inline-grid shrink-0 place-items-center rounded-full font-semibold text-[#10202c]", ring && "ring-2 ring-[#13222f]")}
-      style={{ width: size, height: size, background: personColor(p.color), fontSize: size * 0.46 }} aria-hidden>{initial(p.name)}</span>
+      style={{ width: size, height: size, background: personColor(p.color), fontSize: size * (all && labelFor(p, all).length > 1 ? 0.36 : 0.46) }} aria-hidden>{all ? labelFor(p, all) : initial(p.name)}</span>
   );
 }
 
@@ -53,6 +61,7 @@ export function Row({ label, value, onClick, hint }: { label: string; value?: Re
 }
 
 export function timeAgo(ts: number, now: number) {
+  if (!ts || ts <= 0) return "ยังไม่มีข้อมูล";
   const s = Math.max(0, now - ts);
   if (s < 10) return "เมื่อสักครู่";
   if (s < 60) return `${s} วินาทีที่แล้ว`;

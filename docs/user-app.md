@@ -18,10 +18,11 @@ A house is a device. Missing numbers stay null in the app (never 0 or invented):
 
 ## Database rules the real adapter needs before any use (blocker, not written yet)
 Client checks (owner-only invite/remove/transfer, last owner cannot leave) exist in the adapter but are NOT security: the rules must enforce all of these, with emulator tests for each (`dashboard/rules-test`), and Lee must agree because `protocol.md` is the team's contract:
-1. `devices/(id)/members/(uid)`: a signed-in user may write only their own entry, with `role:"member"`, and only while a valid invite for that device exists; only an owner changes roles or removes others; the last owner cannot be removed or demoted.
+1. `devices/(id)/members/(uid)`: a signed-in user may write only their own entry, with `role:"member"`, and only while a valid invite for that device exists; only an owner changes roles or removes others; the last owner cannot be removed or demoted by someone else. Leaving: a user may delete their own entry and their own `users/(uid)/devices/(id)` link, except an owner while other members remain (the sole owner may leave).
 2. `invites/(code)`: create-only, by an owner of `deviceId`; readable once by the joiner (never listable); `expiresTs` compared with server `now`; deleted or marked used after joining (today it is never removed).
 3. Claim: `users/(uid)/devices/(id)`, `claims/(code)/used`, the owner entry, `meta` and an activity line are written in ONE multi-path update. This replaces the two-step order of protocol.md ("link first, then used; the other order is denied"): in a multi-path update the rules see the old root, so the existing rule will refuse it. Lee has to change both the protocol text and the rule, and the rules must refuse a second claimant.
 4. An owner may delete another user's `users/(uid)/devices/(id)` link (member removal is atomic with deleting `members/(uid)`, so without this rule every removal fails). The joiner's own link is written as `{code: "invite:XXXXXX"}`; the existing `users/(uid)/devices` rule checks `claims/(code).used == false`, so it must also accept an invite path.
+4a. The join writes an activity line in the same multi-path update as the member entry; at that moment the joiner is not a member in the old root, so the rule must accept that one activity line under the same valid-invite condition (or the join is refused as a whole).
 4b. A member reads the unit and writes `config`, `feedback`, `ui_cmd`, `activity` exactly like the owner does today in protocol.md.
 5. `devices/(id)/invite`: written by owners only. `devices/(id)/meta`: written by owners only.
 Known gap: when the last owner leaves, `claims/(code)/used` stays true (an admin must release it for resale). The mock releases it; the adapter cannot.
@@ -38,6 +39,9 @@ Known gap: when the last owner leaves, `claims/(code)/used` stays true (an admin
 | settings (pm alert, night, filter reset, rename) | details, ตั้งค่า |
 | link code to LINE | not needed: the app opens inside LINE (LIFF), the account is the LINE account |
 | members, invite, roles | new, members sheet |
+
+## To check with the emulator
+Whether Firebase cancels an open listener as soon as a rules-relevant write removes access, or only when the sign-in token refreshes (up to an hour). The app shows "you are no longer in this house" only when the listener is cancelled with permission denied; if the SDK keeps the old listener alive, a removed member would keep seeing live data until the token refresh. Test this together with the rules.
 
 ## LIFF settings
 The home layout assumes LIFF size **Full** (the LIFF app size in the LINE console). Compact and Tall hide the bottom of the screen. The ring already shrinks on short screens, down to 150 px.

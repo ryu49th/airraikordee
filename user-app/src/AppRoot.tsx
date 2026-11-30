@@ -27,6 +27,7 @@ export function AppRoot({ be, modal = true }: { be: Backend; modal?: boolean }) 
   const [host, setHost] = useState<HTMLElement | null>(null);
   const leaving = useRef(false);   // our own leave also makes the listener say "denied": that is not "removed"
   const { house, error } = useHouse(be, houseId ?? null);
+  useEffect(() => { leaving.current = false; }, [houseId]);   // cleared only after the old listener is gone
   const load = useCallback(() => { setLoadErr(false); setHouseId(undefined); be.houses().then((l) => setHouseId(l[0]?.id ?? null), () => setLoadErr(true)); }, [be]);
   useEffect(load, [load]);
   useEffect(() => { if (error?.code === "denied" && !leaving.current) { setRemoved(true); setSheet(null); setHouseId(null); } }, [error]);
@@ -43,7 +44,7 @@ export function AppRoot({ be, modal = true }: { be: Backend; modal?: boolean }) 
           <SheetHost.Provider value={{ el: host, modal }}><div ref={setHost} className="relative h-full overflow-hidden">
             <Home be={be} house={house} paused={sheet !== null} onDetails={() => setSheet("details")} onMembers={() => setSheet("members")} />
             {sheet === "details" && <Suspense fallback={null}><Details be={be} house={house} onClose={() => setSheet(null)} /></Suspense>}
-            {sheet === "members" && <Members be={be} house={house} onClose={() => setSheet(null)} onLeaving={(v) => { leaving.current = v; }} onLeft={() => { setSheet(null); setHouseId(null); leaving.current = false; }} />}
+            {sheet === "members" && <Members be={be} house={house} onClose={() => setSheet(null)} onLeaving={(v) => { leaving.current = v; }} onLeft={() => { setSheet(null); setHouseId(null); }} />}
           </div></SheetHost.Provider>
         )}
     </MotionConfig>
