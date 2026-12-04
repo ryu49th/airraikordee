@@ -149,3 +149,13 @@ bme280:
   period_s: 2
   retry_s: 10                       # reopen the bus after this long of I2C errors
   temp_offset_c: 0.0                # MEASURE: the base gets warm from the Jetson; compare with a thermometer
+
+# --- sensors/dht11_reader.py: DHT11 DATA on header pin 7 (GPIO216) -> ab/gw/env (use instead of bme280) ---
+# The C helper sensors/dht11_read.c needs root (/dev/mem); one-time install steps are in the module docstring.
+dht11:
+  binary: /usr/local/lib/airraikordee/dht11_read
+  use_sudo: true
+  period_s: 3.0                     # DHT11 needs >= 1 s between reads
+  tries: 3
+  temp_offset_c: 0.0
+  fail_alert_after: 5

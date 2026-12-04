@@ -5,7 +5,8 @@ cloud.uploader
 cloud.config_listener
 health.health
 brain.decision
-sensors.bme280_reader
+sensors.dht11_reader
+# sensors.bme280_reader   (both publish ab/gw/env: enable only one)
 vision.vision
 ai.cause_rules
 ai.cause_cloud
