@@ -2,7 +2,7 @@
 // Contract: docs/protocol.md + gateway/bridge/uart_bridge.py (branch gateway/bridge-uploader)
 //
 // Arduino IDE: Board "ESP32S3 Dev Module", PSRAM "OPI PSRAM", USB CDC On Boot "Enabled" (cable in the "USB" port)
-// Libraries (Library Manager): ArduinoJson (v7), ESP32Servo
+// Libraries (Library Manager): ArduinoJson (v7), ESP32Servo 3.0.8 (NOT 3.2.x: with it the board sends nothing over USB)
 //
 // Node 1 -> Jetson, one JSON object per line:
 //   telemetry every 1 s : {"node_id":"node1","seq":N,"ts":<unix s>,"pm1","pm25","pm10","fan_rpm","fan_pct",
