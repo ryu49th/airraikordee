@@ -40,9 +40,9 @@ const int FAN_PWM = 11, FAN_TACH = 12, PIN_RELAY = 13;
 const char *NODE_ID = "node1";
 const bool RELAY_ACTIVE_HIGH = true;
 const float STEPS_PER_HEAD_DEG = 2037.8864f * (89.0f / 12.0f) / 360.0f;   // ~42 full steps per head degree
-const float PAN_LIMIT = 90;        // no limit switch yet; raise to 178 once it is fitted
+const float PAN_LIMIT = 180;        // no limit switch yet: at most half a turn each way from front
 const float TILT_LIMIT = 20;        // louver travel: servo 90..130 deg
-const int STEP_PERIOD_MS = 2;      // 500 steps/s ~ 12 deg/s at the head
+const int STEP_PERIOD_MS = 4;      // 250 steps/s ~ 6 deg/s at the head (2 ms stalled: lost steps)
 const uint32_t WATCHDOG_MS = 2000;
 const uint32_t TELEMETRY_MS = 1000;
 const float NTC_SERIES = 10000, NTC_R0 = 10000, NTC_BETA = 3950;
