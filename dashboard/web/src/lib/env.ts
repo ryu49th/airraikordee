@@ -17,7 +17,7 @@ export async function createStore(): Promise<{ store: Store; deviceId?: string }
       store: firebaseStore({
         apiKey: e.VITE_FIREBASE_API_KEY, authDomain: e.VITE_FIREBASE_AUTH_DOMAIN,
         databaseURL: e.VITE_FIREBASE_DATABASE_URL, projectId: e.VITE_FIREBASE_PROJECT_ID, appId: e.VITE_FIREBASE_APP_ID,
-      }),
+      }, e.VITE_EMULATOR === "1"),
     };
   }
   const seed = demoSeed(nowS());

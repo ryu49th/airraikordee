@@ -1,12 +1,16 @@
 import { initializeApp } from "firebase/app";
-import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signInWithCustomToken, signOut } from "firebase/auth";
-import { getDatabase, ref, onValue, query, limitToLast, get, set, update, push } from "firebase/database";
+import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signInWithCustomToken, signOut, connectAuthEmulator } from "firebase/auth";
+import { getDatabase, ref, onValue, query, limitToLast, get, set, update, push, connectDatabaseEmulator } from "firebase/database";
 import type { Store } from "./store";
 
-export function firebaseStore(config: object): Store {
+export function firebaseStore(config: object, emulator = false): Store {
   const app = initializeApp(config);
   const auth = getAuth(app);
   const db = getDatabase(app);
+  if (emulator) {
+    connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });
+    connectDatabaseEmulator(db, "127.0.0.1", 9000);
+  }
   const r = (p: string) => ref(db, p);
   const store: Store = {
     demo: false,
