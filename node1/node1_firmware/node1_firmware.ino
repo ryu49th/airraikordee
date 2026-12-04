@@ -1,23 +1,66 @@
 // AirRaiKorDee Node 1 firmware - ESP32-S3 <-> Jetson uart_bridge (JSON lines over USB, 115200)
-// Contract: docs/protocol.md + gateway/bridge/uart_bridge.py (branch gateway/bridge-uploader)
+// Contract: docs/protocol.md + gateway/bridge/uart_bridge.py
 //
 // Arduino IDE: Board "ESP32S3 Dev Module", PSRAM "OPI PSRAM", USB CDC On Boot "Enabled" (cable in the "USB" port)
 // Libraries (Library Manager): ArduinoJson (v7), ESP32Servo 3.0.8 (NOT 3.2.x: with it the board sends nothing over USB)
+// Wake word: Edge Impulse library "Kittipich-project-1_inferencing" (zip from the EI project). ENABLE_WAKE 0 drops it.
 //
 // Node 1 -> Jetson, one JSON object per line:
 //   telemetry every 1 s : {"node_id":"node1","seq":N,"ts":<unix s>,"pm1","pm25","pm10","fan_rpm","fan_pct",
 //                          "pan_deg","tilt_deg","button","batt_temp_c"}
-//   events              : {"node_id":"node1","seq":N,"ts":..,"type":"stop_pressed"|"servo_timeout"}
+//   events              : {"node_id":"node1","seq":N,"ts":..,"type":"stop_pressed"|"servo_timeout"|"wake"}
 //   ack                 : {"ack":<seq of the command>}            (within a few ms)
+//   diag (on request)   : {"type":"diag","heap_free":..,"heap_min":..,"tasks":[...],"wake":{...}}  (no seq, no ack)
 // Jetson -> Node 1:
 //   {"cmd":"hb","ts":..}                    heartbeat every 0.5 s, no ack; also sets our clock
 //   {"seq":N,"cmd":"fan","pct":0..100}
 //   {"seq":N,"cmd":"aim","pan_deg":..,"tilt_deg":..}   pan 0 = front (+ right), tilt 0 = middle, +-20 (servo 90..130)
 //   {"seq":N,"cmd":"survey_step","pan_deg":..}
 //   {"seq":N,"cmd":"stop"}                  fan off, head and louver hold
+//   {"cmd":"diag"}                          stack high-water marks + heap, one JSON line (bench/report only)
 // Safety: no line from the Jetson for 2 s -> head stops (event servo_timeout). Stop button -> everything stops,
-// commands are ignored while it is held (they are still ACKed so the bridge does not resend).
+// commands are ignored while it is held (they are still ACKed so the bridge does not resend). "stop" always works.
 // Head: no limit switch yet -> power on with the head facing FRONT (pan 0). Range +-PAN_LIMIT.
+//
+// ===================================== FreeRTOS design (E1, E2) =====================================
+// Tasks (stack = bytes; "min free" = stack high-water mark from {"cmd":"diag"} after a full bench test, 4 Dec 2026,
+// all >= 60 % free, target was >= 25 %. Heap: 280 kB free, 273 kB minimum, with the wake model running):
+// | Task          | Core | Prio | Trigger / period                         | Stack | Job                                    |
+// |---------------|------|------|------------------------------------------|-------|----------------------------------------|
+// | stopTask      | 1    | 5    | stopSem from the button ISR; 20 ms poll   | 3072  | debounce, buttonDown, STOP to queue    |  free 2292 (74 %)
+// |               |      |      | only while held (release detection)       |       | front, event "stop_pressed"            |
+// | motorTask     | 1    | 4    | vTaskDelayUntil STEP_PERIOD_MS when moving| 2048  | one stepper step toward the target;    |  free 1248 (60 %)
+// |               |      |      | 10 ms idle poll                           |       | coils off when it arrives              |
+// | rxTask        | 1    | 3    | 2 ms poll of the USB serial RX            | 4096  | parse JSON, ack, duplicate-seq skip,   |  free 2576 (62 %)
+// |               |      |      |                                           |       | hb clock sync, push Cmd to cmdQueue    |
+// | actuatorTask  | 1    | 3    | blocks on cmdQueue                        | 3072  | ONLY caller of setFan / setTilt /      |  free 2280 (74 %)
+// |               |      |      |                                           |       | setPanTarget / holdHead / haltAll      |
+// | sensorTask    | 1    | 2    | 5 ms poll                                 | 3072  | PMS5003 frames, fan RPM, 2 s watchdog  |  free 1856 (60 %)
+// | telemetryTask | 1    | 1    | vTaskDelayUntil 1000 ms (no drift)        | 4096  | build + send telemetry                 |  free 2760 (67 %)
+// | micTask       | 0    | 4    | blocks in i2s.readBytes (DMA)             | 3072  | INMP441 -> 250 ms slices, double buffer|  free 2144 (69 %)
+// | wakeTask      | 0    | 1    | ulTaskNotifyTake from micTask             | 8192  | Edge Impulse model (E7), event "wake"  |  free 6104 (74 %)
+// Arduino loopTask is deleted in loop(). Core 0 = audio + model only, core 1 = control, so a slow inference never
+// delays a step pulse, an ack or the stop button.
+//
+// Sync objects:
+// | Object        | Type                         | Why                                                         |
+// |---------------|------------------------------|-------------------------------------------------------------|
+// | cmdQueue      | queue, 8 x Cmd               | rx parses + acks fast, actuator applies; one owner for the  |
+// |               |                              | actuators, no races between rx / stop / watchdog. STOP and  |
+// |               |                              | HOLD go to the FRONT (xQueueSendToFront) so they overtake    |
+// |               |                              | queued moves.                                               |
+// | txMutex       | mutex                        | 6 tasks write Serial: one whole JSON line at a time; seq and |
+// |               |                              | ts are filled while holding it, so seq on the wire is always |
+// |               |                              | increasing                                                  |
+// | stopSem       | binary semaphore             | button ISR -> stopTask (ISR does nothing else, E2)          |
+// | stateMux      | spinlock (critical section)  | panSteps / panTargetSteps: motorTask vs actuatorTask        |
+// | sensMux       | spinlock                     | pm1/pm25/pm10/pmsLastMs/fanRpm published as ONE struct, so  |
+// |               |                              | telemetry never reads half-updated values                   |
+// | clockMux      | spinlock                     | tsOffset is a 64-bit double: no torn read while hb writes it |
+// | tachMux       | spinlock (ISR-safe)          | fan tach counter: ISR increments, sensorTask reads + clears  |
+// | wake notify   | direct-to-task notification  | micTask -> wakeTask "a slice is ready" (cheapest signal)    |
+// ISRs (IRAM_ATTR): onStopISR (PIN_STOP FALLING -> give stopSem + yield), onTach (FAN_TACH FALLING -> count++).
+// =====================================================================================================
 //
 // Test without the Jetson: Serial Monitor 115200, "Newline", paste lines such as
 //   {"cmd":"hb","ts":1763330000}
@@ -27,6 +70,13 @@
 #include <ArduinoJson.h>
 #include <ESP32Servo.h>
 
+#define ENABLE_WAKE 1              // 0 = build without the wake-word model (I2S pins 16/17/18 stay free)
+
+#if ENABLE_WAKE
+#include <Kittipich-project-1_inferencing.h>
+#include <ESP_I2S.h>
+#endif
+
 // ---------- pins (agreed table) ----------
 const int STEP_PINS[4] = {7, 5, 4, 6};   // IN1..IN4 (IN2/IN3 swapped to match the wiring, tested 24 Nov)
 const int PIN_STOP = 3;            // button to GND
@@ -34,7 +84,7 @@ const int PIN_SERVO = 8;
 const int PMS_RX = 9, PMS_TX = 46; // PMS TX -> 9
 const int PIN_NTC = 10;            // 3V3 - 10k - pin - NTC - GND
 const int FAN_PWM = 11, FAN_TACH = 12, PIN_RELAY = 13;
-// INMP441 16/17/18 is reserved for the wake word (not in this sketch yet)
+const int MIC_SCK = 16, MIC_WS = 17, MIC_SD = 18;   // INMP441, L/R -> GND
 
 // ---------- settings ----------
 const char *NODE_ID = "node1";
@@ -45,33 +95,65 @@ const float TILT_LIMIT = 20;        // louver travel: servo 90..130 deg
 const int STEP_PERIOD_MS = 4;      // 250 steps/s ~ 6 deg/s at the head (2 ms stalled: lost steps)
 const uint32_t WATCHDOG_MS = 2000;
 const uint32_t TELEMETRY_MS = 1000;
+const uint32_t DEBOUNCE_MS = 30;
 const float NTC_SERIES = 10000, NTC_R0 = 10000, NTC_BETA = 3950;
 
-// ---------- shared state (guarded by stateMux where it matters) ----------
-portMUX_TYPE stateMux = portMUX_INITIALIZER_UNLOCKED;
+// wake word (same values as wakeword.ino)
+const int WAKE_SHIFT = 12;              // MUST match the value used when recording the training clips
+const float WAKE_THRESHOLD = 0.85;
+const int WAKE_NEED_HITS = 2;           // consecutive slices above threshold
+const uint32_t WAKE_COOLDOWN_MS = 1500;
+
+// ---------- task stacks (bytes) / priorities ----------
+const uint32_t STK_STOP = 3072, STK_MOTOR = 2048, STK_RX = 4096, STK_ACT = 3072, STK_SENS = 3072,
+               STK_TELEM = 4096, STK_MIC = 3072, STK_WAKE = 8192;
+enum { PRIO_TELEM = 1, PRIO_SENS = 2, PRIO_ACT = 3, PRIO_RX = 3, PRIO_MOTOR = 4, PRIO_STOP = 5 };
+enum { PRIO_WAKE = 1, PRIO_MIC = 4 };   // core 0
+
+// ---------- commands: rxTask / stopTask / sensorTask -> cmdQueue -> actuatorTask ----------
+enum CmdKind : uint8_t { CMD_FAN, CMD_AIM, CMD_SURVEY, CMD_STOP, CMD_HOLD };
+struct Cmd {
+  CmdKind kind;
+  bool hasPan, hasTilt;
+  float pan, tilt;
+  int pct;
+};
+
+// ---------- sync objects ----------
+QueueHandle_t cmdQueue;
 SemaphoreHandle_t txMutex;         // one writer at a time on Serial
+SemaphoreHandle_t stopSem;         // button ISR -> stopTask
+portMUX_TYPE stateMux = portMUX_INITIALIZER_UNLOCKED;   // panSteps / panTargetSteps
+portMUX_TYPE sensMux = portMUX_INITIALIZER_UNLOCKED;    // SensorShared
+portMUX_TYPE clockMux = portMUX_INITIALIZER_UNLOCKED;   // tsOffset / timeSynced
+portMUX_TYPE tachMux = portMUX_INITIALIZER_UNLOCKED;    // tachCount (ISR)
 
-volatile long panSteps = 0;        // current head position (motor steps, 0 = front)
-volatile long panTargetSteps = 0;
-volatile int tiltDeg = 0;
-volatile int fanPct = 0;
-volatile bool buttonDown = false;
-volatile uint32_t lastRxMs = 0;
-volatile bool watchdogTripped = false;
+TaskHandle_t hStop, hMotor, hRx, hAct, hSens, hTelem, hMic, hWake;
+
+// ---------- shared state ----------
+volatile long panSteps = 0;        // current head position (motor steps, 0 = front); written by motorTask only
+volatile long panTargetSteps = 0;  // written by actuatorTask only
+volatile int tiltDeg = 0;          // written by actuatorTask only
+volatile int fanPct = 0;           // written by actuatorTask only
+volatile bool buttonDown = false;  // written by stopTask only
+volatile uint32_t lastRxMs = 0;    // written by rxTask only (32-bit store = atomic)
 volatile uint32_t tachCount = 0;
-volatile uint32_t fanRpm = 0;
 
-double tsOffset = 0;               // unix seconds - millis()/1000, set by the heartbeat
-bool timeSynced = false;
-uint32_t txSeq = 0;
-long lastCmdSeq = -1;
+struct SensorShared {              // written by sensorTask as one unit, read by telemetryTask as one unit
+  uint16_t pm1, pm25, pm10;
+  uint32_t pmsLastMs;              // 0 = never had a frame
+  uint32_t fanRpm;
+};
+SensorShared sensors = {0, 0, 0, 0, 0};
 
-uint16_t pm1 = 0, pm25 = 0, pm10 = 0;
-uint32_t pmsLastMs = 0;
+double tsOffset = 0;               // unix seconds - millis()/1000, set by the heartbeat (clockMux)
+bool timeSynced = false;           // (clockMux)
+uint32_t txSeq = 0;                // (txMutex)
+long lastCmdSeq = -1;              // rxTask only
 
 Servo louver;
 
-// ---------- helpers ----------
+// ---------- output (all Serial writes go through txMutex) ----------
 void sendJson(JsonDocument &doc) {
   xSemaphoreTake(txMutex, portMAX_DELAY);
   serializeJson(doc, Serial);
@@ -79,18 +161,27 @@ void sendJson(JsonDocument &doc) {
   xSemaphoreGive(txMutex);
 }
 
-void addHeader(JsonDocument &doc) {
+// Adds node_id / seq / ts and sends, all under txMutex: seq numbers leave in order even with 6 writers.
+void sendWithHeader(JsonDocument &doc) {
+  portENTER_CRITICAL(&clockMux);
+  bool synced = timeSynced;
+  double off = tsOffset;
+  portEXIT_CRITICAL(&clockMux);
+
+  xSemaphoreTake(txMutex, portMAX_DELAY);
   doc["node_id"] = NODE_ID;
   doc["seq"] = ++txSeq;
-  if (timeSynced) doc["ts"] = round((tsOffset + millis() / 1000.0) * 1000.0) / 1000.0;
+  if (synced) doc["ts"] = round((off + millis() / 1000.0) * 1000.0) / 1000.0;
   else doc["ts"] = nullptr;                      // protocol: unknown = null (uploader then uses the Jetson clock)
+  serializeJson(doc, Serial);
+  Serial.print('\n');
+  xSemaphoreGive(txMutex);
 }
 
 void sendEvent(const char *type) {
   JsonDocument doc;
-  addHeader(doc);
   doc["type"] = type;
-  sendJson(doc);
+  sendWithHeader(doc);
 }
 
 void sendAck(long seq) {
@@ -99,6 +190,7 @@ void sendAck(long seq) {
   sendJson(doc);
 }
 
+// ---------- actuators: called from actuatorTask ONLY (setup() runs before the tasks start) ----------
 void setRelay(bool on) { digitalWrite(PIN_RELAY, (on == RELAY_ACTIVE_HIGH) ? HIGH : LOW); }
 
 void setFan(int pct) {
@@ -129,7 +221,64 @@ void haltAll() { setFan(0); holdHead(); }
 
 float panDeg() { return panSteps / STEPS_PER_HEAD_DEG; }
 
-// ---------- command handling ----------
+// Queue helpers. STOP / HOLD jump the queue so they overtake moves that are still waiting.
+void queueUrgent(CmdKind kind) {
+  Cmd c = {kind, false, false, 0, 0, 0};
+  if (xQueueSendToFront(cmdQueue, &c, pdMS_TO_TICKS(20)) != pdTRUE) {
+    // Queue full of moves: drop them all, the stop must win.
+    xQueueReset(cmdQueue);
+    xQueueSendToFront(cmdQueue, &c, 0);
+  }
+}
+
+// ---------- diagnostics ----------
+void addTaskDiag(JsonArray arr, const char *name, TaskHandle_t h, uint32_t stack) {
+  if (!h) return;
+  JsonObject o = arr.add<JsonObject>();
+  uint32_t freeB = uxTaskGetStackHighWaterMark(h);   // ESP-IDF: bytes
+  o["name"] = name;
+  o["stack"] = stack;
+  o["free"] = freeB;
+  o["free_pct"] = (int)(freeB * 100 / stack);
+}
+
+#if ENABLE_WAKE
+volatile uint32_t wakeDropped = 0;
+volatile uint32_t wakeCount = 0;
+volatile bool wakeOk = false;
+volatile float wakeMaxScore = 0;    // highest score since the last diag
+#endif
+
+void sendDiag() {
+  JsonDocument doc;
+  doc["type"] = "diag";              // routed to ab/node1/event by the bridge; no consumer acts on "diag"
+  doc["heap_free"] = ESP.getFreeHeap();
+  doc["heap_min"] = ESP.getMinFreeHeap();
+  doc["psram_free"] = ESP.getFreePsram();
+  JsonArray t = doc["tasks"].to<JsonArray>();
+  addTaskDiag(t, "stop", hStop, STK_STOP);
+  addTaskDiag(t, "motor", hMotor, STK_MOTOR);
+  addTaskDiag(t, "rx", hRx, STK_RX);
+  addTaskDiag(t, "actuator", hAct, STK_ACT);
+  addTaskDiag(t, "sensors", hSens, STK_SENS);
+  addTaskDiag(t, "telemetry", hTelem, STK_TELEM);
+  addTaskDiag(t, "mic", hMic, STK_MIC);
+  addTaskDiag(t, "wake", hWake, STK_WAKE);
+  doc["queue_waiting"] = uxQueueMessagesWaiting(cmdQueue);
+#if ENABLE_WAKE
+  JsonObject w = doc["wake"].to<JsonObject>();
+  w["ok"] = (bool)wakeOk;
+  w["wakes"] = wakeCount;
+  w["dropped_slices"] = wakeDropped;
+  w["max_score"] = round(wakeMaxScore * 100) / 100.0;
+  wakeMaxScore = 0;
+#else
+  doc["wake"] = nullptr;
+#endif
+  sendJson(doc);
+}
+
+// ---------- command parsing (rxTask) ----------
 void handleLine(const char *line) {
   JsonDocument doc;
   if (deserializeJson(doc, line)) return;        // not JSON: ignore
@@ -138,11 +287,15 @@ void handleLine(const char *line) {
 
   if (strcmp(cmd, "hb") == 0) {                  // heartbeat: sync clock, no ack
     if (doc["ts"].is<double>()) {
-      tsOffset = doc["ts"].as<double>() - millis() / 1000.0;
+      double off = doc["ts"].as<double>() - millis() / 1000.0;
+      portENTER_CRITICAL(&clockMux);
+      tsOffset = off;
       timeSynced = true;
+      portEXIT_CRITICAL(&clockMux);
     }
     return;
   }
+  if (strcmp(cmd, "diag") == 0) { sendDiag(); return; }   // bench only, no ack
 
   bool hasSeq = doc["seq"].is<long>();
   long seq = hasSeq ? doc["seq"].as<long>() : -1;
@@ -150,21 +303,28 @@ void handleLine(const char *line) {
   if (hasSeq && seq == lastCmdSeq) return;       // resend of a command we already applied
   if (hasSeq) lastCmdSeq = seq;
 
-  if (strcmp(cmd, "stop") == 0) { haltAll(); return; }
-  if (buttonDown) return;                        // stop button held: ignore everything else
+  if (strcmp(cmd, "stop") == 0) { queueUrgent(CMD_STOP); return; }   // always works, overtakes queued moves
+  if (buttonDown) return;                        // stop button held: ignore everything else (already acked)
 
+  Cmd c = {CMD_FAN, false, false, 0, 0, 0};
   if (strcmp(cmd, "fan") == 0) {
-    setFan(doc["pct"] | 0);
+    c.kind = CMD_FAN;
+    c.pct = doc["pct"] | 0;
   } else if (strcmp(cmd, "aim") == 0) {
-    if (doc["pan_deg"].is<float>()) setPanTarget(doc["pan_deg"].as<float>());
-    if (doc["tilt_deg"].is<float>()) setTilt(doc["tilt_deg"].as<float>());
+    c.kind = CMD_AIM;
+    c.hasPan = doc["pan_deg"].is<float>();
+    c.hasTilt = doc["tilt_deg"].is<float>();
+    if (c.hasPan) c.pan = doc["pan_deg"].as<float>();
+    if (c.hasTilt) c.tilt = doc["tilt_deg"].as<float>();
   } else if (strcmp(cmd, "survey_step") == 0) {
-    if (doc["pan_deg"].is<float>()) {
-      float d = doc["pan_deg"].as<float>();
-      if (d > 180) d -= 360;                     // 0..360 -> -180..180
-      setPanTarget(d);
-    }
+    if (!doc["pan_deg"].is<float>()) return;
+    c.kind = CMD_SURVEY;
+    c.hasPan = true;
+    c.pan = doc["pan_deg"].as<float>();
+  } else {
+    return;                                      // unknown command: acked, ignored
   }
+  xQueueSend(cmdQueue, &c, pdMS_TO_TICKS(20));   // full for 20 ms = actuator stuck; the bridge does not resend
 }
 
 // ---------- tasks (FreeRTOS, E1) ----------
@@ -184,6 +344,31 @@ void rxTask(void *) {
       }
     }
     vTaskDelay(pdMS_TO_TICKS(2));
+  }
+}
+
+// The only task that touches the fan, louver and pan target.
+void actuatorTask(void *) {
+  Cmd c;
+  for (;;) {
+    if (xQueueReceive(cmdQueue, &c, portMAX_DELAY) != pdTRUE) continue;
+    switch (c.kind) {
+      case CMD_STOP: haltAll(); break;
+      case CMD_HOLD: holdHead(); break;
+      default:
+        if (buttonDown) break;                   // queued before the press: dropped, the stop already won
+        if (c.kind == CMD_FAN) {
+          setFan(c.pct);
+        } else if (c.kind == CMD_AIM) {
+          if (c.hasPan) setPanTarget(c.pan);
+          if (c.hasTilt) setTilt(c.tilt);
+        } else if (c.kind == CMD_SURVEY) {
+          float d = c.pan;
+          if (d > 180) d -= 360;                 // 0..360 -> -180..180
+          setPanTarget(d);
+        }
+        break;
+    }
   }
 }
 
@@ -212,13 +397,43 @@ void motorTask(void *) {
   }
 }
 
-// PMS5003 frames, stop button, fan RPM, Jetson watchdog.
+// Stop button (E2): the ISR only gives stopSem; all the work happens here.
+void IRAM_ATTR onStopISR() {
+  BaseType_t woken = pdFALSE;
+  xSemaphoreGiveFromISR(stopSem, &woken);
+  portYIELD_FROM_ISR(woken);
+}
+
+void stopTask(void *) {
+  if (digitalRead(PIN_STOP) == LOW) xSemaphoreGive(stopSem);   // held at power-on: no falling edge will come
+  for (;;) {
+    if (xSemaphoreTake(stopSem, pdMS_TO_TICKS(20)) == pdTRUE) {
+      vTaskDelay(pdMS_TO_TICKS(DEBOUNCE_MS));
+      if (digitalRead(PIN_STOP) == LOW && !buttonDown) {       // still pressed after 30 ms = real press
+        buttonDown = true;
+        queueUrgent(CMD_STOP);
+        sendEvent("stop_pressed");
+      }
+      xSemaphoreTake(stopSem, 0);                              // clear gives from contact bounce
+    } else if (buttonDown && digitalRead(PIN_STOP) == HIGH) { // release: polled while held
+      vTaskDelay(pdMS_TO_TICKS(DEBOUNCE_MS));
+      if (digitalRead(PIN_STOP) == HIGH) buttonDown = false;
+    }
+  }
+}
+
+void IRAM_ATTR onTach() {
+  portENTER_CRITICAL_ISR(&tachMux);
+  tachCount++;
+  portEXIT_CRITICAL_ISR(&tachMux);
+}
+
+// PMS5003 frames, fan RPM, Jetson watchdog.
 void sensorTask(void *) {
   uint8_t frame[32];
   int n = 0;
   uint32_t lastRpmMs = millis();
-  bool lastBtn = false;
-  uint32_t btnChangeMs = 0;
+  bool watchdogTripped = false;
   for (;;) {
     while (Serial1.available()) {
       uint8_t c = Serial1.read();
@@ -230,35 +445,33 @@ void sensorTask(void *) {
         uint16_t sum = 0;
         for (int i = 0; i < 30; i++) sum += frame[i];
         if (sum == ((frame[30] << 8) | frame[31])) {
-          pm1 = (frame[10] << 8) | frame[11];
-          pm25 = (frame[12] << 8) | frame[13];
-          pm10 = (frame[14] << 8) | frame[15];
-          pmsLastMs = millis();
+          portENTER_CRITICAL(&sensMux);
+          sensors.pm1 = (frame[10] << 8) | frame[11];
+          sensors.pm25 = (frame[12] << 8) | frame[13];
+          sensors.pm10 = (frame[14] << 8) | frame[15];
+          sensors.pmsLastMs = millis();
+          portEXIT_CRITICAL(&sensMux);
         }
       }
     }
 
-    // stop button, 30 ms debounce
-    bool btn = digitalRead(PIN_STOP) == LOW;
-    if (btn != lastBtn && millis() - btnChangeMs > 30) {
-      btnChangeMs = millis();
-      lastBtn = btn;
-      buttonDown = btn;
-      if (btn) { haltAll(); sendEvent("stop_pressed"); }
-    }
-
     // fan RPM once a second (2 tach pulses per revolution)
     if (millis() - lastRpmMs >= 1000) {
-      noInterrupts(); uint32_t c = tachCount; tachCount = 0; interrupts();
-      fanRpm = c * 30;
+      portENTER_CRITICAL(&tachMux);
+      uint32_t c = tachCount;
+      tachCount = 0;
+      portEXIT_CRITICAL(&tachMux);
+      portENTER_CRITICAL(&sensMux);
+      sensors.fanRpm = c * 30;
+      portEXIT_CRITICAL(&sensMux);
       lastRpmMs = millis();
     }
 
-    // watchdog: no line from the Jetson for 2 s -> stop the head
+    // watchdog: no line from the Jetson for 2 s -> stop the head (fan keeps its speed)
     bool silent = millis() - lastRxMs > WATCHDOG_MS;
     if (silent && !watchdogTripped) {
       watchdogTripped = true;
-      holdHead();
+      queueUrgent(CMD_HOLD);
       sendEvent("servo_timeout");
     } else if (!silent) {
       watchdogTripped = false;
@@ -267,8 +480,6 @@ void sensorTask(void *) {
   }
 }
 
-void IRAM_ATTR onTach() { tachCount++; }
-
 float readNtcC() {
   int mv = analogReadMilliVolts(PIN_NTC);
   if (mv > 3200 || mv < 50) return NAN;          // not connected / shorted
@@ -276,10 +487,123 @@ float readNtcC() {
   return 1.0f / (logf(r / NTC_R0) / NTC_BETA + 1.0f / 298.15f) - 273.15f;
 }
 
+// Telemetry every TELEMETRY_MS, on an absolute schedule (vTaskDelayUntil: no drift from the send time).
+void telemetryTask(void *) {
+  TickType_t last = xTaskGetTickCount();
+  for (;;) {
+    vTaskDelayUntil(&last, pdMS_TO_TICKS(TELEMETRY_MS));
+    portENTER_CRITICAL(&sensMux);
+    SensorShared s = sensors;                    // one consistent copy
+    portEXIT_CRITICAL(&sensMux);
+
+    JsonDocument doc;
+    if (s.pmsLastMs && millis() - s.pmsLastMs < 5000) {
+      doc["pm1"] = s.pm1;
+      doc["pm25"] = s.pm25;
+      doc["pm10"] = s.pm10;
+    } else {                                     // PMS5003 silent: null, never 0 or -1 (protocol.md)
+      doc["pm1"] = nullptr;
+      doc["pm25"] = nullptr;
+      doc["pm10"] = nullptr;
+    }
+    doc["fan_rpm"] = s.fanRpm;
+    doc["fan_pct"] = fanPct;
+    doc["pan_deg"] = round(panDeg() * 10) / 10.0;
+    doc["tilt_deg"] = tiltDeg;
+    doc["button"] = (bool)buttonDown;
+    float t = readNtcC();
+    if (!isnan(t)) doc["batt_temp_c"] = round(t * 10) / 10.0;
+    else doc["batt_temp_c"] = nullptr;
+    sendWithHeader(doc);
+  }
+}
+
+// ---------- wake word on core 0 (E7) ----------
+#if ENABLE_WAKE
+I2SClass i2s;
+static int16_t bufA[EI_CLASSIFIER_SLICE_SIZE], bufB[EI_CLASSIFIER_SLICE_SIZE], inferBuf[EI_CLASSIFIER_SLICE_SIZE];
+static int16_t *volatile readyBuf = nullptr;
+static volatile bool sliceBusy = false;          // wakeTask has not copied the last slice yet
+int wakeIdx = -1;
+
+// Mic -> 250 ms slices (double buffer). Notifies wakeTask for every full slice.
+void micTask(void *) {
+  static int32_t raw[256];
+  int16_t *fill = bufA;
+  size_t pos = 0;
+  for (;;) {
+    size_t n = i2s.readBytes((char *)raw, sizeof(raw)) / 4;
+    for (size_t i = 0; i < n; i++) {
+      int32_t v = raw[i] >> WAKE_SHIFT;
+      if (v > 32767) v = 32767;
+      if (v < -32768) v = -32768;
+      fill[pos++] = (int16_t)v;
+      if (pos == EI_CLASSIFIER_SLICE_SIZE) {
+        pos = 0;
+        if (sliceBusy) wakeDropped++;            // inference too slow: the previous slice is overwritten
+        readyBuf = fill;
+        sliceBusy = true;
+        fill = (fill == bufA) ? bufB : bufA;
+        xTaskNotifyGive(hWake);
+      }
+    }
+  }
+}
+
+static int getAudio(size_t offset, size_t length, float *out) {
+  numpy::int16_to_float(&inferBuf[offset], out, length);
+  return 0;
+}
+
+void wakeTask(void *) {
+  int hits = 0;
+  uint32_t lastWake = 0;
+  for (;;) {
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    memcpy(inferBuf, (const void *)readyBuf, sizeof(inferBuf));   // copy fast, the mic fills the other buffer
+    sliceBusy = false;
+
+    signal_t signal;
+    signal.total_length = EI_CLASSIFIER_SLICE_SIZE;
+    signal.get_data = &getAudio;
+    ei_impulse_result_t result = {0};
+    if (run_classifier_continuous(&signal, &result, false) != EI_IMPULSE_OK) continue;
+
+    float score = (wakeIdx >= 0) ? result.classification[wakeIdx].value : 0;
+    if (score > wakeMaxScore) wakeMaxScore = score;
+    hits = (score >= WAKE_THRESHOLD) ? hits + 1 : 0;
+    if (hits >= WAKE_NEED_HITS && millis() - lastWake > WAKE_COOLDOWN_MS) {
+      lastWake = millis();
+      hits = 0;
+      wakeCount++;
+      sendEvent("wake");                         // same sendJson path (txMutex) as everything else
+    }
+  }
+}
+
+void startWake() {
+  for (int i = 0; i < EI_CLASSIFIER_LABEL_COUNT; i++)
+    if (strcmp(ei_classifier_inferencing_categories[i], "hellofoon") == 0) wakeIdx = i;
+  i2s.setPins(MIC_SCK, MIC_WS, -1, MIC_SD);
+  if (wakeIdx < 0 ||
+      !i2s.begin(I2S_MODE_STD, EI_CLASSIFIER_FREQUENCY, I2S_DATA_BIT_WIDTH_32BIT, I2S_SLOT_MODE_MONO,
+                 I2S_STD_SLOT_LEFT)) {
+    wakeOk = false;                              // reported in diag; the rest of the node keeps working
+    return;
+  }
+  run_classifier_init();
+  xTaskCreatePinnedToCore(wakeTask, "wake", STK_WAKE, nullptr, PRIO_WAKE, &hWake, 0);   // before micTask: it notifies hWake
+  xTaskCreatePinnedToCore(micTask, "mic", STK_MIC, nullptr, PRIO_MIC, &hMic, 0);
+  wakeOk = true;
+}
+#endif
+
 // ---------- setup / loop ----------
 void setup() {
   Serial.begin(115200);
   txMutex = xSemaphoreCreateMutex();
+  stopSem = xSemaphoreCreateBinary();
+  cmdQueue = xQueueCreate(8, sizeof(Cmd));
 
   for (int p = 0; p < 4; p++) { pinMode(STEP_PINS[p], OUTPUT); digitalWrite(STEP_PINS[p], LOW); }
   pinMode(PIN_STOP, INPUT_PULLUP);
@@ -301,35 +625,17 @@ void setup() {
   analogReadResolution(12);
   lastRxMs = millis();
 
-  xTaskCreatePinnedToCore(motorTask, "motor", 3072, nullptr, 4, nullptr, 1);
-  xTaskCreatePinnedToCore(rxTask, "rx", 6144, nullptr, 3, nullptr, 1);
-  xTaskCreatePinnedToCore(sensorTask, "sensors", 6144, nullptr, 2, nullptr, 1);
-  // core 0 stays free for the wake-word model later
+  // Control on core 1. actuatorTask first so the queue has a reader before anyone writes to it.
+  xTaskCreatePinnedToCore(actuatorTask, "actuator", STK_ACT, nullptr, PRIO_ACT, &hAct, 1);
+  xTaskCreatePinnedToCore(motorTask, "motor", STK_MOTOR, nullptr, PRIO_MOTOR, &hMotor, 1);
+  xTaskCreatePinnedToCore(stopTask, "stop", STK_STOP, nullptr, PRIO_STOP, &hStop, 1);
+  xTaskCreatePinnedToCore(rxTask, "rx", STK_RX, nullptr, PRIO_RX, &hRx, 1);
+  xTaskCreatePinnedToCore(sensorTask, "sensors", STK_SENS, nullptr, PRIO_SENS, &hSens, 1);
+  xTaskCreatePinnedToCore(telemetryTask, "telemetry", STK_TELEM, nullptr, PRIO_TELEM, &hTelem, 1);
+  attachInterrupt(PIN_STOP, onStopISR, FALLING);   // after stopSem exists and stopTask runs
+#if ENABLE_WAKE
+  startWake();                                   // audio + model on core 0
+#endif
 }
 
-void loop() {                                    // telemetry every second
-  static uint32_t next = millis();
-  if ((int32_t)(millis() - next) < 0) { delay(10); return; }
-  next += TELEMETRY_MS;
-
-  JsonDocument doc;
-  addHeader(doc);
-  if (pmsLastMs && millis() - pmsLastMs < 5000) {
-    doc["pm1"] = pm1;
-    doc["pm25"] = pm25;
-    doc["pm10"] = pm10;
-  } else {                                       // PMS5003 silent: null, never 0 or -1 (protocol.md)
-    doc["pm1"] = nullptr;
-    doc["pm25"] = nullptr;
-    doc["pm10"] = nullptr;
-  }
-  doc["fan_rpm"] = fanRpm;
-  doc["fan_pct"] = fanPct;
-  doc["pan_deg"] = round(panDeg() * 10) / 10.0;
-  doc["tilt_deg"] = tiltDeg;
-  doc["button"] = (bool)buttonDown;
-  float t = readNtcC();
-  if (!isnan(t)) doc["batt_temp_c"] = round(t * 10) / 10.0;
-  else doc["batt_temp_c"] = nullptr;
-  sendJson(doc);
-}
+void loop() { vTaskDelete(NULL); }               // everything runs in the tasks above
