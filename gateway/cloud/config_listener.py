@@ -11,7 +11,7 @@ published on ab/gw/ui_cmd and then deleted from Firebase (the dashboard shows "r
 Unknown commands and entries older than ui_cmd_max_age_s are deleted without being published.
 The same process copies the "ใช่ / ไม่ใช่" dust-cause feedback into the accuracy table (ai/feedback.py).
 
-Fields (Farn's data contract): pm_alert, night_start, night_end, manual_fan_pct, fan_mode, filter_reset_ts.
+Fields: pm_alert, night_enabled, night_start, night_end, manual_fan_pct, fan_mode, filter_reset_ts.
 A missing or invalid field falls back to config.yaml. If Firebase cannot be reached the last good settings stay
 in use (and survive a restart through a small cache file), so the unit never stops because the internet is down.
 
@@ -29,7 +29,7 @@ from common.protocol import TOPIC_GW_CONFIG, TOPIC_GW_UI_CMD, TOPIC_NODE1_CMD, S
 log = logging.getLogger("config_listener")
 
 HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
-FIELDS = ("pm_alert", "night_start", "night_end", "fan_mode", "manual_fan_pct", "filter_reset_ts")
+FIELDS = ("pm_alert", "night_enabled", "night_start", "night_end", "fan_mode", "manual_fan_pct", "filter_reset_ts")
 UI_CMDS = ("confirm_present", "reset_fault", "reset_filter", "aim_person", "survey_now", "test_notify")
 
 
@@ -37,6 +37,7 @@ def defaults_from(cfg):
     d = cfg.get("decision", {})
     return {
         "pm_alert": int(d.get("pm_alert", 35)),
+        "night_enabled": d.get("night_enabled") is not False,
         "night_start": str(d.get("night_start", "22:00")),
         "night_end": str(d.get("night_end", "06:00")),
         "fan_mode": "auto",
@@ -67,6 +68,7 @@ def validate(raw, defaults):
             bad.append(name)
 
     take("pm_alert", lambda v: _is_int(v) and 5 <= v <= 500)
+    take("night_enabled", lambda v: isinstance(v, bool))
     take("night_start", lambda v: isinstance(v, str) and bool(HHMM.match(v)))
     take("night_end", lambda v: isinstance(v, str) and bool(HHMM.match(v)))
     take("fan_mode", lambda v: v in ("auto", "manual"))
@@ -149,14 +151,14 @@ class ConfigListener(object):
 
     def apply(self, raw, source):
         settings, bad = validate(raw, self.defaults)
-        if raw != self._last_raw:
+        changed = settings != self.current
+        if raw != self._last_raw or changed:
             self._last_raw = raw
             if bad:
                 log.warning("ignored invalid config fields %s, using config.yaml for them", ", ".join(bad))
             if source == "firebase" and isinstance(raw, dict):
                 self._save_cache(raw)
 
-        changed = settings != self.current
         if changed or source == "firebase":
             self.source = source
         if changed:

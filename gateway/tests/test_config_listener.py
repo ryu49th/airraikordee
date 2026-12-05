@@ -7,7 +7,7 @@ from conftest import FakeMqtt
 
 CFG = {"decision": {"pm_alert": 35, "night_start": "22:00", "night_end": "06:00"},
        "config_listener": {"poll_s": 5, "manual_resend_s": 60, "backoff_max_s": 60}}
-DEFAULTS = {"pm_alert": 35, "night_start": "22:00", "night_end": "06:00", "fan_mode": "auto",
+DEFAULTS = {"pm_alert": 35, "night_enabled": True, "night_start": "22:00", "night_end": "06:00", "fan_mode": "auto",
             "manual_fan_pct": None, "filter_reset_ts": None}
 
 
@@ -88,6 +88,20 @@ def test_change_on_the_web_is_published():
     msgs = listener.mqtt.on(TOPIC_GW_CONFIG)
     assert [m["pm_alert"] for m in msgs] == [35, 50]
     assert msgs[-1]["night_start"] == "21:30"
+
+
+def test_night_enabled_defaults_true_and_publishes_boolean_changes(tmp_path):
+    cache = str(tmp_path / "config_cache.json")
+    listener, fb, _ = make({"night_enabled": 0}, cache)
+    assert validate(fb.value, DEFAULTS) == (DEFAULTS, ["night_enabled"])
+    listener.step()
+    fb.value = {"night_enabled": False}
+    listener.step()
+    restarted, _, _ = make(cache=cache)
+    assert restarted.load_cache() and restarted.current["night_enabled"] is False
+    fb.value = {}
+    listener.step()
+    assert [m["night_enabled"] for m in listener.mqtt.on(TOPIC_GW_CONFIG)] == [True, False, True]
 
 
 def test_manual_fan_sends_node1_command_on_change_and_resends():

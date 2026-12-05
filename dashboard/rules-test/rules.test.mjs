@@ -60,6 +60,18 @@ test("device writes telemetry via multi-path PATCH", () => assertSucceeds(update
   "cause/latest": { ts: 10, cause: "cooking", confidence: 0.7, source: "rules", advice_th: "x" }
 })));
 test("device wrong type denied", () => assertFails(update(ref(device(), `devices/${DEV}`), { "telemetry/node1/latest": { ts: "x" } })));
+test("only the device can advertise a boolean night toggle capability", async () => {
+  const path = `devices/${DEV}/health/night_toggle`;
+  await assertSucceeds(update(ref(device(), `devices/${DEV}`), { "health/night_toggle": true }));
+  await assertSucceeds(get(ref(owner(), path)));
+  await assertFails(set(ref(device(), path), "true"));
+  await assertFails(set(ref(owner(), path), false));
+});
+test("owner can disable night mode with a boolean", async () => {
+  const path = `devices/${DEV}/config/night_enabled`;
+  await assertSucceeds(set(ref(owner(), path), false));
+  await assertFails(set(ref(owner(), path), 0));
+});
 test("device cannot write another unit", () => assertFails(set(ref(device(), `devices/${OTHER}/telemetry/node1/latest`), { ts: 3 })));
 test("device cannot write config", () => assertFails(update(ref(device(), `devices/${DEV}/config`), { pm_alert: 10 })));
 test("device reads own unit, config, ui_cmd", async () => {

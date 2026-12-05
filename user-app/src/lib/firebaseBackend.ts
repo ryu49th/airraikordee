@@ -95,6 +95,7 @@ export class FirebaseBackend implements Backend {
       id, room: d.meta?.room ?? d.linkedRoom ?? "ห้องนั่งเล่น", online, lastSeenTs: last,
       fanMode: fanModeOf(cfg), fanPct: num(n1?.fan_pct),
       nightEnabled: cfg?.night_enabled !== false, nightStart: cfg?.night_start ?? "22:00", nightEnd: cfg?.night_end ?? "06:00",
+      nightToggle: health?.night_toggle === true,
       nightFanMax: num(cfg?.night_fan_max_pct) ?? 35, pmAlert: num(cfg?.pm_alert) ?? 35,
       filterPct: filterHours == null ? null : Math.max(0, Math.round(100 - (filterHours / 2000) * 100)),   // 2,000 h is a placeholder life, to confirm with Lee
       filterClogging: ratio != null && ratio < 0.7, fault: null,
@@ -174,8 +175,9 @@ export class FirebaseBackend implements Backend {
   async setFan(id: string, mode: FanMode) {
     await this.write(id, this.cfgPaths({ fan_mode: mode === "auto" ? "auto" : "manual", manual_fan_pct: FAN_TARGET_PCT[mode] }));
   }
-  async setNight(id: string, v: { start?: string; end?: string }) {
-    const settings: Record<string, string> = {};
+  async setNight(id: string, v: { enabled?: boolean; start?: string; end?: string }) {
+    const settings: Record<string, string | boolean> = {};
+    if (v.enabled !== undefined) settings.night_enabled = v.enabled;
     if (v.start) settings.night_start = v.start;
     if (v.end) settings.night_end = v.end;
     if (Object.keys(settings).length) await this.write(id, this.cfgPaths(settings));

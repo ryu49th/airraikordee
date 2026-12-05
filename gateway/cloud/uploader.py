@@ -491,6 +491,7 @@ class Uploader(object):
             if now - self._last_health >= self.health_every_s:
                 self._last_health = now
                 record = pick(self._health, HEALTH_FIELDS)
+                record["night_toggle"] = True
                 for node in ("node1", "node2"):
                     if node + "_online" not in record:
                         record[node + "_online"] = now - self._last_seen.get(node, -1e12) < self.node_offline_s

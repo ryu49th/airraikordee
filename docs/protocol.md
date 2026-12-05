@@ -374,6 +374,7 @@ interface HealthRecord {   // no `ts`: liveness comes from telemetry/node1/lates
   disk_pct: integer;
   pending_rows: integer;     // added by the uploader
   last_upload_ts: unix_seconds;   // added by the uploader
+  night_toggle?: boolean;
   filter_hours: float;
   pms_hours: float;
   fan_rpm_ratio: float;
@@ -390,12 +391,14 @@ interface HealthRecord {   // no `ts`: liveness comes from telemetry/node1/lates
   "disk_pct": 40,
   "pending_rows": 0,
   "last_upload_ts": 1794383758,
+  "night_toggle": true,
   "filter_hours": 312.5,
   "pms_hours": 410.0,
   "fan_rpm_ratio": 0.97
 }
 ```
 - `health.py` publishes `ts`, `node*_online`, `node*_last_seen`, `cpu_temp_c`, `ram_pct`, `disk_pct`, `filter_hours`, `pms_hours` and `fan_rpm_ratio` on `ab/gw/health`. The uploader writes them to `health` and adds `pending_rows` and `last_upload_ts`.
+- The uploader writes `health/night_toggle: true` on gateways that support the night switch. The real user app shows the switch only when that flag is true.
 - `node*_online` follows `health.py` (`health.node_offline_s` = 30 s without data). `health.py` sets the flag and, when a node that was online goes offline, sends the `node_offline` alert (crit) on `ab/gw/alert` at the same moment. `node*_last_seen` is the unix time of the last message from that node, so the dashboard can say "Node 2 offline for 3 min". The `node_offline` alert fires at the same moment `node*_online` turns false (30 s), never later.
 - `fan_rpm_ratio` is the RPM now divided by the RPM with a fresh filter at the same `fan_pct`. A falling ratio means the filter is clogging.
 - The dashboard shows the whole unit as offline when `telemetry/node1/latest.ts` is older than 90 s (the gateway-silent rule below).
@@ -440,7 +443,7 @@ interface Config {
   pm_alert: integer;                 // µg/m³, 5 to 500; default 35 (`decision.pm_alert` in config.yaml)
   pm_alert_min: integer;             // minutes
   alert_cooldown_min: integer;
-  night_enabled: boolean;
+  night_enabled?: boolean;         // defaults to true
   night_start: string;              // "HH:MM", default 22:00
   night_end: string;                // "HH:MM", default 06:00
   night_fan_max_pct: integer;       // config.yaml calls it night_fan_max
@@ -474,7 +477,7 @@ interface Config {
 ```
 - `pm_alert` / `pm_alert_min`: `pm_high` fires when `pm25_corrected` stays above `pm_alert` for `pm_alert_min` minutes.
 - `alert_cooldown_min`: one alert per `type` in this window. Discord uses the same `type` list and the same limit.
-- `night_*`: while night mode is on, the fan stays at or below `night_fan_max_pct`.
+- `night_enabled: false` removes the night window and preserves the saved times. Within an enabled window the gateway caps automatic fan speed at `decision.night_fan_max` in `config.yaml`, holds the last aim, skips surveys, and mutes voice replies and chimes.
 - `manual_fan_pct` is only used when `fan_mode` is `manual`; `manual` with `null` = `auto`.
 - `fan_table`: `[pm25_corrected upper bound, fan_pct]`, sorted ascending (same table as `decision.py`).
 - `field_test`: the 24-hour test flag for Node 2 (see CLAUDE.md).
@@ -566,7 +569,7 @@ These add to the MQTT table above and leave it unchanged.
 2. **`ab/node1/telemetry` + `batt_temp_c`, `fan_pct`.** `batt_temp_c` feeds the charge rule. `fan_pct` lets health compare RPM against the commanded speed.
 3. **`ab/gw/cause` + `id`, `source`.** `source` ∈ `rules` · `cloud`. `id` links the "ไม่ใช่" feedback to one result.
 4. **`ab/gw/state.alerts[]` item** = `StateAlert` (types in the table above).
-5. **`ab/gw/health`**, every 10 s: `HealthRecord` without `pending_rows` and `last_upload_ts` (the uploader adds those and sets `ts`).
+5. **`ab/gw/health`**, every 10 s: `HealthRecord` with a `ts` and without the uploader fields `pending_rows`, `last_upload_ts` and `night_toggle`.
 6. **`ab/gw/config`** (retained): `config_listener.py` publishes the settings in use (QoS 1, retained) so `decision.py` / `health.py` get web changes.
 7. **`ab/gw/ui_cmd`**: `config_listener.py` publishes each `ui_cmd` record and deletes it from Firebase; `decision.py` handles `confirm_present`, `reset_fault`, `aim_person`, `survey_now`, `health.py` handles `reset_filter`, `notify/discord.py` handles `test_notify`.
 8. **`ab/node2/cmd` + optional `field_test`, `reset_fault`**, so the web settings and buttons reach the box:
