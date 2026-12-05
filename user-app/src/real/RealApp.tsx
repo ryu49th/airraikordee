@@ -9,12 +9,13 @@ import { getDatabase, ref, update } from "firebase/database";
 import { AppRoot } from "../AppRoot";
 import type { Backend } from "../lib/backend";
 import { loadConfig, type SiteConfig } from "../lib/config";
+import { reportProbe, siteReachable, watchReachable } from "../lib/online";
 import { firebaseDeviceCallables } from "../lib/deviceCallables";
 import {
   emailErrorMessage, requiresEmailVerification, RESET_NOTICE, secondsUntilResend, UNVERIFIED_EMAIL, VERIFY_WAIT_MS,
 } from "../lib/emailAuth";
 import { FirebaseBackend } from "../lib/firebaseBackend";
-import { lineToken, type LiffSdk } from "../lib/lineSignIn";
+import { lineToken, refreshLineProfile, type LiffSdk } from "../lib/lineSignIn";
 import { LINK_ALPHABET } from "../lib/logic.js";
 import { routeOf } from "../lib/route";
 import { setScanner } from "../lib/scan";
@@ -69,6 +70,8 @@ export default function RealApp() {
     setCameraScan(null);
     cameraScan?.(value);
   }, [cameraScan]);
+
+  useEffect(() => watchReachable(() => siteReachable("/config.js"), reportProbe), []);
 
   useEffect(() => {
     let active = true;
@@ -143,6 +146,18 @@ export default function RealApp() {
         setState({ step: "ready", be });
       };
       off = onAuthStateChanged(auth, publish);
+
+      const saved = auth.currentUser;
+      if (saved && sdk && c.liff) {
+        let renewed = false;
+        await refreshLineProfile(saved, sdk, c.liff.loginUrl, async (token) => {
+          if (!active || auth.currentUser?.uid !== saved.uid) return;
+          await signInWithCustomToken(auth, token);
+          renewed = true;
+        }).catch(() => {});
+        // signing in again as the same account raises no auth change
+        if (renewed && active) publish(auth.currentUser);
+      }
     })().catch(() => {
       if (active) setState({ step: "error", text: "เข้าสู่ระบบไม่สำเร็จ ตรวจอินเทอร์เน็ตแล้วลองใหม่" });
     });

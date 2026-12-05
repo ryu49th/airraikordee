@@ -18,3 +18,13 @@ export async function lineToken(liff: LiffSdk, loginUrl: string, fetchFn: typeof
   if (!r.ok) throw new Error("sign-in failed " + r.status);
   return (await r.json()).token as string;
 }
+
+// a session saved before the account had its LINE picture never signs in again by itself inside LINE
+export async function refreshLineProfile(user: { uid: string; photoURL: string | null }, liff: LiffSdk, loginUrl: string,
+  signIn: (token: string) => Promise<unknown>, fetchFn: typeof fetch = fetch): Promise<void> {
+  if (!user.uid.startsWith("line:") || user.photoURL || !liff.isInClient() || !liff.isLoggedIn()) return;
+  const quiet: LiffSdk = { init: async () => {}, isInClient: () => true, isLoggedIn: () => true, login: () => {}, getIDToken: () => liff.getIDToken() };
+  const token = await lineToken(quiet, loginUrl, fetchFn);
+  // never switch to another account behind the user's back
+  if (token && JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).uid === user.uid) await signIn(token);
+}
