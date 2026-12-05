@@ -10,6 +10,7 @@ import { readHouseMembers } from "./members";
 import { causeLabel, normalizeClaimCode, pmShown, alertList, feedbackRecord, uiCmdRecord } from "./logic.js";
 
 type J = Record<string, any> | null;
+type Profile = Omit<Person, "id">;
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const isPermissionDenied = (error: unknown) =>
   error instanceof Error && error.message.toLowerCase().includes("permission_denied");
@@ -31,12 +32,14 @@ export class FirebaseBackend implements Backend {
   constructor(
     private db: Database,
     private uid: string,
-    private profile: { name: string; color: number; photo?: string },
+    private profile: Profile,
     private callables: DeviceCallables,
     readonly signOut?: () => Promise<void>,
   ) {}
 
   me(): Person { return { id: this.uid, name: this.profile.name, color: this.profile.color, photo: this.profile.photo }; }
+
+  setProfile(profile: Profile): void { this.profile = profile; }
 
   async houses() {
     const mine = (await val(this.db, `users/${this.uid}/devices`)) ?? {};
