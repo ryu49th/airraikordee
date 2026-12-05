@@ -165,11 +165,14 @@ Reading `config` back down is `cloud/config_listener.py` (below).
 
 ## Settings from the dashboard (config_listener)
 Polls `devices/<DEVICE_ID>/config` every 5 s with the same device account and `.env` values as the uploader.
-- Checks each field (`pm_alert` 5–500, `night_start` / `night_end` "HH:MM", `fan_mode` auto/manual,
-  `manual_fan_pct` 0–100, `filter_reset_ts`); a missing or invalid one falls back to `config.yaml` (`decision:`).
-- Publishes the settings in use on **`ab/gw/config`, retained** (`{ts, source, pm_alert, night_start, night_end,
+- Checks each field (`pm_alert` 5–500, boolean `night_enabled`, `night_start` / `night_end` "HH:MM",
+  `fan_mode` auto/manual, `manual_fan_pct` 0–100, `filter_reset_ts`); a missing or invalid one falls back to `config.yaml` (`decision:`).
+- Publishes the settings in use on **`ab/gw/config`, retained** (`{ts, source, pm_alert, night_enabled, night_start, night_end,
   fan_mode, manual_fan_pct, filter_reset_ts}`, `source` = firebase / cache / defaults), so `decision.py` and
   `health.py` get them even if they start later.
+- `night_enabled` defaults to true. False suspends the night window, including its fan cap, aim hold, survey suppression and voice muting.
+  Deploy the database rules before updating the Jetson. The updated uploader writes `health/night_toggle: true` for the user app.
+  If rolling back the gateway, remove `devices/<DEVICE_ID>/health/night_toggle` after restarting the older services.
 - `fan_mode: manual` -> `ab/node1/cmd {"cmd":"fan","pct":manual_fan_pct}` on every change and again every 60 s.
   In `auto` it sends nothing: picking the speed from PM is `decision.py`'s job (AIR-13, not written yet).
 - Firebase unreachable: keeps the last settings, polls slower (up to 60 s), and keeps them across a restart

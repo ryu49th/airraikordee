@@ -106,6 +106,24 @@ def test_stop_button_blocks_commands_and_raises_an_alert():
     assert mqtt.on(TOPIC_NODE1_CMD) == [] and alerts(state) == ["stop_pressed"]
 
 
+def test_disabling_night_inside_the_window_restores_auto_fan_and_aim():
+    b, mqtt, clock = make()
+    clock.minute = 23 * 60
+    node1(b, pm25=80)
+    person(b, pan_err=30)
+    assert b.step()["mode"] == "night"
+    assert cmds(mqtt, "aim") == []
+
+    b.on_config(TOPIC_GW_CONFIG, {"night_enabled": False})
+    assert b.step()["mode"] == "aim_person"
+    assert cmds(mqtt, "fan")[-1]["pct"] == 100
+    assert cmds(mqtt, "aim")[-1]["pan_deg"] == 10
+
+    b.on_config(TOPIC_GW_CONFIG, {"night_enabled": True})
+    assert b.step()["mode"] == "night"
+    assert cmds(mqtt, "fan")[-1]["pct"] == 35
+
+
 def test_stale_pm_leaves_the_fan_alone():
     b, mqtt, clock = make()
     node1(b, pm25=80)

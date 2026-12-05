@@ -146,6 +146,7 @@
 
         "health": {
           ".write": "auth != null && auth.token.email === 'device-' + $deviceId + '@devices.airraikordee.example'",
+          "night_toggle": { ".validate": "newData.isBoolean()" },
           "node1_online": { ".validate": "newData.isBoolean()" },
           "node2_online": { ".validate": "newData.isBoolean()" },
           "node1_last_seen": { ".validate": "newData.val() == null || newData.isNumber()" },
