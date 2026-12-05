@@ -1,3 +1,4 @@
+const { DEFAULT_CAP, DEFAULT_DAILY_CAP } = require("./push-budget");
 const { AsyncLocalStorage } = require("node:async_hooks");
 const { createHash, randomBytes, randomInt, randomUUID } = require("node:crypto");
 const { HttpsError } = require("firebase-functions/v2/https");
@@ -17,7 +18,7 @@ const AI_PER_USER = 15;
 const AI_BUDGET_PATH = "ops/ai";
 const BUDGETS = {
   ai: { root: AI_BUDGET_PATH, capKey: "dailyCap", defaultCap: 200, period: (now) => bangkok(now).slice(0, 10) },
-  line: { root: "ops/linePush", capKey: "monthlyCap", defaultCap: 250, period: (now) => bangkok(now).slice(0, 7) },
+  line: { root: "ops/linePush", capKey: "monthlyCap", defaultCap: DEFAULT_CAP, period: (now) => bangkok(now).slice(0, 7) },
 };
 const USER_LIMITS = ["ai", "claim", "leave"];
 const DEVICE_FIELDS = ["created_ts", "owner_uid", "members", "health", "config",
@@ -148,14 +149,21 @@ async function listAuth(auth) {
 
 const counted = (value) => Number.isInteger(value) && value >= 0 ? value : 0;
 
+const storedCap = (value, fallback) => Number.isInteger(value) && value >= 0 ? value : fallback;
+
 async function readBudget(root, name, now) {
   const budget = BUDGETS[name];
   const period = budget.period(now);
-  const [enabled, cap, count] = await Promise.all(["enabled", budget.capKey, `count/${period}`]
-    .map((field) => read(root, `${budget.root}/${field}`)));
+  const day = bangkok(now).slice(0, 10);
+  const fields = ["enabled", budget.capKey, `count/${period}`];
+  if (name === "line") fields.push("dailyCap", `dayCount/${day}`);
+  const values = await Promise.all(fields.map((field) => read(root, `${budget.root}/${field}`)));
+  const [enabled, cap, count, dailyCap, dayCount] = values;
   return { period, count: counted(count), enabled: enabled !== false,
-    cap: Number.isInteger(cap) && cap >= 0 ? cap : budget.defaultCap,
-    configured: [enabled, cap, count].some((value) => value !== null && value !== undefined) };
+    cap: storedCap(cap, budget.defaultCap),
+    configured: values.some((value) => value !== null && value !== undefined),
+    ...(name === "line" && { daily: { period: day, count: counted(dayCount), cap: storedCap(dailyCap, DEFAULT_DAILY_CAP) } }),
+  };
 }
 
 function userLimits(uid, lineId, aiUse, limits, now) {
@@ -628,27 +636,50 @@ async function resetUserLimit(root, input, uid, now, auditId) {
 }
 
 async function changeBudget(root, input, uid, now, auditId) {
-  const { action, budget: name, confirmation, enabled, cap } = input;
+  const { action, budget: name, confirmation, enabled, cap, dailyCap } = input;
   if (!Object.hasOwn(BUDGETS, name)) throw invalid();
-  const reset = action === "resetBudget";
-  if (!reset && (typeof enabled !== "boolean" || !Number.isInteger(cap) || cap < 0 || cap > 1_000_000)) throw invalid();
-  const phrase = `${reset ? "reset" : "set"} ${name}`;
-  if (confirmation !== phrase) throw error("failed-precondition", `พิมพ์ ${phrase} เพื่อยืนยัน`);
   const budget = BUDGETS[name];
-  const period = budget.period(now);
-  if (reset) {
+  if (action === "resetBudget") {
+    const phrase = `reset ${name}`;
+    if (confirmation !== phrase) throw error("failed-precondition", `พิมพ์ ${phrase} เพื่อยืนยัน`);
+    const period = budget.period(now);
     return auditedReset(root, `${budget.root}/count/${period}`,
       { uid, action, target: name, detail: { period }, auditId, now });
   }
+
+  const validCap = (value) => Number.isInteger(value) && value >= 0 && value <= 1_000_000;
+  const changes = {};
+  if (action === "toggleBudget") {
+    if (typeof enabled !== "boolean") throw invalid();
+    changes.enabled = enabled;
+  } else {
+    if (!validCap(cap)) throw invalid();
+    changes[budget.capKey] = cap;
+    if (dailyCap !== undefined) {
+      if (name !== "line" || !validCap(dailyCap)) throw invalid();
+      changes.dailyCap = dailyCap;
+    }
+    if (enabled !== undefined) {
+      if (typeof enabled !== "boolean") throw invalid();
+      const phrase = `set ${name}`;
+      if (confirmation !== phrase) throw error("failed-precondition", `พิมพ์ ${phrase} เพื่อยืนยัน`);
+      changes.enabled = enabled;
+    }
+  }
   return withLock(root, `admin_budget_locks/${name}`, now, async () => {
-    const [wasEnabled, wasCap] = await Promise.all([read(root, `${budget.root}/enabled`),
-      read(root, `${budget.root}/${budget.capKey}`)]);
-    await root.update({
-      [`${budget.root}/enabled`]: enabled,
-      [`${budget.root}/${budget.capKey}`]: cap,
-      [`admin_audit/${auditId}`]: auditEntry(uid, action, name,
-        { enabled: wasEnabled ?? "unset", cap: wasCap ?? "unset" }, { enabled, cap }, now),
-    });
+    const before = {};
+    const after = {};
+    const updates = {};
+    await Promise.all(Object.entries(changes).map(async ([field, value]) => {
+      const path = `${budget.root}/${field}`;
+      const previous = await read(root, path);
+      const key = field === budget.capKey ? "cap" : field;
+      before[key] = action === "toggleBudget" ? previous !== false : previous ?? "unset";
+      after[key] = value;
+      updates[path] = value;
+    }));
+    updates[`admin_audit/${auditId}`] = auditEntry(uid, action, name, before, after, now);
+    await root.update(updates);
     return { ok: true };
   });
 }
@@ -676,7 +707,8 @@ async function dispatch(root, auth, input, uid, now) {
   case "deviceReset": return manageAuth(root, auth, input, uid, now, auditId);
   case "resetUserLimit": return resetUserLimit(root, input, uid, now, auditId);
   case "resetBudget":
-  case "setBudget": return changeBudget(root, input, uid, now, auditId);
+  case "setBudget":
+  case "toggleBudget": return changeBudget(root, input, uid, now, auditId);
   default: throw invalid();
   }
 }

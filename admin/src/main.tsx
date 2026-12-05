@@ -132,7 +132,8 @@ function Workspace({ store, scope, demo, logout, startedAt }: { store: Store; sc
 
   async function mutate(input: Mutation) {
     const result = await store.mutate(by ? { ...input, by } : input)
-    void refresh()
+    if (input.action === 'toggleBudget') await refresh()
+    else void refresh()
     return result
   }
 
