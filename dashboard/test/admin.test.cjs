@@ -243,8 +243,6 @@ test("parallel provisioning deduplicates requests and skips existing Auth addres
 test("claim creation validates input and keeps expiry and notes outside the claim", async () => {
   const db = fixture();
   await assert.rejects(db.operation({ action: "createClaim", deviceId: DEVICE, note: "", days: 0 }), { code: "invalid-argument" });
-  const kept = await db.operation({ action: "createClaim", deviceId: DEVICE, note: "", days: null });
-  assert.match(kept.code, /^[A-Z0-9]{4}-[A-Z0-9]{4}$/);
   await assert.rejects(db.operation({ action: "createClaim", deviceId: "..", note: "", days: 7 }), { code: "invalid-argument" });
   await assert.rejects(db.operation({ action: "createClaim", deviceId: "absent", note: "", days: 7 }), { code: "not-found" });
   const { code } = await db.operation({ action: "createClaim", deviceId: DEVICE, note: "  ทดสอบ  ", days: 7 });
@@ -253,6 +251,13 @@ test("claim creation validates input and keeps expiry and notes outside the clai
   assert.deepEqual((await db.list()).claims[0], { deviceId: DEVICE, code, claimId, used: false, note: "ทดสอบ", createdAt: NOW, expiresAt: NOW + 7 * DAY });
   assert.equal(Object.values(db.read().admin_audit)[0].after.claimId, claimId);
   assert.ok(!JSON.stringify(db.read().admin_audit).includes(code));
+});
+
+test("a claim code without a number of days never expires", async () => {
+  const db = fixture();
+  const { code } = await db.operation({ action: "createClaim", deviceId: DEVICE, note: "", days: null });
+  assert.equal((await db.list()).claims[0].expiresAt, null);
+  assert.equal(db.read().admin_claims[code].expiresAt, undefined);
 });
 
 test("revocation removes an unused code and refuses a used code atomically", async () => {
