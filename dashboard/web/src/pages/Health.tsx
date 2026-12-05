@@ -15,7 +15,7 @@ export function Health({ d }: { d: DeviceData }) {
     <div className="grid gap-4 md:grid-cols-2">
       <Card title="อุปกรณ์">
         <dl>
-          <Stat label="Node 1 เครื่องฟอก" value={L.onlineText(h.node1_online, h.node1_last_seen, now)} tone={h.node1_online === false ? "bad" : h.node1_online ? "ok" : undefined} />
+          <Stat label="Node 1 พัดลมฟอกอากาศ" value={L.onlineText(h.node1_online, h.node1_last_seen, now)} tone={h.node1_online === false ? "bad" : h.node1_online ? "ok" : undefined} />
           <Stat label="Node 2 ที่ชาร์จ" value={L.onlineText(h.node2_online, h.node2_last_seen, now)} tone={h.node2_online === false ? "bad" : h.node2_online ? "ok" : undefined} />
           <Stat label="Jetson CPU" value={L.fmt(h.cpu_temp_c, 0, "°C")} />
           <Stat label="RAM" value={L.isNum(h.ram_pct) ? h.ram_pct + "%" : "–"} />

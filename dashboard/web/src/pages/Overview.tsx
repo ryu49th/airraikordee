@@ -61,7 +61,7 @@ export function Overview({ d, id, uid }: { d: DeviceData; id: string; uid?: stri
         </dl>
       </Card>
 
-      <Card className="xl:col-span-4" title="เครื่องฟอก">
+      <Card className="xl:col-span-4" title="พัดลมฟอกอากาศ">
         <dl>
           <Stat label="โหมด" value={(L.UNIT_MODES as any)[mode] || mode || "–"} />
           <Stat label="พัดลม" value={L.isNum(fan) ? fan + "%" + (L.isNum(n1.fan_rpm) ? ` · ${n1.fan_rpm} rpm` : "") : "–"} />
