@@ -163,8 +163,8 @@ test('a normal launch reports loading and a missing hosting configuration', asyn
 })
 
 test('the built console runs under the hosting security headers', async (t) => {
-  const hosting = JSON.parse(await readFile(new URL('../../dashboard/firebase.json', import.meta.url), 'utf8')).hosting
-  const { headers } = hosting.find((site) => site.target === 'admin').headers.find((rule) => rule.source === '**')
+  const hosting = JSON.parse(await readFile(new URL('../firebase.json', import.meta.url), 'utf8')).hosting
+  const { headers } = hosting.headers.find((rule) => rule.source === '**')
   await build({ root, logLevel: 'silent' })
   const site = await preview({ root, logLevel: 'silent', preview: { host: '127.0.0.1', port: 0,
     headers: Object.fromEntries(headers.map(({ key, value }) => [key, value])) } })

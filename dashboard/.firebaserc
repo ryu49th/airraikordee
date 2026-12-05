@@ -1,8 +1,1 @@
-{
-  "projects": { "default": "airraikordee" },
-  "targets": {
-    "airraikordee": {
-      "hosting": { "admin": ["airraikordee-admin"] }
-    }
-  }
-}
+{ "projects": { "default": "airraikordee" } }
