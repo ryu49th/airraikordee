@@ -166,13 +166,17 @@ const hhmm = (ts) => new Date((ts + 7 * 3600) * 1000).toISOString().slice(11, 16
 
 function pmOf(a) { const m = String(a.text || "").match(/PM2\.5\s+(\d+(?:\.\d+)?)/); return m ? Math.round(Number(m[1])) : null; }
 
+const pmBandOf = (n) => (n == null ? C.ALERT.pm[1] : C.ALERT.pm.find((b) => n <= b.max));
+const alertLevel = (a) => (a.type === "pm_high" ? pmBandOf(pmOf(a)).level : a.level);
+
 function alertParts(a, opts = {}) {
   const A = C.ALERT, room = opts.room || A.room, now = opts.now || Date.now() / 1000;
   const advice = ADVICE_TH[a.type];
-  let level = a.level, head = a.title, reason = a.text || "", action = advice || "";
+  const level = alertLevel(a);
+  let head = a.title, reason = a.text || "", action = advice || "";
   if (a.type === "pm_high") {
-    const n = pmOf(a), band = n == null ? A.pm[1] : A.pm.find((b) => n <= b.max);
-    level = band.level; head = n == null ? `${room} ฝุ่นสูง` : `${room} ฝุ่นสูง ${n}`; action = band.action;
+    const n = pmOf(a), band = pmBandOf(n);
+    head = n == null ? `${room} ฝุ่นสูง` : `${room} ฝุ่นสูง ${n}`; action = band.action;
     const c = opts.cause;
     if (c && typeof c.ts === "number" && now - c.ts < 1800 && A.reasonCause[c.cause]) reason = A.reasonCause[c.cause];
     else if (n != null) reason = `PM2.5 ${n} µg/m³ อยู่ในระดับ${band.word}`;
@@ -242,4 +246,4 @@ function flexWelcome(registerUri) {
     footer: { type: "box", layout: "vertical", contents: [{ type: "button", style: "primary", color: "#0f6f64", action: { type: "uri", label: C.WELCOME_CARD.button, uri: registerUri } }] } } };
 }
 
-module.exports = { lineAccount, flexWelcome, flexRecovered, alertParts, pmOf, confirmUnlink, normalise, C, flexStatus, flexAlert, parsePostback, snoozed, withQuickReplies, SNOOZE_S, buildPrompt, extractAnswer, verifySignature, parseCommand, formatStatus, formatCause, formatAlert, isFresh, fanConfig, pmBand, codeFresh, finishReason, apiBase, eventDay, oldDays, dayKey, STALE_S, LOGIN_ORIGINS, HELP, ASK_PROMPT, HOW_TO_LINK, ADVICE_TH, LINK_RE };
+module.exports = { lineAccount, flexWelcome, flexRecovered, alertParts, pmOf, confirmUnlink, normalise, C, flexStatus, flexAlert, alertLevel, parsePostback, snoozed, withQuickReplies, SNOOZE_S, buildPrompt, extractAnswer, verifySignature, parseCommand, formatStatus, formatCause, formatAlert, isFresh, fanConfig, pmBand, codeFresh, finishReason, apiBase, eventDay, oldDays, dayKey, STALE_S, LOGIN_ORIGINS, HELP, ASK_PROMPT, HOW_TO_LINK, ADVICE_TH, LINK_RE };

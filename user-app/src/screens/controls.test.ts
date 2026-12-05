@@ -54,7 +54,7 @@ it("shows household editing and the night switch only in the demo", async () => 
     await act(async () => root.render(h(SheetHost.Provider, { value: { el: host, inline: true, modal: false, focusOnOpen: false } },
       h(Register, { be, onDone: vi.fn() }),
       h(Members, { be, house: sharedHouse, onClose, onDetach }),
-      h(Details, { be, house, onClose, onDetach }),
+      h(Details, { be, house, onDetach }),
     )));
     expect(Boolean(button("มีรหัสเชิญจากคนในบ้าน"))).toBe(be.mock);
     expect(Boolean(button("คัดลอกรหัส"))).toBe(be.mock);
@@ -102,7 +102,7 @@ it("keeps a cause answer locked across tab changes and acknowledges yes without 
   const answer = vi.spyOn(firebase, "causeFeedback").mockReturnValue(new Promise<boolean>((resolve) => { finish = resolve; }));
 
   await act(async () => root.render(h(SheetHost.Provider, { value: { el: host, inline: true, modal: false, focusOnOpen: false } },
-    h(Details, { be: firebase, house, onClose: vi.fn(), onDetach: vi.fn() }),
+    h(Details, { be: firebase, house, onDetach: vi.fn() }),
   )));
   act(() => {
     button("ใช่")!.click();

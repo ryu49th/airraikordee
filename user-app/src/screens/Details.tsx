@@ -1,14 +1,13 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import { DetachDevice, type Detach } from "./DetachDevice";
 import { SignOutButton } from "../ui/SignOutButton";
-import { Sheet } from "../ui/Sheet";
 import { useCommand } from "../lib/command";
 import { boxMode } from "../lib/logic.js";
 import * as Tabs from "@radix-ui/react-tabs";
 import * as Switch from "@radix-ui/react-switch";
 import * as Slider from "@radix-ui/react-slider";
 import { Area, AreaChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { X, BatteryCharging, Cpu, Filter } from "lucide-react";
+import { BatteryCharging, Cpu, Filter } from "lucide-react";
 import type { AlertRow, Backend, HistoryPoint, House, Range } from "../lib/backend";
 import { Card, Row, Seg, timeAgo } from "../ui/kit";
 import { bandStyle } from "../ui/theme";
@@ -24,32 +23,23 @@ const FAULTS: Record<string, string> = { over_current: "กระแสสูง
 const SLOTS = Array.from({ length: 48 }, (_, i) => String(Math.floor(i / 2)).padStart(2, "0") + ":" + (i % 2 ? "30" : "00"));
 const tab = "min-h-11 flex-1 border-b-2 border-transparent px-2 text-[15px] text-ink-dim data-[state=active]:border-white data-[state=active]:font-semibold data-[state=active]:text-ink";
 
-export default function Details({ be, house, onClose, onDetach }: { be: Backend; house: House; onClose: () => void; onDetach: Detach }) {
+export default function Details({ be, house, onDetach }: { be: Backend; house: House; onDetach: Detach }) {
   const [activeTab, setActiveTab] = useState("history");
   return (
-    <Sheet swipeToOpen label="รายละเอียด" onClose={onClose}>
-      <header className="flex items-center justify-between px-5 pt-[max(14px,env(safe-area-inset-top))]">
-        <h2 className="min-w-0 break-words text-[18px] font-semibold">
-          <span className="details-room">{house.device.room}</span>
-          <span className="details-title hidden">รายละเอียด</span>
-        </h2>
-        <button onClick={onClose} aria-label="ปิดรายละเอียด" className="panel-close grid size-11 place-items-center rounded-full bg-glass"><X size={20} /></button>
-      </header>
-      <Tabs.Root value={activeTab} onValueChange={setActiveTab} className="flex min-h-0 flex-1 flex-col">
-        <Tabs.List className="mx-5 mt-2 flex border-b border-glass-line" aria-label="หมวดรายละเอียด">
-          <Tabs.Trigger className={tab} value="history">ประวัติ</Tabs.Trigger>
-          <Tabs.Trigger className={tab} value="device">เครื่อง</Tabs.Trigger>
-          <Tabs.Trigger className={tab} value="alerts">แจ้งเตือน</Tabs.Trigger>
-          <Tabs.Trigger className={tab} value="settings">ตั้งค่า</Tabs.Trigger>
-        </Tabs.List>
-        <div className="scroll-y min-h-0 flex-1 px-5 pb-8 pt-4">
-          <Tabs.Content value="history"><History be={be} house={house} /></Tabs.Content>
-          <Tabs.Content value="device"><DeviceTab be={be} house={house} /></Tabs.Content>
-          <Tabs.Content value="alerts"><Alerts be={be} house={house} /></Tabs.Content>
-          <Tabs.Content value="settings"><Settings be={be} house={house} onDetach={onDetach} /></Tabs.Content>
-        </div>
-      </Tabs.Root>
-    </Sheet>
+    <Tabs.Root value={activeTab} onValueChange={setActiveTab} className="flex min-h-0 flex-1 flex-col">
+      <Tabs.List className="mx-5 mt-2 flex border-b border-glass-line" aria-label="หมวดรายละเอียด">
+        <Tabs.Trigger className={tab} value="history">ประวัติ</Tabs.Trigger>
+        <Tabs.Trigger className={tab} value="device">เครื่อง</Tabs.Trigger>
+        <Tabs.Trigger className={tab} value="alerts">แจ้งเตือน</Tabs.Trigger>
+        <Tabs.Trigger className={tab} value="settings">ตั้งค่า</Tabs.Trigger>
+      </Tabs.List>
+      <div className="scroll-y min-h-0 flex-1 px-5 pb-8 pt-4">
+        <Tabs.Content value="history"><History be={be} house={house} /></Tabs.Content>
+        <Tabs.Content value="device"><DeviceTab be={be} house={house} /></Tabs.Content>
+        <Tabs.Content value="alerts"><Alerts be={be} house={house} /></Tabs.Content>
+        <Tabs.Content value="settings"><Settings be={be} house={house} onDetach={onDetach} /></Tabs.Content>
+      </div>
+    </Tabs.Root>
   );
 }
 
@@ -240,7 +230,7 @@ function Settings({ be, house, onDetach }: { be: Backend; house: House; onDetach
       </Card>}
       <Card>
         <div className="flex items-baseline justify-between"><label htmlFor={uid + "pma"} className="text-[16px] font-semibold">แจ้งเตือนเมื่อฝุ่นเกิน</label><span className="tabular-nums">{pm} µg/m³</span></div>
-        <Slider.Root className="relative mt-3 flex h-11 touch-none items-center" min={15} max={100} step={5} value={[pm]} disabled={pmCommand.status === "pending"} onValueChange={([v]) => setPm(v)} onValueCommit={([v]) => save(pmCommand, () => be.setPmAlert(house.id, v), () => setPm(d.pmAlert))} aria-label="ระดับฝุ่นที่แจ้งเตือน">
+        <Slider.Root data-no-pull className="relative mt-3 flex h-11 touch-none items-center" min={15} max={100} step={5} value={[pm]} disabled={pmCommand.status === "pending"} onValueChange={([v]) => setPm(v)} onValueCommit={([v]) => save(pmCommand, () => be.setPmAlert(house.id, v), () => setPm(d.pmAlert))} aria-label="ระดับฝุ่นที่แจ้งเตือน">
           <Slider.Track className="relative h-1.5 grow rounded-full bg-white/20"><Slider.Range className="absolute h-full rounded-full bg-white" /></Slider.Track>
           <Slider.Thumb id={uid + "pma"} className="block size-7 rounded-full bg-white shadow" aria-label="ระดับฝุ่นที่แจ้งเตือน" />
         </Slider.Root>

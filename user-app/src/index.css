@@ -21,6 +21,8 @@ body { background: #0b1118; color: var(--color-ink); font-family: var(--font-san
 @layer base {
   button { font: inherit; color: inherit; cursor: pointer; }
   :focus-visible { outline: 2px solid #fff; outline-offset: 2px; border-radius: 8px; }
+  /* focus moved by script after a touch still matches :focus-visible */
+  html[data-input="pointer"] :focus-visible:not(input, textarea) { outline: none; }
 }
 .scroll-y { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
 .scroll-y::-webkit-scrollbar { display: none; }

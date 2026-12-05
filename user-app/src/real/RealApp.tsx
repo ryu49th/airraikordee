@@ -19,6 +19,7 @@ import { LINK_ALPHABET } from "../lib/logic.js";
 import { routeOf } from "../lib/route";
 import { setScanner } from "../lib/scan";
 import { CameraScanner } from "../ui/CameraScanner";
+import { Mark } from "../ui/Mark";
 
 const SDK = "https://static.line-scdn.net/liff/edge/2/sdk.js";
 const stack = "flex min-w-0 flex-col gap-3 [&>*]:shrink-0";
@@ -131,7 +132,7 @@ export default function RealApp() {
             },
           });
         }
-        const be = new FirebaseBackend(db, u.uid, { name: u.displayName || u.email?.split("@")[0] || "ฉัน", color: 160 }, callables, () => signOut(auth));
+        const be = new FirebaseBackend(db, u.uid, { name: u.displayName || u.email?.split("@")[0] || "ฉัน", color: 160 }, callables, sdk?.isInClient() ? undefined : () => signOut(auth));
         if (!u.uid.startsWith("line:")) {
           be.lineLinkCode = async () => {
             const code = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => LINK_ALPHABET[b % LINK_ALPHABET.length]).join("");
@@ -184,7 +185,7 @@ export default function RealApp() {
       {cameraScan && <CameraScanner onFinish={finishCameraScan} />}
     </>
   );
-  if (state.step === "loading") return <SignInFrame phone={phone}><div className="auth-page flex min-h-full flex-col items-center justify-center px-6 py-5 text-center"><p className="w-full" role="status">กำลังเปิด…</p></div></SignInFrame>;
+  if (state.step === "loading") return <SignInFrame phone={phone}><div className="auth-page flex min-h-full flex-col items-center justify-center gap-4 px-6 py-5 text-center"><Mark size={72} /><p className="w-full" role="status">กำลังเปิด…</p></div></SignInFrame>;
   if (state.step === "error") {
     return <SignInFrame phone={phone}><div className={"auth-page min-h-full items-center justify-center px-6 py-5 text-center " + stack} role="alert"><p className="w-full">{state.text}</p><button onClick={() => location.reload()} className={primary}>ลองใหม่</button></div></SignInFrame>;
   }
@@ -206,10 +207,10 @@ export default function RealApp() {
           <button disabled={busy || wait > 0} className={secondary} onClick={() => void run(() => sendVerification(state.user))}>
             {wait > 0 ? `ส่งอีเมลใหม่ได้อีกใน ${wait} วินาที` : "ส่งอีเมลยืนยันอีกครั้ง"}
           </button>
-          <button disabled={busy} className={secondary} onClick={() => void run(async () => {
-            try { await signOut(getAuth()); }
-            catch (error) { message(emailErrorMessage(error, "signout"), true); }
-          })}>ออกจากระบบ</button>
+          {!phone && <button disabled={busy} className={secondary} onClick={() => void run(async () => {
+              try { await signOut(getAuth()); }
+              catch (error) { message(emailErrorMessage(error, "signout"), true); }
+            })}>ออกจากระบบ</button>}
         </section>
       </SignInFrame>
     );
@@ -255,7 +256,7 @@ export default function RealApp() {
   return (
     <SignInFrame phone={phone}>
       <div className="auth-page auth-signin mx-auto flex min-h-full flex-col justify-center gap-3 px-6 py-5">
-        <h1 className="auth-brand shrink-0 text-[26px] font-semibold">พัดลมฟอกอากาศ</h1>
+        <h1 className="auth-brand flex shrink-0 flex-col items-start gap-3 text-[26px] font-semibold"><Mark size={72} />พัดลมฟอกอากาศ</h1>
         <form className={"auth-card shrink-0 " + stack} noValidate onSubmit={submit}>
           {liff && <button type="button" disabled={busy} onClick={viaLine} className="min-h-12 rounded-full bg-[#06c755] text-[16px] font-semibold text-[#06210f] disabled:opacity-60">เข้าสู่ระบบด้วย LINE</button>}
           <p className="text-[14px] text-ink-dim">{mode === "signup" ? "สมัครด้วยอีเมล" : "หรือใช้อีเมล"}</p>

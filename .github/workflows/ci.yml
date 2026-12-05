@@ -1,0 +1,91 @@
+# Runs every test suite on each pull request and on main, so nothing broken reaches the team branch.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gateway:
+    name: Gateway (pytest, Python 3.6 like the Jetson)
+    runs-on: ubuntu-latest
+    container: python:3.6-slim     # JetPack 4.6 ships Python 3.6: catch syntax or library use it does not have
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the pinned requirements
+        run: pip install -r gateway/requirements.txt
+      - name: pytest
+        working-directory: gateway
+        run: python -m pytest -q tests
+
+  dashboard:
+    name: Dashboard and Cloud Functions (node --test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: dashboard/functions/package-lock.json
+      - name: Install the functions' dependencies (some tests load them)
+        working-directory: dashboard/functions
+        run: npm ci --no-audit --no-fund
+      - name: node --test
+        working-directory: dashboard
+        run: node --test test/*.test.mjs test/*.test.cjs
+
+  user-app:
+    name: User app (vitest + build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: user-app/package-lock.json
+      - run: npm ci --no-audit --no-fund
+        working-directory: user-app
+      - run: npx vitest run
+        working-directory: user-app
+      - name: Type check and production build
+        run: npm run build
+        working-directory: user-app
+
+  firmware:
+    name: Firmware compiles (Node 1 ESP32-S3, Node 2 ESP8266)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: arduino/setup-arduino-cli@v2
+      - name: Install cores and libraries
+        run: |
+          arduino-cli config init
+          arduino-cli config add board_manager.additional_urls \
+            https://espressif.github.io/arduino-esp32/package_esp32_index.json \
+            https://arduino.esp8266.com/stable/package_esp8266com_index.json
+          arduino-cli core update-index
+          arduino-cli core install esp32:esp32@3.3.12 esp8266:esp8266@3.1.2
+          arduino-cli lib install "ArduinoJson@7.4.2" "ESP32Servo@3.0.8" PubSubClient \
+            OneWire DallasTemperature
+      - name: Node 1 (without the Edge Impulse library, which is not in the repo)
+        run: |
+          mkdir -p /tmp/build/node1_firmware
+          sed 's/^#define ENABLE_WAKE 1/#define ENABLE_WAKE 0/' node1/node1_firmware/node1_firmware.ino \
+            > /tmp/build/node1_firmware/node1_firmware.ino
+          arduino-cli compile -b "esp32:esp32:esp32s3:CDCOnBoot=cdc,PSRAM=opi,FlashSize=16M" /tmp/build/node1_firmware
+      - name: Node 1 voice stream example
+        run: arduino-cli compile -b "esp32:esp32:esp32s3:CDCOnBoot=cdc,PSRAM=opi,FlashSize=16M" node1/examples/voice_stream_test
+      - name: Node 2 (secrets.h from the example file)
+        run: |
+          mkdir -p /tmp/build/node2_esp8266
+          cp node2/node2_esp8266/node2_esp8266.ino /tmp/build/node2_esp8266/
+          cp node2/include/secrets.example.h /tmp/build/node2_esp8266/secrets.h
+          arduino-cli compile -b esp8266:esp8266:generic:eesz=4M /tmp/build/node2_esp8266
