@@ -1,4 +1,5 @@
 import clsx from "clsx";
+import { useState } from "react";
 import type { Person } from "../lib/backend";
 import { personColor } from "./theme";
 
@@ -29,9 +30,13 @@ export function labelFor(p: Person, all: Person[]) {
 }
 
 export function Avatar({ p, size = 28, ring, all }: { p: Person; size?: number; ring?: boolean; all?: Person[] }) {
+  const [broken, setBroken] = useState<string | null>(null);
+  const photo = p.photo && broken !== p.photo ? p.photo : null;
   return (
-    <span className={clsx("inline-grid shrink-0 place-items-center rounded-full font-semibold text-[#10202c]", ring && "ring-2 ring-[#13222f]")}
-      style={{ width: size, height: size, background: personColor(p.color), fontSize: Math.max(11, size * (all && labelFor(p, all).length > 1 ? 0.38 : 0.46)) }} aria-hidden>{all ? labelFor(p, all) : initial(p.name)}</span>
+    <span className={clsx("inline-grid shrink-0 place-items-center overflow-hidden rounded-full font-semibold text-[#10202c]", ring && "ring-2 ring-[#13222f]")}
+      style={{ width: size, height: size, background: personColor(p.color), fontSize: Math.max(11, size * (all && labelFor(p, all).length > 1 ? 0.38 : 0.46)) }} aria-hidden>
+      {photo ? <img src={photo} alt="" width={size} height={size} referrerPolicy="no-referrer" draggable={false} onError={() => setBroken(photo)} className="size-full object-cover" /> : all ? labelFor(p, all) : initial(p.name)}
+    </span>
   );
 }
 

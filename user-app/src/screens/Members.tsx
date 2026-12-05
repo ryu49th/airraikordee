@@ -89,6 +89,7 @@ export function Members({ be, house, onClose, onDetach }: { be: Backend; house: 
               </div>
             );
           })}
+          {me.photo && <p className="pt-2 text-[13px] text-ink-dim">คนในบ้านจะเห็นชื่อและรูป LINE ของคุณ</p>}
         </Card>
 
         {confirmText && (inline ? (
