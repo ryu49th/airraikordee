@@ -40,6 +40,11 @@ while read -r module; do
   module="${module%%#*}"
   module="$(echo "$module" | tr -d '[:space:]')"
   [ -z "$module" ] && continue
+  if [ "${module:0:1}" = "!" ]; then
+    systemctl disable --now "airraikordee@${module:1}.service" >/dev/null 2>&1 || true
+    echo "off  ${module:1}"
+    continue
+  fi
   if [ ! -f "$GATEWAY_DIR/${module//.//}.py" ]; then
     echo "skip $module (no ${module//.//}.py in this checkout)"
     continue

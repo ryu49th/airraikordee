@@ -5,12 +5,14 @@ GATEWAY = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SYSTEMD = os.path.join(GATEWAY, "systemd")
 
 
-def modules():
+def modules(include_off=True):
+    """Module paths in modules.txt; a leading ! marks a module that exists but stays off."""
     out = []
     for line in open(os.path.join(SYSTEMD, "modules.txt"), encoding="utf-8"):
         line = line.split("#", 1)[0].strip()
-        if line:
-            out.append(line)
+        if not line or (line.startswith("!") and not include_off):
+            continue
+        out.append(line.lstrip("!"))
     return out
 
 
@@ -44,3 +46,8 @@ def test_unit_template_runs_the_module_from_the_gateway_folder():
     target = open(os.path.join(SYSTEMD, "airraikordee.target"), encoding="utf-8").read()
     assert "WantedBy=multi-user.target" in target
     assert os.access(os.path.join(SYSTEMD, "install.sh"), os.X_OK)
+
+
+def test_only_one_env_reader_is_on():
+    on = modules(include_off=False)
+    assert len([m for m in on if m.startswith("sensors.")]) <= 1  # both readers publish ab/gw/env
