@@ -200,7 +200,11 @@ function alertBubble(level, head, reason, action, time, appUri, snooze) {
 
 function flexAlert(a, appUri, opts = {}) {
   const p = alertParts(a, opts);
-  return alertBubble(p.level, p.head, p.reason, p.action, p.time, appUri, p.level !== "crit");
+  const message = alertBubble(p.level, p.head, p.reason, p.action, p.time, appUri, p.level !== "crit");
+  if (typeof opts.photoUrl === "string" && opts.photoUrl.startsWith("https://")) {
+    message.contents.hero = { type: "image", url: opts.photoUrl, size: "full", aspectRatio: "4:3", aspectMode: "cover" };
+  }
+  return message;
 }
 
 function flexRecovered(n, appUri, opts = {}) {

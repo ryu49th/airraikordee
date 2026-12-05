@@ -5,6 +5,8 @@ const { defineSecret, defineString } = require("firebase-functions/params");
 const { initializeApp } = require("firebase-admin/app");
 const { getDatabase } = require("firebase-admin/database");
 const { getAuth } = require("firebase-admin/auth");
+const { getStorage } = require("firebase-admin/storage");
+const { alertPhotoUrl } = require("./alert-photo");
 const line = require("./line");
 const { activeDeviceOf, sendAlertToMembers } = require("./devices");
 const accounts = require("./device-accounts");
@@ -226,8 +228,11 @@ exports.lineAlert = onValueCreated({ ref: "/devices/{deviceId}/alerts/{key}", se
   if ((await val("devices/" + deviceId + "/config/notify/line/enabled")) === false) return;
   if (a.level !== "crit" && line.snoozed(await val("devices/" + deviceId + "/config/notify/line/snooze_until"), nowS())) return;
   // reads every link: fine for a handful of users; add a device -> users index if that grows
-  const cause = a.type === "pm_high" ? await val("devices/" + deviceId + "/cause/latest") : null;
-  const message = line.flexAlert(a, "https://liff.line.me/" + LIFF_ID.value(), { cause });
+  const [cause, photoUrl] = await Promise.all([
+    a.type === "pm_high" ? val("devices/" + deviceId + "/cause/latest") : null,
+    alertPhotoUrl(() => getStorage().bucket(), deviceId, a),
+  ]);
+  const message = line.flexAlert(a, "https://liff.line.me/" + LIFF_ID.value(), { cause, photoUrl });
   await sendAlertToMembers(val, push, deviceId, message);
 });
 
