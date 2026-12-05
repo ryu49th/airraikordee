@@ -504,6 +504,7 @@ Owner flow on the dashboard (Settings, notifications): paste the webhook URL, Sa
 
 `deviceSecrets/(deviceId)/discord` is a string that starts with `https://discord.com/api/webhooks/`. The uploader falls back to `DISCORD_WEBHOOK_URL` in the Jetson `.env` when no secret exists (bench and development).
 
+The `line` channel keeps `config.notify.line.snooze_until` (unix seconds, written by the bot when the owner taps "เงียบ 1 ชม." on an alert card): until then warn and info alerts are not sent to LINE, critical ones always are.
 The `line` channel has no secret under `deviceSecrets`: the owner links their LINE account with `users/(uid)/linkcode`,
 the bot deletes the code when it is used (it works for 10 minutes), and `config.notify.line.enabled` turns its alerts on or off. The switch belongs to the unit, not to a person: with two owners of one unit, either can turn LINE alerts off for both; linking a LINE account switches it on only when the field is absent. LINE alerts are
 sent by a Cloud Function when a new `alerts/{key}` appears, so they do not depend on the gateway's own notifier.

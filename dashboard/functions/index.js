@@ -47,8 +47,9 @@ async function lineApi(path, body) {
   }
 }
 const showLoading = (chatId) => lineApi("chat/loading/start", { chatId, loadingSeconds: 10 });
-const reply = (replyToken, text) => lineApi("message/reply", { replyToken, messages: [{ type: "text", text }] });
-const push = (to, text) => lineApi("message/push", { to, messages: [{ type: "text", text }] });
+const asMessages = (x) => (typeof x === "string" ? [{ type: "text", text: x }] : Array.isArray(x) ? x : [x]);
+const reply = (replyToken, m) => lineApi("message/reply", { replyToken, messages: asMessages(m) });
+const push = (to, m) => lineApi("message/push", { to, messages: asMessages(m) });
 
 async function link(lineUserId, code) {
   const bad = "รหัสนี้ใช้ไม่ได้ สร้างรหัสใหม่ในแดชบอร์ด (ตั้งค่า > LINE) แล้วลองอีกครั้ง";
@@ -95,7 +96,8 @@ async function link(lineUserId, code) {
 async function status(deviceId) {
   const g = (p) => val("devices/" + deviceId + "/" + p);
   const [n1, n2, env, state] = await Promise.all([g("telemetry/node1/latest"), g("telemetry/node2/latest"), g("env/latest"), g("state")]);
-  return line.formatStatus({ n1, n2, env, state }, Date.now() / 1000);
+  const snap = { n1, n2, env, state };
+  return line.flexStatus(snap, Date.now() / 1000, "https://liff.line.me/" + LIFF_ID.value()) || line.formatStatus(snap, Date.now() / 1000);   // Flex card, or text when offline / no PM2.5
 }
 
 async function ask(lineUserId, deviceId, question) {
@@ -105,7 +107,7 @@ async function ask(lineUserId, deviceId, question) {
   if (used.snapshot.val()[day] > AI_PER_DAY) return "วันนี้ถามครบ " + AI_PER_DAY + " ข้อแล้ว พิมพ์ \"ข้อมูล\" เพื่อดูค่าล่าสุดได้เลย";
   const fallback = "ตอนนี้ AI ตอบไม่ได้ ลองพิมพ์ \"ข้อมูล\" แทน";
   const [snapshot, cause] = await Promise.all([status(deviceId), val("devices/" + deviceId + "/cause/latest")]);
-  const context = snapshot + "\n" + line.formatCause(cause, Date.now() / 1000);
+  const context = (typeof snapshot === "string" ? snapshot : snapshot.altText) + "\n" + line.formatCause(cause, Date.now() / 1000);
   showLoading(lineUserId);   // not awaited: the answer must not wait for it (lineApi never throws)
   try {
     const r = await fetch(LLM_API() + "/v1beta/models/" + LLM_MODEL.value() + ":generateContent", {
@@ -171,17 +173,33 @@ async function firstDelivery(ev) {
   return r.committed;
 }
 
+async function handlePostback(ev) {
+  const pb = line.parsePostback(ev.postback && ev.postback.data);
+  if (!pb || !(await firstDelivery(ev))) return;
+  const linked = await val("lineLinks/" + ev.source.userId);
+  const devices = linked ? await devicesOf(linked.uid) : [];
+  if (!devices.length) return reply(ev.replyToken, line.HOW_TO_LINK);
+  const until = nowS() + pb.seconds;
+  await db().ref("devices/" + devices[0] + "/config/notify/line").update({ snooze_until: until });
+  const t = new Date((until + 7 * 3600) * 1000).toISOString().slice(11, 16);
+  return reply(ev.replyToken, `เงียบการแจ้งเตือนฝุ่น 1 ชั่วโมงแล้ว (ถึง ${t}) พิมพ์ "ข้อมูล" เพื่อดูค่าล่าสุดได้ตลอด`);
+}
+
 async function handleEvent(ev) {
   if (ev.type === "follow") return reply(ev.replyToken, "ยินดีต้อนรับสู่ AirRaiKorDee\n" + line.HOW_TO_LINK);
   // one-to-one chats only: in a group, anyone could read the unit or change the fan
-  if (ev.type !== "message" || ev.source.type !== "user") return;
+  if (ev.source.type !== "user") return;
+  if (ev.type === "postback") return handlePostback(ev);
+  if (ev.type !== "message") return;
   if (!(await firstDelivery(ev))) return;
   if (ev.message.type !== "text") {
     return reply(ev.replyToken, (await val("lineLinks/" + ev.source.userId)) ? line.HELP : line.HOW_TO_LINK);
   }
   let text;
   try {
-    text = await answer(ev.source.userId, line.parseCommand(ev.message.text));
+    const cmd = line.parseCommand(ev.message.text);
+    text = await answer(ev.source.userId, cmd);
+    if (cmd.cmd === "ask" && typeof text === "string") text = line.withQuickReplies(text);
   } catch (e) {
     console.error("event failed", e.message);
     text = "ระบบมีปัญหา ลองใหม่อีกครั้ง";
@@ -200,10 +218,11 @@ exports.lineAlert = onValueCreated({ ref: "/devices/{deviceId}/alerts/{key}", se
   const { deviceId } = event.params;
   if (!a || typeof a.title !== "string" || !line.isFresh(a, Date.now() / 1000)) return;
   if ((await val("devices/" + deviceId + "/config/notify/line/enabled")) === false) return;
+  if (a.level !== "crit" && line.snoozed(await val("devices/" + deviceId + "/config/notify/line/snooze_until"), nowS())) return;
   // reads every link: fine for a handful of users; add a device -> users index if that grows
   const links = Object.entries((await val("lineLinks")) || {});
   await Promise.all(links.map(async ([lineUserId, { uid }]) => {
-    if (await val("users/" + uid + "/devices/" + deviceId)) await push(lineUserId, line.formatAlert(a));
+    if (await val("users/" + uid + "/devices/" + deviceId)) await push(lineUserId, line.flexAlert(a, "https://liff.line.me/" + LIFF_ID.value()));
   }));
 });
 

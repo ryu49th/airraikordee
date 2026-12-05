@@ -137,4 +137,61 @@ const HOW_TO_LINK = "เชื่อมบัญชีก่อน: เปิด
 const ASK_PROMPT = "ถามได้เลย พิมพ์เป็นประโยค เช่น \"ห้องฝุ่นเยอะไหม\" หรือ \"ควรเปิดพัดลมแรงไหม\" ตอบจากข้อมูลจริงของเครื่อง (วันละไม่เกิน 15 คำถาม)";
 const HELP = "พิมพ์:\n• ข้อมูล\n• สาเหตุ\n• พัดลม 60 หรือ พัดลม ออโต้\n• แดชบอร์ด\n• ยกเลิก (เลิกเชื่อม)\nหรือถามเป็นประโยค เช่น \"ห้องฝุ่นเยอะไหม\"";
 
-module.exports = { buildPrompt, extractAnswer, verifySignature, parseCommand, formatStatus, formatCause, formatAlert, isFresh, fanConfig, pmBand, codeFresh, finishReason, apiBase, eventDay, oldDays, dayKey, STALE_S, LOGIN_ORIGINS, HELP, ASK_PROMPT, HOW_TO_LINK, ADVICE_TH, LINK_RE };
+const BAND_COLORS = ["#5fd4a0", "#9bd96b", "#e8d36a", "#f0a04b", "#ef6a5b"];
+const bandIndex = (pm) => PM_BANDS.findIndex(([max]) => pm <= max);
+const SNOOZE_S = 3600;
+
+function flexStatus(snap, now, appUri, room = "ห้องนั่งเล่น") {
+  const n1 = snap.n1;
+  if (!n1 || typeof n1.ts !== "number" || now - n1.ts > STALE_S) return null;
+  const pm = typeof n1.pm25_corrected === "number" ? n1.pm25_corrected : n1.pm25;
+  if (typeof pm !== "number") return null;
+  const row = (a, b) => ({ type: "box", layout: "baseline", contents: [
+    { type: "text", text: a, size: "sm", color: "#4a5563", flex: 2 }, { type: "text", text: b, size: "sm", wrap: true, flex: 3 }] });
+  const rows = [];
+  const env = snap.env;
+  if (env && env.temp_c != null && env.rh != null) rows.push(row("อุณหภูมิ", `${env.temp_c.toFixed(1)} °C · ความชื้น ${Math.round(env.rh)}%`));
+  if (n1.fan_pct != null) rows.push(row("พัดลม", `${n1.fan_pct}%` + (snap.state && MODE_TH[snap.state.mode] ? ` · ${MODE_TH[snap.state.mode]}` : "")));
+  const n2 = snap.n2;
+  if (n2 && n2.mode) rows.push(row("ที่ชาร์จ", (CHARGE_TH[n2.mode] || n2.mode) + (n2.est_percent != null ? ` · แบต ${n2.est_percent}%` : "")));
+  const word = pmBand(pm);
+  return { type: "flex", altText: `${room} PM2.5 ${Math.round(pm)} ${word}`, contents: {
+    type: "bubble", size: "kilo",
+    header: { type: "box", layout: "vertical", backgroundColor: BAND_COLORS[bandIndex(pm)], paddingAll: "4px", contents: [] },
+    body: { type: "box", layout: "vertical", spacing: "sm", contents: [
+      { type: "text", text: room, size: "sm", color: "#4a5563" },
+      { type: "box", layout: "baseline", contents: [{ type: "text", text: String(Math.round(pm)), size: "xxl", weight: "bold" }, { type: "text", text: "µg/m³", size: "sm", color: "#4a5563" }] },
+      { type: "text", text: word, weight: "bold", size: "lg" }, ...rows,
+      { type: "text", text: "อัปเดต " + ago(n1.ts, now), size: "xs", color: "#6b7787" }] },
+    footer: { type: "box", layout: "vertical", spacing: "sm", contents: [
+      { type: "button", style: "primary", action: { type: "uri", label: "เปิดแอป", uri: appUri } },
+      { type: "button", style: "secondary", action: { type: "message", label: "พัดลมอัตโนมัติ", text: "พัดลม ออโต้" } }] } } };
+}
+
+const LEVEL_COLOR = { info: "#5fd4a0", warn: "#f0a04b", crit: "#ef6a5b" };
+// an alert as a Flex card; only non-critical alerts get the snooze button (a critical one must never be silenced)
+function flexAlert(a, appUri) {
+  const advice = ADVICE_TH[a.type];
+  const footer = [{ type: "button", style: "primary", action: { type: "uri", label: "เปิดแอป", uri: appUri } }];
+  if (a.level !== "crit") footer.push({ type: "button", style: "secondary", action: { type: "postback", label: "เงียบ 1 ชม.", data: "mute=" + SNOOZE_S, displayText: "เงียบ 1 ชม." } });
+  return { type: "flex", altText: `${a.title}: ${a.text || ""}`.slice(0, 400), contents: {
+    type: "bubble", size: "kilo",
+    header: { type: "box", layout: "vertical", backgroundColor: LEVEL_COLOR[a.level] || LEVEL_COLOR.warn, paddingAll: "4px", contents: [] },
+    body: { type: "box", layout: "vertical", spacing: "sm", contents: [
+      { type: "text", text: a.title, weight: "bold", size: "lg", wrap: true },
+      ...(a.text ? [{ type: "text", text: a.text, wrap: true, size: "sm", color: "#4a5563" }] : []),
+      ...(advice ? [{ type: "text", text: "ควรทำ: " + advice, wrap: true, size: "sm" }] : [])] },
+    footer: { type: "box", layout: "vertical", spacing: "sm", contents: footer } } };
+}
+
+function parsePostback(data) {
+  const m = String(data || "").match(/^mute=(\d+)$/);
+  return m && Number(m[1]) === SNOOZE_S ? { cmd: "mute", seconds: SNOOZE_S } : null;
+}
+const snoozed = (untilTs, now) => typeof untilTs === "number" && untilTs > now;
+
+function withQuickReplies(text) {
+  return { type: "text", text, quickReply: { items: ["ข้อมูล", "สาเหตุ", "พัดลม ออโต้"].map((t) => ({ type: "action", action: { type: "message", label: t, text: t } })) } };
+}
+
+module.exports = { flexStatus, flexAlert, parsePostback, snoozed, withQuickReplies, SNOOZE_S, buildPrompt, extractAnswer, verifySignature, parseCommand, formatStatus, formatCause, formatAlert, isFresh, fanConfig, pmBand, codeFresh, finishReason, apiBase, eventDay, oldDays, dayKey, STALE_S, LOGIN_ORIGINS, HELP, ASK_PROMPT, HOW_TO_LINK, ADVICE_TH, LINK_RE };

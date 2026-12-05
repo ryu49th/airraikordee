@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { createRequire } from "node:module";
-const { buildPrompt, extractAnswer, verifySignature, parseCommand, formatStatus, formatCause, formatAlert, isFresh, fanConfig, pmBand, ADVICE_TH } =
+const { flexStatus, flexAlert, parsePostback, snoozed, withQuickReplies, buildPrompt, extractAnswer, verifySignature, parseCommand, formatStatus, formatCause, formatAlert, isFresh, fanConfig, pmBand, ADVICE_TH } =
   createRequire(import.meta.url)("../functions/line.js");
 import { ALERT_TITLES, LINK_ALPHABET, newLinkCode, pmBand as webBand, STALE_S } from "../public/js/logic.js";
 const { codeFresh, finishReason } = createRequire(import.meta.url)("../functions/line.js");
@@ -169,4 +169,34 @@ test("rich menu cells: ask prompt and the 4-cell menu definition", async () => {
   }
   assert.equal(MENUS.before.areas[0].action.label, "ลงทะเบียนเครื่อง");
   assert.equal(MENUS.after.areas[0].action.label, "เพิ่มเครื่อง");
+});
+
+const APP = "https://liff.line.me/123-abc";
+test("flexStatus: colour bar by band, big number, falls back to text when offline or no PM2.5", () => {
+  const now = 1_800_000_000;
+  const f = flexStatus({ n1: { ts: now - 5, pm25: 17.4, fan_pct: 40 }, env: { temp_c: 29.4, rh: 62 }, state: { mode: "aim_person" }, n2: null }, now, APP);
+  assert.equal(f.type, "flex");
+  assert.equal(f.contents.header.backgroundColor, "#9bd96b");
+  assert.equal(f.contents.body.contents[1].contents[0].text, "17");
+  assert.equal(f.contents.footer.contents[0].action.uri, APP);
+  assert.equal(f.contents.footer.contents[1].action.text, "พัดลม ออโต้");
+  assert.ok(f.altText.includes("ดี"));
+  assert.equal(flexStatus({ n1: { ts: now - 500, pm25: 17 } }, now, APP), null);
+  assert.equal(flexStatus({ n1: { ts: now - 5 } }, now, APP), null);
+});
+test("flexAlert: critical alerts have no snooze button, others do; postback parsing", () => {
+  const warn = flexAlert({ type: "pm_high", level: "warn", title: "PM2.5 สูง", text: "62" }, APP);
+  const crit = flexAlert({ type: "node_offline", level: "crit", title: "ออฟไลน์", text: "x" }, APP);
+  assert.equal(warn.contents.footer.contents.length, 2);
+  assert.deepEqual(warn.contents.footer.contents[1].action, { type: "postback", label: "เงียบ 1 ชม.", data: "mute=3600", displayText: "เงียบ 1 ชม." });
+  assert.equal(crit.contents.footer.contents.length, 1);
+  assert.equal(crit.contents.header.backgroundColor, "#ef6a5b");
+  assert.deepEqual(parsePostback("mute=3600"), { cmd: "mute", seconds: 3600 });
+  assert.equal(parsePostback("mute=999999"), null);
+  assert.equal(parsePostback("x"), null);
+});
+test("snoozed and quick replies", () => {
+  assert.equal(snoozed(2000, 1000), true); assert.equal(snoozed(900, 1000), false); assert.equal(snoozed(undefined, 1000), false);
+  const q = withQuickReplies("ตอบ");
+  assert.deepEqual(q.quickReply.items.map((i) => i.action.text), ["ข้อมูล", "สาเหตุ", "พัดลม ออโต้"]);
 });

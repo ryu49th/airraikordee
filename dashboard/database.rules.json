@@ -198,6 +198,7 @@
             "$channel": {
               "enabled": { ".validate": "newData.isBoolean()" },
               "set_ts": { ".validate": "newData.isNumber()" },
+              "snooze_until": { ".validate": "newData.isNumber()" },
               "hint": { ".validate": "newData.isString() && newData.val().length <= 4" },
               "$other": { ".validate": false }
             }
