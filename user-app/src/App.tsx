@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { PEOPLE, World, mockBackend } from "./lib/world";
+import { DEMO_CODE, PEOPLE, World, mockBackend } from "./lib/world";
 import { AppRoot } from "./AppRoot";
 import { LineChat } from "./line/LineChat";
 
@@ -15,7 +15,11 @@ function Phone({ children, label }: { children: React.ReactNode; label: string }
 }
 
 export default function App() {
-  const world = useMemo(() => new World(), []);
+  const world = useMemo(() => {
+    const w = new World();
+    if (q.get("seed") === "home") w.createHouse("p-mai", DEMO_CODE, "ห้องนั่งเล่น");
+    return w;
+  }, []);
   useEffect(() => () => world.stop(), [world]);
   const mai = useMemo(() => mockBackend(world, "p-mai"), [world]);
   const mom = useMemo(() => mockBackend(world, "p-mom"), [world]);
