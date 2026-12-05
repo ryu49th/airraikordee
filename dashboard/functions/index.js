@@ -1,12 +1,15 @@
 // Secrets: LINE_CHANNEL_SECRET, LINE_CHANNEL_TOKEN, GEMINI_API_KEY (firebase functions:secrets:set).
 const { onCall, onRequest } = require("firebase-functions/v2/https");
 const { onValueCreated, onValueDeleted } = require("firebase-functions/v2/database");
+const { onSchedule } = require("firebase-functions/v2/scheduler");
+const logger = require("firebase-functions/logger");
 const { defineSecret, defineString } = require("firebase-functions/params");
 const { initializeApp } = require("firebase-admin/app");
 const { getDatabase } = require("firebase-admin/database");
 const { getAuth } = require("firebase-admin/auth");
 const { getStorage } = require("firebase-admin/storage");
 const { alertPhotoUrl } = require("./alert-photo");
+const { deleteExpiredAlertPhotos } = require("./alert-photo-cleanup");
 const line = require("./line");
 const { activeDeviceOf, sendAlertToMembers } = require("./devices");
 const accounts = require("./device-accounts");
@@ -234,6 +237,19 @@ exports.lineAlert = onValueCreated({ ref: "/devices/{deviceId}/alerts/{key}", se
   ]);
   const message = line.flexAlert(a, "https://liff.line.me/" + LIFF_ID.value(), { cause, photoUrl });
   await sendAlertToMembers(val, push, deviceId, message);
+});
+
+// The deploy host lacks gcloud to apply the bucket lifecycle rule.
+exports.cleanAlertPhotos = onSchedule({ schedule: "every 60 minutes", region: REGION }, async () => {
+  let counts;
+  try {
+    counts = await deleteExpiredAlertPhotos(getStorage().bucket());
+  } catch {
+    logger.error("Alert photo cleanup", { deleted: 0, failed: 1 });
+    return;
+  }
+  if (counts.failed) logger.error("Alert photo cleanup", counts);
+  else logger.info("Alert photo cleanup", counts);
 });
 
 // first sign-in from LINE creates the account and the link in one step; an account linked earlier by code is kept
