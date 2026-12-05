@@ -10,7 +10,6 @@ import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { SECRET, FAKE_PORT } from "./fake-env.mjs";
-const EMU_PASS = ["emulator", "only", "pw"].join("-");
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const gateway = join(here, "../../gateway");
@@ -42,7 +41,7 @@ const fake = http.createServer((req, res) => {
 // static server for public/, with a config.js that points at the emulators (never written into the repo)
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css" };
 const config = `export const firebaseConfig = {apiKey:"fake",projectId:"${NS}",databaseURL:"${DB}?ns=${NS}",emulator:true};
-export const devLogin = {email:"${EMAIL}",password:"${EMU_PASS}"};`;
+export const devLogin = {email:"${EMAIL}",password:"${PASS}"};`;
 const web = http.createServer(async (req, res) => {
   const path = new URL(req.url, "http://x").pathname.replace(/\/$/, "/index.html");
   if (path === "/config.js") { res.writeHead(200, { "Content-Type": "text/javascript" }); return res.end(config); }
