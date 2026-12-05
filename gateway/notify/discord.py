@@ -50,7 +50,7 @@ def valid_webhook(url):
     return isinstance(url, str) and url.startswith(WEBHOOK_PREFIXES) and len(url) <= 300
 
 
-def build_payload(alert, unit_name, with_photo):
+def build_payload(alert, unit_name, with_photo, photo_url=None):
     level = alert.get("level") if alert.get("level") in COLOURS else "warn"
     embed = {
         "title": (alert.get("title") or TITLES.get(alert.get("type"), "แจ้งเตือน"))[:256],
@@ -61,7 +61,9 @@ def build_payload(alert, unit_name, with_photo):
     ts = alert.get("ts")
     if isinstance(ts, (int, float)):
         embed["timestamp"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ts))
-    if with_photo:
+    if photo_url:
+        embed["image"] = {"url": photo_url}
+    elif with_photo:
         embed["image"] = {"url": "attachment://photo.jpg"}
     # no @everyone / role pings from alert text
     return {"username": unit_name, "embeds": [embed], "allowed_mentions": {"parse": []}}
@@ -107,12 +109,13 @@ class Webhook(object):
 
 
 class DiscordNotifier(object):
-    def __init__(self, cfg, mqtt, webhook, photo_reader=None, clock=time.time, sleep=None):
+    def __init__(self, cfg, mqtt, webhook, photo_reader=None, clock=time.time, sleep=None, photo_share=None):
         c = dict(DEFAULTS)
         c.update((cfg.get("notify") or {}).get("discord") or {})
         self.c = c
         self.mqtt = mqtt
         self.webhook = webhook
+        self.photo_share = photo_share     # set: the photo goes to the shared store and Discord shows its link
         self.photo_reader = photo_reader   # path -> blurred JPEG bytes, or None
         self.clock = clock
         self._stop = threading.Event()
@@ -219,7 +222,11 @@ class DiscordNotifier(object):
 
     def deliver(self, alert):
         photo = self.photo_for(alert)
-        payload = build_payload(alert, self.c["unit_name"], photo is not None)
+        photo_url = None
+        if photo is not None and self.photo_share is not None:
+            photo_url = self.photo_share.url_for(photo, alert)
+            photo = None
+        payload = build_payload(alert, self.c["unit_name"], photo is not None, photo_url)
         delay = 2.0
         for attempt in range(int(self.c["max_attempts"])):
             if attempt:
@@ -227,7 +234,7 @@ class DiscordNotifier(object):
             result, wait = self.webhook.post(payload, photo)
             if result == "ok":
                 self.stats["sent"] += 1
-                log.info("sent %s to Discord%s", alert.get("type"), " with photo" if photo else "")
+                log.info("sent %s to Discord%s", alert.get("type"), " with photo" if (photo or photo_url) else "")
                 return True
             if result == "drop":
                 break
@@ -304,9 +311,19 @@ def main():
     except Exception as e:
         log.warning("photos off: %s", e)
         reader = None
+    share = None
+    bucket = (cfg.get("uploader") or {}).get("storage_bucket")
+    if bucket and reader is not None and secret("FIREBASE_API_KEY") and secret("DEVICE_PASSWORD"):
+        from cloud.photo_share import PhotoShare
+        from cloud.uploader import DeviceAuth, device_email
+        device_id = secret("DEVICE_ID", "airraikordee-01")
+        session = requests.Session()
+        auth = DeviceAuth(secret("FIREBASE_API_KEY"), device_email(device_id), secret("DEVICE_PASSWORD"), session)
+        share = PhotoShare(bucket, device_id, auth, session)
+        log.info("alert photos are shared through storage bucket %s", bucket)
     client = MqttClient("discord", cfg)
     client.start(wait=False)
-    notifier = DiscordNotifier(cfg, client, webhook if valid_webhook(url) else _NoWebhook(), reader)
+    notifier = DiscordNotifier(cfg, client, webhook if valid_webhook(url) else _NoWebhook(), reader, photo_share=share)
     notifier.start()
     log.info("discord notifier running, cooldown %s min per alert type", c["cooldown_min"])
     try:

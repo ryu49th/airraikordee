@@ -570,3 +570,12 @@ These add to the MQTT table above and leave it unchanged.
       last_error: string | null;
     }
     ```
+
+### รูปในการแจ้งเตือน (Firebase Storage)
+
+รูปประกอบการแจ้งเตือนเก็บที่เดียวใน Firebase Storage เพื่อให้ผู้แจ้งเตือนทุกช่องทาง (Discord, LINE) ใช้ลิงก์เดียวกัน ไม่อัปโหลดซ้ำ
+
+- Jetson เบลอใบหน้าก่อน แล้วอัปโหลดครั้งเดียวไปที่ `alert_photos/<deviceId>/<ts>-<type>.jpg` ด้วยบัญชีเครื่อง (`ts` และ `type` คือค่าเดียวกับในระเบียน `alerts/<key>`)
+- ผู้อ่านหารูปจากชื่อนี้ได้โดยไม่ต้องมีฟิลด์เพิ่มใน `alerts/<key>` และอ่านผ่านลิงก์ที่มีโทเคนเท่านั้น (กฎ Storage ไม่ให้ list หรืออ่านสาธารณะ)
+- รูปถูกลบอัตโนมัติหลัง 1 วัน
+- ตั้งค่าที่ `uploader.storage_bucket` ใน `gateway/config.yaml` (ว่าง = ไม่แชร์รูป)
