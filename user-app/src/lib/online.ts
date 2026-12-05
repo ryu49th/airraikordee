@@ -22,19 +22,23 @@ export function createOnlineStore(nav: { onLine: boolean } = navigator) {
 // some phone browsers send no offline event, so reachability is also checked by asking the site
 export const PROBE_EVERY_MS = 8000;
 export function watchReachable(check: () => Promise<boolean>, report: (ok: boolean) => void, every = PROBE_EVERY_MS) {
-  let running = false, stopped = false;
+  let running = false, stopped = false, drops = 0;
   const tick = async () => {
     if (running || (typeof document !== "undefined" && document.hidden)) return;
     running = true;
+    const before = drops;
     const ok = await check().catch(() => false);
     running = false;
-    if (!stopped) report(ok);
+    // an answer that left before the connection dropped says nothing about now
+    if (!stopped && !(ok && before !== drops)) report(ok);
   };
   const timer = setInterval(tick, every);
   // ask at once when the browser hints at a change instead of waiting for the next turn
   const hints: [EventTarget | undefined, string][] = [[globalThis.window, "online"], [globalThis.window, "offline"], [globalThis.document, "visibilitychange"]];
+  const dropped = () => { drops++; };
+  globalThis.window?.addEventListener("offline", dropped);
   hints.forEach(([target, name]) => target?.addEventListener(name, tick));
-  return () => { stopped = true; clearInterval(timer); hints.forEach(([target, name]) => target?.removeEventListener(name, tick)); };
+  return () => { stopped = true; clearInterval(timer); globalThis.window?.removeEventListener("offline", dropped); hints.forEach(([target, name]) => target?.removeEventListener(name, tick)); };
 }
 export async function siteReachable(url: string) {
   const abort = new AbortController(), timer = setTimeout(() => abort.abort(), 5000);
