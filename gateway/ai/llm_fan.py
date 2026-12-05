@@ -11,8 +11,11 @@ lost connection, a slow answer or a refusal never leaves the fan without a rule.
 the firmware: the stop button, manual mode from the dashboard and the night cap always win, and the LLM may not go
 more than `llm_fan_max_below` points under the PM table (it cannot starve the room when the air is dirty).
 
-Nothing is asked while Node 1 is silent (no fresh telemetry) or the stop button is held, and an unchanged
-situation is asked at most every `period_s`.
+Nothing is asked while Node 1 is silent (no fresh telemetry) or the stop button is held. To stay inside the free
+Gemini quota (the same key answers the survey photos) the loop checks every `check_s` but only calls Gemini when the
+situation changed (PM2.5 moved by `pm_change` or more, a person came or left, the mode or the dust cause changed),
+at most once per `period_s`, and anyway every `refresh_s`. In between it republishes its last advice with a new
+ts, so decision.py keeps following it (worst case 720 calls a day, usually far fewer).
 
 Key in .env: GEMINI_API_KEY (Google AI Studio). Model: `llm_fan.gemini_model` in config.yaml.
 
@@ -33,7 +36,11 @@ log = logging.getLogger("llm_fan")
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent"
 
 DEFAULTS = {
-    "period_s": 30,              # one question per 30 s (free tier allows far more)
+    "check_s": 30,               # look at the readings this often (no API call unless something changed)
+    "period_s": 120,             # at most one question per 120 s (free-tier quota is shared with cause_cloud)
+    "refresh_s": 1800,           # ask again after this long even if nothing changed
+    "pm_change": 3,              # µg/m³ of PM2.5 that counts as a change
+    "error_wait_s": 600,         # after a failed call (quota used up, offline) wait this long before the next
     "timeout_s": 15,
     "stale_s": 30,               # Node 1 telemetry older than this: do not ask
     "gemini_model": "gemini-3.5-flash-lite",
@@ -146,8 +153,11 @@ class LlmFan(object):
         self.clock = clock
         self._lock = threading.Lock()
         self.latest = {}          # name -> (time received, message)
-        self.stats = {"asked": 0, "published": 0, "failed": 0, "skipped": 0}
+        self.stats = {"asked": 0, "published": 0, "reused": 0, "failed": 0, "skipped": 0}
         self.last = None          # last published advice
+        self._asked_at = None     # when Gemini was last asked
+        self._asked_with = None   # the inputs it was asked with
+        self._retry_at = 0.0      # no call before this (after a failure)
 
     def start(self):
         for topic, name in ((TOPIC_NODE1_TELEMETRY, "node1"), (TOPIC_GW_ENV, "env"), (TOPIC_GW_STATE, "state"),
@@ -167,27 +177,59 @@ class LlmFan(object):
             return None
         return item[1]
 
+    def _changed(self, inputs):
+        """Why to ask Gemini now, or None to reuse the last answer."""
+        old = self._asked_with
+        if old is None:
+            return "first"
+        pm = lambda d: d["pm25_corrected"] if d["pm25_corrected"] is not None else d["pm25"]
+        if (pm(inputs) is None) != (pm(old) is None) or (
+                pm(inputs) is not None and abs(float(pm(inputs)) - float(pm(old))) >= float(self.c["pm_change"])):
+            return "pm"
+        for key in ("person_present", "mode", "dust_cause"):
+            if inputs[key] != old[key]:
+                return key
+        if self.clock() - self._asked_at >= float(self.c["refresh_s"]):
+            return "refresh"
+        return None
+
     def step(self):
-        """Ask once and publish. Returns the published message or None. Never raises."""
+        """Ask (if something changed) or republish the last advice. Returns the published message or None.
+        Never raises."""
         node1 = self._get("node1", float(self.c["stale_s"]))
         if node1 is None or node1.get("button"):
             self.stats["skipped"] += 1
             return None
         inputs = build_inputs(node1, self._get("env", 300), self._get("state", 30), self._get("vision", 60),
                               self._get("cause", 1800))
+        now = self.clock()
+        why = self._changed(inputs)
+        too_soon = self._asked_at is not None and now - self._asked_at < float(self.c["period_s"])
+        if now < self._retry_at or (self.last is None and too_soon):
+            self.stats["skipped"] += 1                          # still waiting after a failure: no call
+            return None
+        if self.last is not None and (why is None or too_soon):
+            msg = dict(self.last, ts=now_ts(), reused=True)     # keep decision.py's copy fresh, no API call
+            self.mqtt.publish(TOPIC_GW_AI_FAN, msg, qos=0)
+            self.stats["reused"] += 1
+            return msg
         self.stats["asked"] += 1
+        self._asked_at = now
         try:
             pct, reason = self.llm.ask(inputs)
         except Exception as e:
             self.stats["failed"] += 1
-            log.warning("no fan advice: %s", e)
+            self._retry_at = now + float(self.c["error_wait_s"])
+            log.warning("no fan advice (next try in %ss): %s", self.c["error_wait_s"], e)
             return None
-        msg = {"ts": now_ts(), "fan_pct": pct, "reason": reason, "model": self.c["gemini_model"], "inputs": inputs}
+        self._asked_with = inputs
+        msg = {"ts": now_ts(), "fan_pct": pct, "reason": reason, "model": self.c["gemini_model"], "inputs": inputs,
+               "asked_because": why}
         self.mqtt.publish(TOPIC_GW_AI_FAN, msg, qos=0)
         self.stats["published"] += 1
         if not self.last or self.last["fan_pct"] != pct:
-            log.info("fan advice %d%% (PM2.5 %s, person %s): %s", pct, inputs["pm25_corrected"] or inputs["pm25"],
-                     inputs["person_present"], reason)
+            log.info("fan advice %d%% (%s; PM2.5 %s, person %s): %s", pct, why,
+                     inputs["pm25_corrected"] or inputs["pm25"], inputs["person_present"], reason)
         self.last = msg
         return msg
 
@@ -195,7 +237,7 @@ class LlmFan(object):
         stop.wait(5)              # let the first readings arrive
         while not stop.is_set():
             self.step()
-            stop.wait(float(self.c["period_s"]))
+            stop.wait(float(self.c["check_s"]))
 
 
 def main():
@@ -230,7 +272,8 @@ def main():
     worker = threading.Thread(target=fan.run, args=(stop,), name="llm_fan")
     worker.daemon = True
     worker.start()
-    log.info("llm_fan running (%s, every %ss)", c["gemini_model"], c["period_s"])
+    log.info("llm_fan running (%s; checks every %ss, asks on a change, at most every %ss)", c["gemini_model"],
+             c["check_s"], c["period_s"])
     try:
         run_until_signal(lambda: log.info("stats %s", fan.stats), tick_s=300)
     finally:

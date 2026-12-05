@@ -71,7 +71,7 @@ CLAUDE_MODEL = "claude-opus-5-5"   # default; config voice.claude_model override
 NO_FALLBACK_MODELS = ("claude-haiku-",)  # server-side refusal fallbacks are not offered for these
 
 INTENTS = ("aim", "fan_up", "fan_down", "fan_max", "fan_min", "why", "stop", "unknown")
-PAN_LIMIT = 180.0
+PAN_LIMIT = 100.0                # head range -100..+100 (same as the Node 1 firmware PAN_LIMIT)
 TILT_LIMIT = 30.0
 
 DEFAULTS = {

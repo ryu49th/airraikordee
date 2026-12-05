@@ -30,12 +30,12 @@ TOPIC_VISION_SNAPSHOT = "ab/gw/vision/snapshot"
 TOPIC_VISION_SURVEY = "ab/gw/vision/survey"
 TOPIC_CAUSE_REQUEST = "ab/gw/cause/request"
 PERSON_CLASS = 1  # "person" in ssd_coco_labels.txt
-SURVEY_ANGLES = (-110, -75, -40, 0, 40, 75, 110)  # one sweep, inside the ±110° pan range (5 Dec 2026)
+SURVEY_ANGLES = (-100, -65, -35, 0, 35, 65, 100)  # one sweep, inside the ±100° pan range (5 Dec 2026)
 DEFAULTS = {
     "device": "/dev/video0", "width": 640, "height": 480, "fps": 10, "hfov_deg": 60, "vfov_deg": 45,
     "publish_hz": 5, "model": "ssd-mobilenet-v2", "threshold": 0.5, "person_height_m": 1.7,
-    "snapshot_keep": 200, "survey_every_s": 1800, "survey_step_timeout_s": 20, "survey_settle_s": 1.0,
-    "survey_arrive_tol_deg": 3, "survey_move_timeout_s": 45,
+    "snapshot_keep": 200, "survey_every_s": 1800, "survey_step_timeout_s": 20, "survey_max_missed": 2, "survey_settle_s": 1.0,
+    "survey_arrive_tol_deg": 3, "survey_move_timeout_s": 75,
     "camera_retry_s": 5,
 }
 
@@ -315,6 +315,7 @@ class Vision(object):
     def run_survey(self, reason):
         start_pan = self._pan_deg
         shots = []
+        missed = 0
         try:
             log.info("survey started (%s)", reason)
             for angle in SURVEY_ANGLES:
@@ -326,6 +327,12 @@ class Vision(object):
                 snap = self.snapshot("survey%+d" % angle)
                 if snap:
                     shots.append(snap["path"])
+                    missed = 0
+                else:
+                    missed += 1
+                    if missed >= int(self.c["survey_max_missed"]):
+                        log.warning("survey stopped: no photo from the camera %d times (camera unplugged?)", missed)
+                        break
             self._turn(start_pan)
         finally:
             self.surveying.clear()

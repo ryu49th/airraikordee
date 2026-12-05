@@ -67,3 +67,47 @@ def test_request_and_response_parsing():
     assert parse_response(ok) == (100, "smoky")                # clamped to 0..100
     assert parse_response({"candidates": [{"content": {"parts": [{"text": "not json"}]}}]}) is None
     assert parse_response({"promptFeedback": {"blockReason": "SAFETY"}}) is None
+
+
+def test_asks_only_when_something_changed_and_at_most_every_period_s():
+    fan, mqtt, llm, clock = make()
+    tele = lambda pm: mqtt.deliver(TOPIC_NODE1_TELEMETRY, {"pm25": pm, "fan_pct": 40, "button": False})
+    tele(20)
+    assert fan.step()["asked_because"] == "first" and len(llm.seen) == 1
+    clock.t += 30
+    tele(21)                                                   # small change: reuse, but publish fresh
+    msg = fan.step()
+    assert msg["reused"] and msg["fan_pct"] == 60 and len(llm.seen) == 1 and len(mqtt.on(TOPIC_GW_AI_FAN)) == 2
+    clock.t += 30
+    tele(30)                                                   # real change, but only 60 s since the last ask
+    assert fan.step()["reused"] and len(llm.seen) == 1
+    clock.t += 60
+    tele(30)
+    assert fan.step()["asked_because"] == "pm" and len(llm.seen) == 2
+    clock.t += 130
+    tele(30)
+    mqtt.deliver(TOPIC_GW_VISION, {"person_present": True})    # someone came in
+    assert fan.step()["asked_because"] == "person_present" and len(llm.seen) == 3
+    for _ in range(59):                                        # 30 min of nothing new: reuse
+        clock.t += 30
+        tele(30)
+        mqtt.deliver(TOPIC_GW_VISION, {"person_present": True})
+        fan.step()
+    assert len(llm.seen) == 3
+    clock.t += 30
+    tele(30)
+    mqtt.deliver(TOPIC_GW_VISION, {"person_present": True})
+    assert fan.step()["asked_because"] == "refresh" and len(llm.seen) == 4
+
+
+def test_waits_error_wait_s_after_a_failure():
+    fan, mqtt, llm, clock = make(fail=True)
+    for _ in range(19):                                        # 9.5 min of 30 s checks: one call only
+        mqtt.deliver(TOPIC_NODE1_TELEMETRY, {"pm25": 10})
+        fan.step()
+        clock.t += 30
+    assert len(llm.seen) == 1
+    clock.t += 30
+    mqtt.deliver(TOPIC_NODE1_TELEMETRY, {"pm25": 10})
+    fan.step()
+    assert len(llm.seen) == 2

@@ -71,6 +71,7 @@
 #include <ESP32Servo.h>
 #include <OneWire.h>
 #include <driver/pulse_cnt.h>
+#include <esp_system.h>
 #include <DallasTemperature.h>
 
 #define ENABLE_WAKE 1              // 1 = wake-word model on core 0 (I2S pins 16/17/18)
@@ -94,9 +95,9 @@ const int MIC_SCK = 16, MIC_WS = 17, MIC_SD = 18;   // INMP441, L/R -> GND
 const char *NODE_ID = "node1";
 const bool RELAY_ACTIVE_HIGH = true;
 const float STEPS_PER_HEAD_DEG = 2037.8864f * (89.0f / 12.0f) / 360.0f;   // ~42 full steps per head degree
-const float PAN_LIMIT = 110;        // head range -110..+110 from front (5 Dec 2026); no limit switch yet
+const float PAN_LIMIT = 100;        // head range -100..+100 from front (5 Dec 2026); no limit switch yet
 const float TILT_LIMIT = 20;        // louver travel: servo 90..130 deg
-const int STEP_PERIOD_MS = 4;      // 250 steps/s ~ 6 deg/s at the head (2 ms stalled: lost steps)
+const int STEP_PERIOD_MS = 6;      // 167 steps/s ~ 4 deg/s at the head (more torque: 4 ms stalled on the real head, 5 Dec)
 const uint32_t WATCHDOG_MS = 2000;
 const uint32_t TELEMETRY_MS = 1000;
 const uint32_t DEBOUNCE_MS = 30;
@@ -133,7 +134,7 @@ enum { PRIO_TELEM = 1, PRIO_SENS = 2, PRIO_ACT = 3, PRIO_RX = 3, PRIO_MOTOR = 4,
 enum { PRIO_WAKE = 1, PRIO_MIC = 4 };   // core 0
 
 // ---------- commands: rxTask / stopTask / sensorTask -> cmdQueue -> actuatorTask ----------
-enum CmdKind : uint8_t { CMD_FAN, CMD_AIM, CMD_SURVEY, CMD_STOP, CMD_HOLD };
+enum CmdKind : uint8_t { CMD_FAN, CMD_AIM, CMD_SURVEY, CMD_STOP, CMD_HOLD, CMD_PAN_ZERO };
 struct Cmd {
   CmdKind kind;
   bool hasPan, hasTilt;
@@ -238,6 +239,30 @@ void holdHead() {
 }
 
 void haltAll() { setFan(0); holdHead(); }
+
+// No limit switch: the step count is the only idea of where the head points (0 at boot). "pan_zero" tells Node 1
+// where the head really points now (default 0 = front) without moving it.
+void setPanHere(float deg) {
+  long steps = lroundf(constrain(deg, -PAN_LIMIT, PAN_LIMIT) * STEPS_PER_HEAD_DEG);
+  portENTER_CRITICAL(&stateMux);
+  panSteps = steps;
+  panTargetSteps = steps;
+  portEXIT_CRITICAL(&stateMux);
+}
+
+const char *resetReasonName() {                  // why this boot happened (telemetry "reset")
+  switch (esp_reset_reason()) {
+    case ESP_RST_POWERON: return "power_on";
+    case ESP_RST_SW: return "software";
+    case ESP_RST_PANIC: return "panic";
+    case ESP_RST_INT_WDT: case ESP_RST_TASK_WDT: case ESP_RST_WDT: return "watchdog";
+    case ESP_RST_BROWNOUT: return "brownout";
+    case ESP_RST_USB: return "usb";
+    case ESP_RST_DEEPSLEEP: return "deep_sleep";
+    case ESP_RST_EXT: return "external";
+    default: return "other";
+  }
+}
 
 float panDeg() { return panSteps / STEPS_PER_HEAD_DEG; }
 
@@ -344,6 +369,9 @@ void handleLine(const char *line) {
     c.hasTilt = doc["tilt_deg"].is<float>();
     if (c.hasPan) c.pan = doc["pan_deg"].as<float>();
     if (c.hasTilt) c.tilt = doc["tilt_deg"].as<float>();
+  } else if (strcmp(cmd, "pan_zero") == 0) {
+    c.kind = CMD_PAN_ZERO;
+    c.pan = doc["pan_deg"].is<float>() ? doc["pan_deg"].as<float>() : 0.0f;
   } else if (strcmp(cmd, "survey_step") == 0) {
     if (!doc["pan_deg"].is<float>()) return;
     c.kind = CMD_SURVEY;
@@ -398,6 +426,8 @@ void actuatorTask(void *) {
         } else if (c.kind == CMD_AIM) {
           if (c.hasPan) setPanTarget(c.pan);
           if (c.hasTilt) setTilt(c.tilt);
+        } else if (c.kind == CMD_PAN_ZERO) {
+          setPanHere(c.pan);
         } else if (c.kind == CMD_SURVEY) {
           float d = c.pan;
           if (d > 180) d -= 360;                 // 0..360 -> -180..180
@@ -583,6 +613,8 @@ void telemetryTask(void *) {
     doc["pan_deg"] = round(panDeg() * 10) / 10.0;
     doc["tilt_deg"] = tiltDeg;
     doc["button"] = (bool)buttonDown;
+    doc["up_s"] = (uint32_t)(millis() / 1000);     // drops to ~0 after a reboot: the head position is lost
+    doc["reset"] = resetReasonName();
     float t = readBattC();
     if (!isnan(t)) doc["batt_temp_c"] = round(t * 10) / 10.0;
     else doc["batt_temp_c"] = nullptr;
