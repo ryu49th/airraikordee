@@ -23,7 +23,7 @@ const LIFF_ID = defineString("LIFF_ID");
 const RICHMENU_AFTER = defineString("RICHMENU_AFTER", { default: "none" });
 const menuAfter = () => { const v = RICHMENU_AFTER.value(); return v && v !== "none" ? v : null; };   // "none" = not set yet (a deploy needs some value)   // id printed by richmenu.mjs: the menu for users who have a device
 const LOGIN_CHANNEL_ID = defineString("LINE_LOGIN_CHANNEL_ID");
-const LLM_MODEL = defineString("LLM_MODEL", { default: "gemini-2.5-flash" });          // pinned: an alias like "-latest" can change mid-semester
+const LLM_MODEL = defineString("LLM_MODEL", { default: "gemini-3.5-flash-lite" });          // pinned: an alias like "-latest" can change mid-semester
 const AI_PER_DAY = 15;                                                  // per LINE user, keeps the free quota
 const AI_TIMEOUT_MS = 8000;                                             // LINE expects a fast webhook answer
 const LINK_CODE_TTL_S = 10 * 60;                                        // a dashboard link code works for 10 minutes
@@ -117,7 +117,7 @@ async function ask(lineUserId, deviceId, question) {
     const r = await fetch(LLM_API() + "/v1beta/models/" + LLM_MODEL.value() + ":generateContent", {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_KEY.value() },
-      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: line.buildPrompt(question, context) }] }], generationConfig: { maxOutputTokens: 1024, temperature: 0.3, thinkingConfig: { thinkingBudget: 0 } } }),
+      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: line.buildPrompt(question, context) }] }], generationConfig: { maxOutputTokens: 1024, temperature: 0.3, thinkingConfig: { thinkingLevel: "minimal" } } }),
       signal: AbortSignal.timeout(AI_TIMEOUT_MS),
     });
     if (!r.ok) { console.error("llm", r.status); return fallback; }
