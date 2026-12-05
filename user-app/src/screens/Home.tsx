@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
+import { swipeUp } from "../lib/swipe";
 import { ChevronUp, ChevronRight, WifiOff, Users } from "lucide-react";
 import type { Backend, FanMode, House } from "../lib/backend";
 import type { Panel } from "../lib/layout";
@@ -99,7 +100,7 @@ export function Home({ be, house, paused, panel, onDetails, onMembers }: {
         </Card>
       </div>
 
-      <button data-details-trigger onClick={(e) => onDetails(e.currentTarget)} aria-expanded={panel === "details"} className="panel-trigger live-details relative mx-auto mt-2 flex min-h-12 items-center gap-1 px-6 pb-[max(10px,env(safe-area-inset-bottom))] text-[15px] text-ink-dim">
+      <button data-details-trigger {...swipeUp((el) => onDetails(el))} onClick={(e) => onDetails(e.currentTarget)} aria-expanded={panel === "details"} className="panel-trigger live-details relative mx-auto mt-2 flex min-h-12 touch-none items-center gap-1 px-6 pb-[max(10px,env(safe-area-inset-bottom))] text-[15px] text-ink-dim max-[743px]:w-full max-[743px]:justify-center max-[743px]:pt-3">
         <ChevronUp className="live-chevron-up" size={18} aria-hidden /><ChevronRight className="live-chevron-right hidden" size={18} aria-hidden /> รายละเอียด
       </button>
     </section>

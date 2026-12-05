@@ -164,3 +164,7 @@ body { background: #0b1118; color: var(--color-ink); font-family: var(--font-san
   .dashboard .fan-card { padding: 0.75rem; }
   .dashboard .fan-heading { margin-bottom: 0.5rem; }
 }
+
+@keyframes sheet-up { from { transform: translateY(24%); opacity: 0; } to { transform: none; opacity: 1; } }
+.sheet-up { animation: sheet-up .22s ease-out; }
+@media (prefers-reduced-motion: reduce) { .sheet-up { animation: none; } }
