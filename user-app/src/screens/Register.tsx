@@ -6,7 +6,6 @@ import { normalizeClaimCode } from "../lib/logic.js";
 import { Avatar } from "../ui/kit";
 
 type Step = "login" | "code" | "name" | "join";
-const bg = "linear-gradient(170deg,#1c5d63,#173a52 55%,#13222f)";
 const field = "min-h-12 w-full rounded-xl border border-glass-line bg-black/25 px-4 text-[18px] tracking-wider";
 const primary = "min-h-12 w-full rounded-full bg-white text-[16px] font-semibold text-[#12222e] disabled:opacity-60";
 
@@ -27,78 +26,80 @@ export function Register({ be, onDone, initial = "login", onCancel }: { be: Back
   const join = async () => { setBusy(true); setErr(null); try { onDone(await be.joinHouse(invite)); } catch (e) { fail(e); } finally { setBusy(false); } };
 
   return (
-    <section className="relative flex h-full flex-col px-6 pt-[max(18px,env(safe-area-inset-top))] pb-[max(18px,env(safe-area-inset-bottom))]" style={{ background: bg }} aria-label="ลงทะเบียนอุปกรณ์">
-      <div className="h-11">{onCancel && step === initial ? <button onClick={onCancel} aria-label="ยกเลิก" className="grid size-11 place-items-center rounded-full bg-glass"><ChevronLeft size={20} /></button> : back && <button onClick={() => { setErr(null); setStep(back); }} aria-label="ย้อนกลับ" className="grid size-11 place-items-center rounded-full bg-glass"><ChevronLeft size={20} /></button>}</div>
+    <section className="entry-surface register-surface relative flex h-full flex-col" aria-label="ลงทะเบียนอุปกรณ์">
+      <div className="entry-card register-card relative flex min-h-0 flex-1 flex-col px-6 pt-[max(18px,env(safe-area-inset-top))] pb-[max(18px,env(safe-area-inset-bottom))]">
+        <div className="h-11">{onCancel && step === initial ? <button onClick={onCancel} aria-label="ยกเลิก" className="grid size-11 place-items-center rounded-full bg-glass"><ChevronLeft size={20} /></button> : back && <button onClick={() => { setErr(null); setStep(back); }} aria-label="ย้อนกลับ" className="grid size-11 place-items-center rounded-full bg-glass"><ChevronLeft size={20} /></button>}</div>
 
-      {step === "login" && (
-        <div className="flex flex-1 flex-col">
-          <div className="mt-6 text-[13px] text-ink-dim">ขั้นที่ 1 จาก 3</div>
-          <h1 className="mt-1 text-[28px] font-semibold leading-tight">ลงทะเบียน<br />พัดลมฟอกอากาศ</h1>
-          <p className="mt-3 text-[16px] text-ink-dim">{be.multi ? "เข้าสู่ระบบด้วยบัญชี LINE ของคุณ เพื่อผูกเครื่องกับบ้านนี้" : "ผูกเครื่องกับบัญชีนี้ด้วยรหัสบนสติกเกอร์"}</p>
-          <div className="mt-8 flex items-center gap-3 rounded-2xl border border-glass-line bg-glass p-3"><Avatar p={me} size={44} /><div><div className="text-[13px] text-ink-dim">เข้าสู่ระบบในชื่อ</div><div className="text-[17px] font-semibold">{me.name}</div></div></div>
-          <div className="flex-1" />
-          <button className={primary} onClick={() => setStep("code")}>ดำเนินการต่อ</button>
-          {be.multi && <button className="mt-2 min-h-12 w-full text-[15px] text-ink-dim" onClick={() => setStep("join")}>มีรหัสเชิญจากคนในบ้าน</button>}
-        </div>
-      )}
+        {step === "login" && (
+          <div className="flex flex-1 flex-col">
+            <div className="mt-6 text-[13px] text-ink-dim">ขั้นที่ 1 จาก 3</div>
+            <h1 className="mt-1 text-[28px] font-semibold leading-tight">ลงทะเบียน<br />พัดลมฟอกอากาศ</h1>
+            <p className="mt-3 text-[16px] text-ink-dim">{be.multi ? "เข้าสู่ระบบด้วยบัญชี LINE ของคุณ เพื่อผูกเครื่องกับบ้านนี้" : "ผูกเครื่องกับบัญชีนี้ด้วยรหัสบนสติกเกอร์"}</p>
+            <div className="mt-8 flex items-center gap-3 rounded-2xl border border-glass-line bg-glass p-3"><Avatar p={me} size={44} /><div><div className="text-[13px] text-ink-dim">เข้าสู่ระบบในชื่อ</div><div className="text-[17px] font-semibold">{me.name}</div></div></div>
+            <div className="register-spacer flex-1" />
+            <button className={primary} onClick={() => setStep("code")}>ดำเนินการต่อ</button>
+            {be.multi && <button className="mt-2 min-h-12 w-full text-[15px] text-ink-dim" onClick={() => setStep("join")}>มีรหัสเชิญจากคนในบ้าน</button>}
+          </div>
+        )}
 
-      {step === "code" && (
-        <div className="flex flex-1 flex-col">
-          <div className="mt-2 text-[13px] text-ink-dim">ขั้นที่ 2 จาก 3</div>
-          <h1 className="mt-1 text-[26px] font-semibold">รหัสบนตัวเครื่อง</h1>
-          {be.demoCode && <div role="radiogroup" aria-label="วิธีใส่รหัส" className="mt-4 flex rounded-full bg-black/25 p-1">
-            {([["scan", "สแกน QR", ScanLine], ["type", "พิมพ์รหัส", Keyboard]] as const).map(([id, l, I]) => (
-              <button key={id} role="radio" aria-checked={mode === id} onClick={() => setMode(id)} className={"flex min-h-11 flex-1 items-center justify-center gap-2 rounded-full text-[15px] " + (mode === id ? "bg-white font-semibold text-[#12222e]" : "text-ink-dim")}><I size={16} aria-hidden /> {l}</button>
-            ))}
-          </div>}
-          {mode === "scan" ? (
-            <div className="mt-5 flex flex-1 flex-col">
-              <div className="relative grid aspect-square place-items-center overflow-hidden rounded-3xl bg-black/50" aria-label="กล้องสแกน QR (จำลอง)">
-                <div className="absolute inset-8 rounded-2xl border-2 border-dashed border-white/60" />
-                <ScanLine size={44} className="text-white/70" aria-hidden />
+        {step === "code" && (
+          <div className="flex flex-1 flex-col">
+            <div className="mt-2 text-[13px] text-ink-dim">ขั้นที่ 2 จาก 3</div>
+            <h1 className="mt-1 text-[26px] font-semibold">รหัสบนตัวเครื่อง</h1>
+            {be.demoCode && <div role="radiogroup" aria-label="วิธีใส่รหัส" className="mt-4 flex rounded-full bg-black/25 p-1">
+              {([["scan", "สแกน QR", ScanLine], ["type", "พิมพ์รหัส", Keyboard]] as const).map(([id, l, I]) => (
+                <button key={id} role="radio" aria-checked={mode === id} onClick={() => setMode(id)} className={"flex min-h-11 flex-1 items-center justify-center gap-2 rounded-full text-[15px] " + (mode === id ? "bg-white font-semibold text-[#12222e]" : "text-ink-dim")}><I size={16} aria-hidden /> {l}</button>
+              ))}
+            </div>}
+            {mode === "scan" ? (
+              <div className="mt-5 flex flex-1 flex-col">
+                <div className="register-scanner relative grid aspect-square place-items-center overflow-hidden rounded-3xl bg-black/50" aria-label="กล้องสแกน QR (จำลอง)">
+                  <div className="absolute inset-8 rounded-2xl border-2 border-dashed border-white/60" />
+                  <ScanLine size={44} className="text-white/70" aria-hidden />
+                </div>
+                <p className="mt-3 text-center text-[14px] text-ink-dim">เล็งกล้องไปที่ QR ใต้เครื่องหรือบนกล่อง</p>
+                {err && <p role="alert" className="mt-2 text-center text-[14px] text-danger">{err}</p>}
+                <div className="register-spacer flex-1" />
+                <button className={primary} onClick={() => { setCode(be.demoCode!); setStep("name"); }}>จำลอง: สแกนสำเร็จ</button>
               </div>
-              <p className="mt-3 text-center text-[14px] text-ink-dim">เล็งกล้องไปที่ QR ใต้เครื่องหรือบนกล่อง</p>
-              {err && <p role="alert" className="mt-2 text-center text-[14px] text-danger">{err}</p>}
-              <div className="flex-1" />
-              <button className={primary} onClick={() => { setCode(be.demoCode!); setStep("name"); }}>จำลอง: สแกนสำเร็จ</button>
-            </div>
-          ) : (
-            <div className="mt-5 flex flex-1 flex-col">
-              <label htmlFor={uid + "code"} className="text-[14px] text-ink-dim">รหัส 8 ตัว เช่น AB12-CD34</label>
-              <input id={uid + "code"} className={field + " mt-1 text-center uppercase"} value={code} maxLength={9} autoCapitalize="characters" autoComplete="off" onChange={(e) => { setErr(null); setCode(e.target.value); }} />
-              {err && <p role="alert" className="mt-2 text-[14px] text-danger">{err}</p>}
-              <div className="flex-1" />
-              <button className={primary} disabled={!normalizeClaimCode(code)} onClick={() => setStep("name")}>ต่อไป</button>
-            </div>
-          )}
-        </div>
-      )}
+            ) : (
+              <div className="mt-5 flex flex-1 flex-col">
+                <label htmlFor={uid + "code"} className="text-[14px] text-ink-dim">รหัส 8 ตัว เช่น AB12-CD34</label>
+                <input id={uid + "code"} className={field + " mt-1 text-center uppercase"} value={code} maxLength={9} autoCapitalize="characters" autoComplete="off" onChange={(e) => { setErr(null); setCode(e.target.value); }} />
+                {err && <p role="alert" className="mt-2 text-[14px] text-danger">{err}</p>}
+                <div className="register-spacer flex-1" />
+                <button className={primary} disabled={!normalizeClaimCode(code)} onClick={() => setStep("name")}>ต่อไป</button>
+              </div>
+            )}
+          </div>
+        )}
 
-      {step === "name" && (
-        <div className="flex flex-1 flex-col">
-          <div className="mt-2 text-[13px] text-ink-dim">ขั้นที่ 3 จาก 3</div>
-          <h1 className="mt-1 text-[26px] font-semibold">เครื่องนี้อยู่ห้องไหน</h1>
-          {!be.multi && <p className="mt-2 text-[14px] text-ink-dim">ชื่อห้องยังบันทึกไม่ได้ ระบบจะใช้ชื่อเริ่มต้น</p>}
-          <label htmlFor={uid + "room"} className="mt-5 text-[14px] text-ink-dim">ชื่อห้อง</label>
-          <input id={uid + "room"} className={field + " mt-1"} value={room} maxLength={30} onChange={(e) => setRoom(e.target.value)} />
-          <div className="mt-3 flex flex-wrap gap-2">{["ห้องนั่งเล่น", "ห้องนอน", "ห้องทำงาน"].map((r) => <button key={r} onClick={() => setRoom(r)} className="min-h-11 rounded-full border border-glass-line px-4 text-[15px]">{r}</button>)}</div>
-          {err && <p role="alert" className="mt-3 text-[14px] text-danger">{err}</p>}
-          <div className="flex-1" />
-          <button className={primary} disabled={!room.trim() || busy} onClick={claim}>{busy ? "กำลังผูกเครื่อง…" : <span className="inline-flex items-center gap-2"><Check size={18} aria-hidden /> เสร็จสิ้น</span>}</button>
-        </div>
-      )}
+        {step === "name" && (
+          <div className="flex flex-1 flex-col">
+            <div className="mt-2 text-[13px] text-ink-dim">ขั้นที่ 3 จาก 3</div>
+            <h1 className="mt-1 text-[26px] font-semibold">เครื่องนี้อยู่ห้องไหน</h1>
+            {!be.multi && <p className="mt-2 text-[14px] text-ink-dim">ชื่อห้องยังบันทึกไม่ได้ ระบบจะใช้ชื่อเริ่มต้น</p>}
+            <label htmlFor={uid + "room"} className="mt-5 text-[14px] text-ink-dim">ชื่อห้อง</label>
+            <input id={uid + "room"} className={field + " mt-1"} value={room} maxLength={30} onChange={(e) => setRoom(e.target.value)} />
+            <div className="mt-3 flex flex-wrap gap-2">{["ห้องนั่งเล่น", "ห้องนอน", "ห้องทำงาน"].map((r) => <button key={r} onClick={() => setRoom(r)} className="min-h-11 rounded-full border border-glass-line px-4 text-[15px]">{r}</button>)}</div>
+            {err && <p role="alert" className="mt-3 text-[14px] text-danger">{err}</p>}
+            <div className="register-spacer flex-1" />
+            <button className={primary} disabled={!room.trim() || busy} onClick={claim}>{busy ? "กำลังผูกเครื่อง…" : <span className="inline-flex items-center gap-2"><Check size={18} aria-hidden /> เสร็จสิ้น</span>}</button>
+          </div>
+        )}
 
-      {step === "join" && (
-        <div className="flex flex-1 flex-col">
-          <h1 className="mt-6 text-[26px] font-semibold">เข้าร่วมบ้าน</h1>
-          <p className="mt-2 text-[15px] text-ink-dim">ขอรหัสเชิญ 6 ตัวจากเจ้าของเครื่อง (ในแอปที่หน้า สมาชิกในบ้าน)</p>
-          <label htmlFor={uid + "inv"} className="mt-5 text-[14px] text-ink-dim">รหัสเชิญ</label>
-          <input id={uid + "inv"} className={field + " mt-1 text-center uppercase"} value={invite} maxLength={10} autoCapitalize="characters" autoComplete="off" onChange={(e) => { setErr(null); setInvite(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6)); }} />
-          {err && <p role="alert" className="mt-2 text-[14px] text-danger">{err}</p>}
-          <div className="flex-1" />
-          <button className={primary} disabled={invite.length < 6 || busy} onClick={join}>{busy ? "กำลังเข้าร่วม…" : "เข้าร่วม"}</button>
-        </div>
-      )}
+        {step === "join" && (
+          <div className="flex flex-1 flex-col">
+            <h1 className="mt-6 text-[26px] font-semibold">เข้าร่วมบ้าน</h1>
+            <p className="mt-2 text-[15px] text-ink-dim">ขอรหัสเชิญ 6 ตัวจากเจ้าของเครื่อง (ในแอปที่หน้า สมาชิกในบ้าน)</p>
+            <label htmlFor={uid + "inv"} className="mt-5 text-[14px] text-ink-dim">รหัสเชิญ</label>
+            <input id={uid + "inv"} className={field + " mt-1 text-center uppercase"} value={invite} maxLength={10} autoCapitalize="characters" autoComplete="off" onChange={(e) => { setErr(null); setInvite(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6)); }} />
+            {err && <p role="alert" className="mt-2 text-[14px] text-danger">{err}</p>}
+            <div className="register-spacer flex-1" />
+            <button className={primary} disabled={invite.length < 6 || busy} onClick={join}>{busy ? "กำลังเข้าร่วม…" : "เข้าร่วม"}</button>
+          </div>
+        )}
+      </div>
     </section>
   );
 }

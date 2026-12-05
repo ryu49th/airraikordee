@@ -3,53 +3,83 @@ import { MotionConfig } from "framer-motion";
 import type { Backend, House } from "./lib/backend";
 import { useHouse } from "./lib/useHouse";
 import { Register } from "./screens/Register";
+import { useWideLayout, visiblePanel, type Panel } from "./lib/layout";
 import type { Route } from "./lib/route";
 import { Home } from "./screens/Home";
 import { Members } from "./screens/Members";
 import { SheetHost } from "./ui/Sheet";
 
 const Details = lazy(() => import("./screens/Details"));
-const shell = "grid h-full place-items-center px-8 text-center bg-[#13222f] text-ink-dim";
+const shell = "entry-surface grid h-full place-items-center px-8 text-center bg-[#13222f] text-ink-dim";
 
 function Notice({ title, text, action, onAction }: { title: string; text: string; action: string; onAction: () => void }) {
   return (
     <div className={shell} role="alert">
-      <div><h1 className="text-[22px] font-semibold text-ink">{title}</h1><p className="mt-2 text-[16px]">{text}</p>
+      <div className="entry-card"><h1 className="text-[22px] font-semibold text-ink">{title}</h1><p className="mt-2 text-[16px]">{text}</p>
         <button onClick={onAction} className="mt-6 min-h-12 rounded-full bg-white px-8 text-[16px] font-semibold text-[#12222e]">{action}</button></div>
     </div>
   );
 }
 
-export function AppRoot({ be, modal = true, start = null }: { be: Backend; modal?: boolean; start?: Route }) {
+export function AppRoot({ be, modal = true, phone = false, start = null }: { be: Backend; modal?: boolean; phone?: boolean; start?: Route }) {
   const [adding, setAdding] = useState(start === "add");
   const [houseId, setHouseId] = useState<string | null | undefined>(undefined);
   const [loadErr, setLoadErr] = useState(false);
   const [removed, setRemoved] = useState(false);
-  const [sheet, setSheet] = useState<null | "details" | "members">(null);
+  const [selection, setSelection] = useState<Panel | null>();
+  const wide = useWideLayout(phone);
+  const panel = visiblePanel(wide, selection);
   const [host, setHost] = useState<HTMLElement | null>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const openPanel = (next: Panel, trigger: HTMLButtonElement) => {
+    opener.current = trigger;
+    setSelection(next);
+  };
+  const closePanel = useCallback(() => {
+    setSelection(null);
+    requestAnimationFrame(() => {
+      const trigger = opener.current?.isConnected ? opener.current : host?.querySelector<HTMLButtonElement>("[data-details-trigger]");
+      trigger?.focus();
+    });
+  }, [host]);
+  useEffect(() => {
+    if (!wide || !panel || !host) return;
+    const onEscape = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented) closePanel();
+    };
+    window.addEventListener("keydown", onEscape);
+    return () => window.removeEventListener("keydown", onEscape);
+  }, [wide, panel, host, closePanel]);
   const leaving = useRef(false);   // our own leave also makes the listener say "denied": that is not "removed"
   const { house, error } = useHouse(be, houseId ?? null);
   const load = useCallback(() => { setLoadErr(false); setHouseId(undefined); be.houses().then((l) => setHouseId(l[0]?.id ?? null), () => setLoadErr(true)); }, [be]);
   useEffect(load, [load]);
-  useEffect(() => { if (error?.code === "denied" && !leaving.current) { setRemoved(true); setSheet(null); setHouseId(null); } }, [error]);
+  useEffect(() => { if (error?.code === "denied" && !leaving.current) { setRemoved(true); setSelection(undefined); setHouseId(null); } }, [error]);
   useEffect(() => { leaving.current = false; }, [houseId]);   // cleared only after the old listener is gone
   useEffect(() => { if (!house && houseId) { const t = setTimeout(() => setLoadErr(true), 12000); return () => clearTimeout(t); } }, [house, houseId]);
 
   return (
     <MotionConfig reducedMotion="user">
-      {loadErr || (error && error.code !== "denied") ? <Notice title="เชื่อมต่อไม่ได้" text="ตรวจอินเทอร์เน็ตแล้วลองใหม่อีกครั้ง" action="ลองใหม่" onAction={load} />
-        : houseId === undefined ? <div className={shell}>กำลังเปิด…</div>
-        : adding ? <Register be={be} initial={houseId ? "code" : "login"} onCancel={houseId ? () => setAdding(false) : undefined} onDone={(h: House) => { setAdding(false); setHouseId(h.id); }} />
-        : houseId === null ? (removed ? <Notice title="คุณไม่ได้อยู่ในบ้านนี้แล้ว" text="เจ้าของเชิญคุณออก ถ้าเป็นความผิดพลาด ขอรหัสเชิญใหม่จากเจ้าของ" action="ตกลง" onAction={() => setRemoved(false)} />
-            : <Register be={be} onDone={(h: House) => setHouseId(h.id)} />)
-        : !house ? <div className={shell}>กำลังโหลดข้อมูล…</div>
-        : (
-          <SheetHost.Provider value={{ el: host, modal }}><div ref={setHost} className="relative h-full overflow-hidden">
-            <Home be={be} house={house} paused={sheet !== null} onDetails={() => setSheet("details")} onMembers={() => setSheet("members")} />
-            {sheet === "details" && <Suspense fallback={null}><Details be={be} house={house} onClose={() => setSheet(null)} /></Suspense>}
-            {sheet === "members" && <Members be={be} house={house} onClose={() => setSheet(null)} onLeaving={(v) => { leaving.current = v; }} onLeft={() => { setSheet(null); setHouseId(null); }} />}
-          </div></SheetHost.Provider>
-        )}
+      <div className={wide ? "web-layout h-full" : "mx-auto h-full max-w-[480px]"}>
+        {loadErr || (error && error.code !== "denied") ? <Notice title="เชื่อมต่อไม่ได้" text="ตรวจอินเทอร์เน็ตแล้วลองใหม่อีกครั้ง" action="ลองใหม่" onAction={load} />
+          : houseId === undefined ? <div className={shell}>กำลังเปิด…</div>
+          : adding ? <Register be={be} initial={houseId ? "code" : "login"} onCancel={houseId ? () => setAdding(false) : undefined} onDone={(h: House) => { setAdding(false); setHouseId(h.id); }} />
+          : houseId === null ? (removed ? <Notice title="คุณไม่ได้อยู่ในบ้านนี้แล้ว" text="เจ้าของเชิญคุณออก ถ้าเป็นความผิดพลาด ขอรหัสเชิญใหม่จากเจ้าของ" action="ตกลง" onAction={() => setRemoved(false)} />
+              : <Register be={be} onDone={(h: House) => setHouseId(h.id)} />)
+          : !house ? <div className={shell}>กำลังโหลดข้อมูล…</div>
+          : (
+            <SheetHost.Provider value={{ el: host, modal, inline: wide, focusOnOpen: selection != null }}>
+              <div ref={setHost} className={wide ? "dashboard" : "relative h-full overflow-hidden"}
+                data-split={wide && panel !== null}>
+                <Home be={be} house={house} paused={!wide && panel !== null} panel={panel}
+                  onDetails={(trigger) => panel === "details" && wide ? closePanel() : openPanel("details", trigger)}
+                  onMembers={(trigger) => panel === "members" && wide ? closePanel() : openPanel("members", trigger)} />
+                {panel === "details" && <Suspense fallback={wide ? <div className="workspace-panel grid place-items-center" role="status">กำลังโหลด…</div> : null}><Details be={be} house={house} onClose={closePanel} /></Suspense>}
+                {panel === "members" && <Members be={be} house={house} onClose={closePanel} onLeaving={(v) => { leaving.current = v; }} onLeft={() => { setSelection(undefined); setHouseId(null); }} />}
+              </div>
+            </SheetHost.Provider>
+          )}
+      </div>
     </MotionConfig>
   );
 }

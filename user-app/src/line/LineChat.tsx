@@ -83,7 +83,7 @@ export function LineChat({ be, modal = true }: { be: Backend; modal?: boolean })
         <div className="absolute inset-x-0 bottom-0 top-8 z-30 flex flex-col overflow-hidden rounded-t-2xl bg-[#0b1118] shadow-2xl" role="dialog" aria-label="AirRaiKorDee">
           <div className="flex h-11 items-center justify-between bg-[#1f2630] px-3 text-white"><span className="text-[14px]">AirRaiKorDee</span>
             <button autoFocus onClick={() => setLiff(false)} aria-label="ปิดแอป" className="grid size-11 place-items-center"><X size={18} /></button></div>
-          <div className="min-h-0 flex-1"><AppRoot be={be} modal={modal} /></div>
+          <div className="min-h-0 flex-1"><AppRoot be={be} modal={modal} phone /></div>
         </div>
       )}
     </div>

@@ -5,7 +5,7 @@ import { LineChat } from "./line/LineChat";
 import { startLiff, type LiffState } from "./lib/liff";
 import { routeOf, type Route } from "./lib/route";
 import type { Backend } from "./lib/backend";
-import { duration, onOff, simChips, simState, toggleCooking, toggleOnline } from "./lib/sim";
+import { duration, onOff, simChips, simState, toggleCooking, toggleOnline, type SimState } from "./lib/sim";
 
 const q = new URLSearchParams(location.search);
 
@@ -19,11 +19,20 @@ function SimSwitch({ label, on, onClick, onText, offText }: { label: string; on:
   );
 }
 
+function SimControls({ world, sim, refresh }: { world: World; sim: SimState; refresh: () => void }) {
+  return (
+    <div className="flex flex-wrap gap-2">
+      <SimSwitch label="จำลอง: ทำอาหาร" on={sim.cooking} onClick={() => { toggleCooking(world); refresh(); }} />
+      <SimSwitch label="จำลอง: เครื่องหลุด" on={!sim.online} onText={sim.offlineFor !== null ? "ออฟไลน์ " + duration(sim.offlineFor) : undefined} offText="ออนไลน์" onClick={() => { toggleOnline(world); refresh(); }} />
+    </div>
+  );
+}
+
 function Phone({ children, label }: { children: React.ReactNode; label: string }) {
   return (
     <div className="shrink-0">
       <p className="mb-2 text-center text-[14px] text-ink-dim">{label}</p>
-      <div className="relative h-[760px] w-[384px] overflow-hidden rounded-[36px] border-[6px] border-[#2b3540] bg-black">{children}</div>
+      <div className="relative h-[760px] w-[min(384px,calc(100vw-2rem))] overflow-hidden rounded-[36px] border-[6px] border-[#2b3540] bg-black">{children}</div>
     </div>
   );
 }
@@ -32,20 +41,23 @@ function Entry({ be, route }: { be: Backend; route: Route }) {
   const [liff, setLiff] = useState<LiffState | null>(null);
   useEffect(() => { void startLiff(import.meta.env.VITE_LIFF_ID).then(setLiff); }, []);
   return (
-    <div className="mx-auto flex h-full max-w-[480px] flex-col">
+    <div className="flex h-full flex-col">
       {liff && liff !== "line" && <p role="status" className="bg-[#e8d36a] px-3 py-1 text-center text-[13px] text-[#2a2200]">{liff === "failed" ? "เปิด LINE ไม่สำเร็จ กำลังแสดงข้อมูลตัวอย่าง" : "ไม่ได้เปิดใน LINE กำลังแสดงข้อมูลตัวอย่าง"}</p>}
-      <div className="min-h-0 flex-1"><AppRoot be={be} start={route} /></div>
+      <div className="min-h-0 flex-1"><AppRoot be={be} start={route} phone={liff === "line"} /></div>
     </div>
   );
 }
 
 export default function App() {
   const world = useMemo(() => {
-    const w = new World();
+    const w = new World({ tickMs: 0 });
     if (q.get("seed") === "home") w.createHouse("p-mai", DEMO_CODE, "ห้องนั่งเล่น");
     return w;
   }, []);
-  useEffect(() => () => world.stop(), [world]);
+  useEffect(() => {
+    const timer = setInterval(() => world.tick(), 2000);
+    return () => clearInterval(timer);
+  }, [world]);
   const mai = useMemo(() => mockBackend(world, "p-mai"), [world]);
   const mom = useMemo(() => mockBackend(world, "p-mom"), [world]);
   const [who, setWho] = useState<"p-mai" | "p-mom">("p-mai");
@@ -53,11 +65,17 @@ export default function App() {
   const route = routeOf(location);
   const [, setTick] = useState(0);
   useEffect(() => { const t = setInterval(() => setTick((n) => n + 1), 1000); return () => clearInterval(t); }, []);
+  const refreshSim = () => setTick((n) => n + 1);
   const sim = simState(world);
   const chips = simChips(sim);
 
   if (route) return <Entry be={mai} route={route} />;
-  if (view === "app") return <div className="mx-auto h-full max-w-[480px]"><AppRoot be={mai} /></div>;
+  if (view === "app") return (
+    <div className="flex h-full flex-col">
+      {q.get("sim") === "1" && <div className="browser-sim mx-auto flex w-full max-w-[110rem] px-4 pt-3"><SimControls world={world} sim={sim} refresh={refreshSim} /></div>}
+      <div className="min-h-0 flex-1"><AppRoot be={mai} /></div>
+    </div>
+  );
   if (view === "line") return <div className="mx-auto h-full max-w-[480px]"><LineChat be={mai} /></div>;
 
   const wide = typeof matchMedia === "function" && matchMedia("(min-width: 900px)").matches;
@@ -65,10 +83,7 @@ export default function App() {
     <main className="min-h-full bg-[#0b1118] px-4 py-6">
       <header className="mx-auto mb-5 flex max-w-[860px] flex-wrap items-center justify-between gap-3">
         <div><h1 className="text-[20px] font-semibold">AirRaiKorDee · โหมดจำลอง</h1><p className="text-[14px] text-ink-dim">คนสองคนในบ้านเดียว เปลี่ยนค่าฝั่งหนึ่ง อีกฝั่งเห็นสด</p></div>
-        <div className="flex flex-wrap gap-2">
-          <SimSwitch label="จำลอง: ทำอาหาร" on={sim.cooking} onClick={() => toggleCooking(world)} />
-          <SimSwitch label="จำลอง: เครื่องหลุด" on={!sim.online} onText={sim.offlineFor !== null ? "ออฟไลน์ " + duration(sim.offlineFor) : undefined} offText="ออนไลน์" onClick={() => toggleOnline(world)} />
-        </div>
+        <SimControls world={world} sim={sim} refresh={refreshSim} />
       </header>
       {chips.length > 0 && <div role="status" className="mx-auto mb-3 flex max-w-[860px] flex-wrap gap-2">{chips.map((c) => <span key={c} className="rounded-full bg-[#e8d36a] px-3 py-1 text-[14px] font-semibold text-[#2a2200]">{c}</span>)}</div>}
       {!wide && (

@@ -11,7 +11,11 @@ import { LINK_ALPHABET } from "../lib/logic.js";
 import { routeOf } from "../lib/route";
 
 const SDK = "https://static.line-scdn.net/liff/edge/2/sdk.js";
-const page = "mx-auto flex h-full max-w-[480px] flex-col justify-center gap-3 bg-[#13222f] px-6 text-ink";
+const page = "entry-card mx-auto flex h-full w-full flex-col justify-center gap-3 px-6 text-ink";
+
+function SignInFrame({ phone, children }: { phone: boolean; children: React.ReactNode }) {
+  return <div className={phone ? "mx-auto h-full max-w-[480px]" : "web-layout h-full"}><div className="entry-surface h-full bg-[#13222f]">{children}</div></div>;
+}
 const field = "min-h-12 w-full rounded-xl border border-glass-line bg-black/25 px-4 text-[16px]";
 
 function loadLiff(): Promise<LiffSdk> {
@@ -68,10 +72,11 @@ export default function RealApp() {
     return () => off();
   }, []);
 
-  if (state.step === "ready") return <div className="mx-auto h-full max-w-[480px]"><AppRoot be={state.be} start={route} /></div>;
-  if (state.step === "loading") return <div className={page + " items-center"}>กำลังเปิด…</div>;
+  const phone = liff?.isInClient() ?? false;
+  if (state.step === "ready") return <AppRoot be={state.be} start={route} phone={phone} />;
+  if (state.step === "loading") return <SignInFrame phone={phone}><div className={page + " items-center"}>กำลังเปิด…</div></SignInFrame>;
   if (state.step === "error") {
-    return <div className={page + " items-center text-center"} role="alert"><p>{state.text}</p><button onClick={() => location.reload()} className="min-h-12 rounded-full bg-white px-8 font-semibold text-[#12222e]">ลองใหม่</button></div>;
+    return <SignInFrame phone={phone}><div className={page + " items-center text-center"} role="alert"><p>{state.text}</p><button onClick={() => location.reload()} className="min-h-12 rounded-full bg-white px-8 font-semibold text-[#12222e]">ลองใหม่</button></div></SignInFrame>;
   }
   const viaLine = async () => {
     try {
@@ -80,14 +85,16 @@ export default function RealApp() {
     } catch { setErr("เข้าด้วย LINE ไม่สำเร็จ ลองใหม่อีกครั้ง"); }
   };
   return (
-    <form className={page} onSubmit={(e) => { e.preventDefault(); setErr(null); signInWithEmailAndPassword(getAuth(), email.trim(), pw).catch(() => setErr("อีเมลหรือรหัสผ่านไม่ถูกต้อง")); }}>
-      <h1 className="text-[26px] font-semibold">AirRaiKorDee</h1>
-      {liff && <button type="button" onClick={viaLine} className="min-h-12 rounded-full bg-[#06c755] text-[16px] font-semibold text-[#06210f]">เข้าสู่ระบบด้วย LINE</button>}
-      <p className="text-[14px] text-ink-dim">หรือใช้อีเมลที่สมัครไว้</p>
-      <input className={field} type="email" autoComplete="username" aria-label="อีเมล" placeholder="อีเมล" value={email} onChange={(e) => setEmail(e.target.value)} />
-      <input className={field} type="password" autoComplete="current-password" aria-label="รหัสผ่าน" placeholder="รหัสผ่าน" value={pw} onChange={(e) => setPw(e.target.value)} />
-      {err && <p role="alert" className="text-[14px] text-danger">{err}</p>}
-      <button className="min-h-12 rounded-full bg-white text-[16px] font-semibold text-[#12222e]">เข้าสู่ระบบ</button>
-    </form>
+    <SignInFrame phone={phone}>
+      <form className={page} onSubmit={(e) => { e.preventDefault(); setErr(null); signInWithEmailAndPassword(getAuth(), email.trim(), pw).catch(() => setErr("อีเมลหรือรหัสผ่านไม่ถูกต้อง")); }}>
+        <h1 className="text-[26px] font-semibold">พัดลมฟอกอากาศ</h1>
+        {liff && <button type="button" onClick={viaLine} className="min-h-12 rounded-full bg-[#06c755] text-[16px] font-semibold text-[#06210f]">เข้าสู่ระบบด้วย LINE</button>}
+        <p className="text-[14px] text-ink-dim">หรือใช้อีเมลที่สมัครไว้</p>
+        <input className={field} type="email" autoComplete="username" aria-label="อีเมล" placeholder="อีเมล" value={email} onChange={(e) => setEmail(e.target.value)} />
+        <input className={field} type="password" autoComplete="current-password" aria-label="รหัสผ่าน" placeholder="รหัสผ่าน" value={pw} onChange={(e) => setPw(e.target.value)} />
+        {err && <p role="alert" className="text-[14px] text-danger">{err}</p>}
+        <button className="min-h-12 rounded-full bg-white text-[16px] font-semibold text-[#12222e]">เข้าสู่ระบบ</button>
+      </form>
+    </SignInFrame>
   );
 }
