@@ -76,7 +76,7 @@ DEFAULTS = {
     "llm_fan_valid_s": 90,       # advice older than this is ignored (Gemini down, Wi-Fi lost) -> fan_table
     "llm_fan_max_below": 20,     # the LLM may go at most this many points under the fan_table value
 }
-PAN_LIMIT = 178.0                # firmware soft limit; the switch is the hard stop at 180
+PAN_LIMIT = 110.0                # head range -110..+110 (same as the Node 1 firmware PAN_LIMIT)
 TILT_LIMIT = 30.0
 
 TITLES = {

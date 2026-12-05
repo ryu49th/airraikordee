@@ -38,6 +38,7 @@ ADVICE_TH = {
 DEFAULTS = {
     "spike_ugm3": 15, "spike_window_s": 300, "humidity_rise_pct": 5, "slow_rise_ugm3": 10,
     "slow_window_s": 1800, "outdoor_ratio": 0.8, "min_pm": 25, "check_every_s": 300, "history_s": 1800,
+    "pm_warmup_s": 30, "pm_gap_s": 10,
     "outdoor_pm_url": "", "outdoor_pm_key": "pm25", "outdoor_every_s": 900,
 }
 
@@ -143,6 +144,8 @@ class CauseRules(object):
         self._lock = threading.Lock()
         self._in_spike = False
         self._last_check = -1e12
+        self._pm_last = None          # time of the last PM reading
+        self._pm_since = None         # when PM came back after a gap (boot, rewiring, Node 1 reflash)
 
     def start(self):
         self.mqtt.subscribe(TOPIC_NODE1_TELEMETRY, self.on_telemetry)
@@ -168,6 +171,13 @@ class CauseRules(object):
         if not isinstance(pm, (int, float)):
             return
         now = self._ts(msg)
+        # The PMS5003 reads low for ~30 s after its fan starts (datasheet: stable after 30 s). Those readings would
+        # make the normal room level look like a +20 "spike" and start a survey at every boot: skip them.
+        if self._pm_last is None or now - self._pm_last > self.cfg["pm_gap_s"]:
+            self._pm_since = now
+        self._pm_last = now
+        if now - self._pm_since < self.cfg["pm_warmup_s"]:
+            return
         with self._lock:
             self._push(self._pm, now, pm)
             f = features(list(self._pm), list(self._rh), now, self.cfg)

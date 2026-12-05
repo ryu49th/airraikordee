@@ -105,7 +105,7 @@ vision:
   threshold: 0.5
   person_height_m: 1.7              # for the distance estimate
   snapshot_keep: 200
-  survey_every_s: 1800              # also on a dust spike and on {"cmd":"survey"}
+  survey_every_s: 7200              # every 2 h; also on a dust spike and on {"cmd":"survey"}
   survey_step_timeout_s: 20         # 180° takes ~15 s
   survey_settle_s: 1.0
 

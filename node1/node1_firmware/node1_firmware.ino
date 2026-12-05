@@ -69,6 +69,8 @@
 // (the head stops again 2 s after your last line - that is the watchdog working)
 #include <ArduinoJson.h>
 #include <ESP32Servo.h>
+#include <OneWire.h>
+#include <DallasTemperature.h>
 
 #define ENABLE_WAKE 1              // 1 = wake-word model on core 0 (I2S pins 16/17/18)
 
@@ -83,7 +85,7 @@ const int STEP_PINS[4] = {7, 5, 4, 6};   // IN1..IN4 (IN2/IN3 swapped to match t
 const int PIN_STOP = 3;            // button to GND
 const int PIN_SERVO = 8;
 const int PMS_RX = 9, PMS_TX = 46; // PMS TX -> 9
-const int PIN_NTC = 10;            // 3V3 - 10k - pin - NTC - GND
+const int PIN_BATT_DS = 10;         // battery DS18B20 DATA, 4.7k to 3V3 (replaced the NTC, 5 Dec 2026)
 const int FAN_PWM = 11, FAN_TACH = 12, PIN_RELAY = 13;
 const int MIC_SCK = 16, MIC_WS = 17, MIC_SD = 18;   // INMP441, L/R -> GND
 
@@ -91,13 +93,19 @@ const int MIC_SCK = 16, MIC_WS = 17, MIC_SD = 18;   // INMP441, L/R -> GND
 const char *NODE_ID = "node1";
 const bool RELAY_ACTIVE_HIGH = true;
 const float STEPS_PER_HEAD_DEG = 2037.8864f * (89.0f / 12.0f) / 360.0f;   // ~42 full steps per head degree
-const float PAN_LIMIT = 180;        // no limit switch yet: at most half a turn each way from front
+const float PAN_LIMIT = 110;        // head range -110..+110 from front (5 Dec 2026); no limit switch yet
 const float TILT_LIMIT = 20;        // louver travel: servo 90..130 deg
 const int STEP_PERIOD_MS = 4;      // 250 steps/s ~ 6 deg/s at the head (2 ms stalled: lost steps)
 const uint32_t WATCHDOG_MS = 2000;
 const uint32_t TELEMETRY_MS = 1000;
 const uint32_t DEBOUNCE_MS = 30;
-const float NTC_SERIES = 10000, NTC_R0 = 10000, NTC_BETA = 3950;
+OneWire battWire(PIN_BATT_DS);
+DallasTemperature battDs(&battWire);
+int battDsCount = 0;                // DS18B20s found at boot (want 1)
+bool battDsRequested = false;
+float battLastGood = NAN;           // last valid reading, held through a few failed reads
+int battMisses = 0;
+const int BATT_MAX_MISSES = 3;      // ~5 % of 1-Wire reads fail (timing); more in a row = really gone -> null
 
 // wake word (same values as wakeword.ino)
 const int WAKE_SHIFT = 12;              // MUST match the value used when recording the training clips
@@ -270,6 +278,7 @@ void sendDiag() {
   doc["type"] = "diag";              // routed to ab/node1/event by the bridge; no consumer acts on "diag"
   doc["heap_free"] = ESP.getFreeHeap();
   doc["heap_min"] = ESP.getMinFreeHeap();
+  doc["batt_ds_count"] = battDsCount;
   doc["psram_free"] = ESP.getFreePsram();
   JsonArray t = doc["tasks"].to<JsonArray>();
   addTaskDiag(t, "stop", hStop, STK_STOP);
@@ -508,11 +517,29 @@ void sensorTask(void *) {
   }
 }
 
-float readNtcC() {
-  int mv = analogReadMilliVolts(PIN_NTC);
-  if (mv > 3200 || mv < 50) return NAN;          // not connected / shorted
-  float r = NTC_SERIES * mv / (3300.0f - mv);
-  return 1.0f / (logf(r / NTC_R0) / NTC_BETA + 1.0f / 298.15f) - 273.15f;
+// ---------- battery temperature (DS18B20 on PIN_BATT_DS) ----------
+void startBattDs() {                             // setup() only, before telemetryTask starts
+  pinMode(PIN_BATT_DS, INPUT_PULLUP);            // helps a short wire if the 4.7k is missing
+  battDs.begin();
+  battDsCount = battDs.getDeviceCount();
+  battDs.setResolution(11);                      // 0.125 C, 375 ms conversion
+  battDs.setWaitForConversion(false);            // never block the telemetry task
+}
+
+// Called once a second by telemetryTask: read the conversion started last time, start the next one.
+// No answer -> NAN -> batt_temp_c null -> the Jetson does not allow charging (safety rule 4.3).
+float readBattC() {
+  float t = NAN;
+  if (battDsRequested) {
+    float c = battDs.getTempCByIndex(0);
+    // -127 = no answer (wire loose); 85.0 = power-on value before any conversion: neither is a reading
+    if (c > -55 && c < 125 && c != 85.0f) t = c;
+  }
+  if (!isnan(t)) { battLastGood = t; battMisses = 0; }
+  else if (++battMisses <= BATT_MAX_MISSES) t = battLastGood;   // NAN until the first good read
+  battDs.requestTemperatures();
+  battDsRequested = true;
+  return t;
 }
 
 // Telemetry every TELEMETRY_MS, on an absolute schedule (vTaskDelayUntil: no drift from the send time).
@@ -539,7 +566,7 @@ void telemetryTask(void *) {
     doc["pan_deg"] = round(panDeg() * 10) / 10.0;
     doc["tilt_deg"] = tiltDeg;
     doc["button"] = (bool)buttonDown;
-    float t = readNtcC();
+    float t = readBattC();
     if (!isnan(t)) doc["batt_temp_c"] = round(t * 10) / 10.0;
     else doc["batt_temp_c"] = nullptr;
     sendWithHeader(doc);
@@ -788,6 +815,7 @@ void setup() {
   lastRxMs = millis();
 
   // Control on core 1. actuatorTask first so the queue has a reader before anyone writes to it.
+  startBattDs();                                 // before telemetryTask reads it
   xTaskCreatePinnedToCore(actuatorTask, "actuator", STK_ACT, nullptr, PRIO_ACT, &hAct, 1);
   xTaskCreatePinnedToCore(motorTask, "motor", STK_MOTOR, nullptr, PRIO_MOTOR, &hMotor, 1);
   xTaskCreatePinnedToCore(stopTask, "stop", STK_STOP, nullptr, PRIO_STOP, &hStop, 1);

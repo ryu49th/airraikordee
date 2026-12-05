@@ -30,11 +30,12 @@ TOPIC_VISION_SNAPSHOT = "ab/gw/vision/snapshot"
 TOPIC_VISION_SURVEY = "ab/gw/vision/survey"
 TOPIC_CAUSE_REQUEST = "ab/gw/cause/request"
 PERSON_CLASS = 1  # "person" in ssd_coco_labels.txt
-SURVEY_ANGLES = (-135, -90, -45, 0, 45, 90, 135, 178)  # one sweep, inside the ±178° soft limit
+SURVEY_ANGLES = (-110, -75, -40, 0, 40, 75, 110)  # one sweep, inside the ±110° pan range (5 Dec 2026)
 DEFAULTS = {
     "device": "/dev/video0", "width": 640, "height": 480, "fps": 10, "hfov_deg": 60, "vfov_deg": 45,
     "publish_hz": 5, "model": "ssd-mobilenet-v2", "threshold": 0.5, "person_height_m": 1.7,
     "snapshot_keep": 200, "survey_every_s": 1800, "survey_step_timeout_s": 20, "survey_settle_s": 1.0,
+    "survey_arrive_tol_deg": 3, "survey_move_timeout_s": 45,
     "camera_retry_s": 5,
 }
 
@@ -285,7 +286,22 @@ class Vision(object):
         return True
 
     def _turn(self, pan_deg):
-        """survey_step to Node 1 (through uart_bridge); wait for its ACK, i.e. the head reached the angle."""
+        """survey_step to Node 1 (through uart_bridge), wait for its ACK, then until the head is there.
+
+        Node 1 ACKs a command as soon as it reads it, before the stepper moves (~2 rpm: 45° ≈ 4 s), so the ACK
+        alone does not mean "arrived". Arrival = telemetry pan_deg (real step count) within survey_arrive_tol_deg.
+        """
+        if not self._send_turn(pan_deg):
+            return False
+        deadline = time.time() + float(self.c["survey_move_timeout_s"])
+        while abs(self._pan_deg - pan_deg) > float(self.c["survey_arrive_tol_deg"]):
+            if time.time() > deadline or self._stop.is_set():
+                log.warning("survey: head at %.1f, not %.1f", self._pan_deg, pan_deg)
+                return False
+            time.sleep(0.2)
+        return True
+
+    def _send_turn(self, pan_deg):
         seq = self._seq.next()
         acked = threading.Event()
         self._acks[seq] = acked
@@ -305,7 +321,7 @@ class Vision(object):
                 if self._stop.is_set():
                     break
                 if not self._turn(angle):
-                    log.warning("survey: no ack for pan %d", angle)
+                    log.warning("survey: pan %d not reached, photo anyway", angle)
                 self.sleep(self.c["survey_settle_s"])
                 snap = self.snapshot("survey%+d" % angle)
                 if snap:
