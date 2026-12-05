@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { MotionConfig } from "framer-motion";
 import type { Backend } from "./lib/backend";
 import { ALREADY_HAS_DEVICE, BackendError, type LeaveChoice } from "./lib/backend";
@@ -13,8 +13,8 @@ import { Members } from "./screens/Members";
 import { SignOutButton } from "./ui/SignOutButton";
 import { createSheetDrag } from "./lib/swipe";
 import { SheetHost } from "./ui/Sheet";
+import { DetailsSheet, preloadDetails } from "./screens/DetailsSheet";
 
-const Details = lazy(() => import("./screens/Details"));
 const shell = "entry-surface grid h-full place-items-center px-8 text-center bg-[#13222f] text-ink-dim";
 
 function Notice({ title, text, action, onAction, signOut }: { signOut?: () => Promise<void>; title: string; text: string; action: string; onAction: () => void }) {
@@ -76,6 +76,17 @@ export function AppRoot({ be, modal = true, phone = false, start = null }: { be:
   useEffect(() => { leaving.current = false; }, [houseId]);   // cleared only after the old listener is gone
   useEffect(() => { if (!house && houseId) { const t = setTimeout(() => setLoadErr(true), 12000); return () => clearTimeout(t); } }, [house, houseId]);
 
+  const ready = !!house;
+  useEffect(() => {
+    if (!ready) return;
+    if (!window.requestIdleCallback) {
+      const t = setTimeout(preloadDetails, 500);
+      return () => clearTimeout(t);
+    }
+    const idle = window.requestIdleCallback(preloadDetails, { timeout: 2000 });
+    return () => window.cancelIdleCallback(idle);
+  }, [ready]);
+
   const detach = async (choice: LeaveChoice) => {
     if (!houseId) return;
     leaving.current = true;
@@ -115,7 +126,7 @@ export function AppRoot({ be, modal = true, phone = false, start = null }: { be:
                 <Home be={be} house={house} paused={!wide && panel !== null} panel={panel}
                   onDetails={(trigger) => panel === "details" && wide ? closePanel() : openPanel("details", trigger)}
                   onMembers={(trigger) => panel === "members" && wide ? closePanel() : openPanel("members", trigger)} />
-                {panel === "details" && <Suspense fallback={wide ? <div className="workspace-panel grid place-items-center" role="status">กำลังโหลด…</div> : null}><Details be={be} house={house} onClose={closePanel} onDetach={detach} /></Suspense>}
+                {panel === "details" && <DetailsSheet be={be} house={house} onClose={closePanel} onDetach={detach} />}
                 {panel === "members" && <Members be={be} house={house} onClose={closePanel} onDetach={detach} />}
               </div>
             </SheetHost.Provider>

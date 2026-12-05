@@ -7,6 +7,7 @@ import type { Backend, FanMode, House } from "../lib/backend";
 import type { Panel } from "../lib/layout";
 import { useNow } from "../lib/useHouse";
 import { SheetHost } from "../ui/Sheet";
+import { preloadDetails } from "./DetailsSheet";
 import { Ring } from "../ui/Ring";
 import { Airflow } from "../ui/Airflow";
 import { Avatar, Seg, Card, timeAgo } from "../ui/kit";
@@ -82,7 +83,7 @@ export function Home({ be, house, paused, panel, onDetails, onMembers }: {
         </div>
       )}
 
-      <div className="live-reading relative mt-3 min-h-0 flex-1 overflow-hidden">
+      <div className="live-reading relative min-h-0 flex-1 overflow-hidden pt-7">
         <Ring value={house.reading.pm25} color={band.color} dim={!online} size={ringSize} />
         <h2 className="mt-3 text-center text-[24px] font-semibold">{online ? band.word : "ไม่มีสัญญาณ"}</h2>
         {hint && <p className="mx-8 mt-1 text-center text-[16px] text-ink-dim">{hint}</p>}
@@ -119,7 +120,7 @@ export function Home({ be, house, paused, panel, onDetails, onMembers }: {
         </Card>
       </div>
 
-      <button data-details-trigger {...swipe} onClick={(e) => onDetails(e.currentTarget)} aria-expanded={panel === "details"} className="panel-trigger live-details relative mx-auto mt-2 flex min-h-12 touch-none items-center gap-1 px-6 pb-[max(10px,env(safe-area-inset-bottom))] text-[15px] text-ink-dim max-[743px]:w-full max-[743px]:justify-center max-[743px]:pt-3">
+      <button data-details-trigger {...swipe} onPointerDown={(e) => { preloadDetails(); swipe.onPointerDown(e); }} onClick={(e) => onDetails(e.currentTarget)} aria-expanded={panel === "details"} className="panel-trigger live-details relative mx-auto mt-2 flex min-h-12 touch-none items-center gap-1 px-6 pb-[max(10px,env(safe-area-inset-bottom))] text-[15px] text-ink-dim max-[743px]:w-full max-[743px]:justify-center max-[743px]:pt-3">
         <ChevronUp className="live-chevron-up" size={18} aria-hidden /><ChevronRight className="live-chevron-right hidden" size={18} aria-hidden /> รายละเอียด
       </button>
     </section>
