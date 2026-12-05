@@ -3,6 +3,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { BackendError, type House, type LeaveChoice } from "../lib/backend";
 import { SheetHost } from "../ui/Sheet";
 import { detachChoice } from "../lib/detachDevice";
+import { ErrorNote } from "../ui/ErrorNote";
 
 export type Detach = (choice: LeaveChoice) => Promise<void>;
 
@@ -87,7 +88,7 @@ export function DetachDevice({ house, uid, onDetach, label }: { house: House; ui
               </label>}
             </div>
           )}
-          {error && <p role="alert" className="text-[14px] text-danger">{error}</p>}
+          {error && <ErrorNote text={error} />}
           <div className="flex flex-wrap gap-2">
             <Dialog.Close asChild><button disabled={busy} className={button + " flex-1"}>ยกเลิก</button></Dialog.Close>
             <button disabled={busy || !choice} onClick={confirm} className={button + " flex-1 border-danger text-danger"}>{busy ? "กำลังถอดเครื่อง…" : shared && selected !== "leave" ? `ยืนยัน${labels[selected]}` : labels.leave}</button>
