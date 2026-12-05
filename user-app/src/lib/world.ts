@@ -68,7 +68,7 @@ export class World {
     const now = this.now();
     const device: Device = {
       id: claim.deviceId, room: room || "ห้องนั่งเล่น", online: true, lastSeenTs: now,
-      fanMode: "auto", fanPct: 25, nightEnabled: true, nightStart: "22:00", nightEnd: "06:00", nightFanMax: 40,
+      fanMode: "auto", fanPct: 25, nightEnabled: true, nightStart: "22:00", nightEnd: "06:00", nightFanMax: 35,
       pmAlert: 35, filterPct: 82, filterClogging: false, fault: null,
       node: { ramPct: 41, diskPct: 38 },
       charger: { mode: "พร้อมชาร์จ", batteryPct: 74, fault: null },

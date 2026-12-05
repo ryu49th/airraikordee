@@ -205,12 +205,12 @@ function Settings({ be, house }: { be: Backend; house: House }) {
       </Card>
       <Card>
         <div className="flex min-h-11 items-center justify-between">
-          <label htmlFor={uid + "night"} className="text-[16px] font-semibold">โหมดกลางคืน</label>
+          <label htmlFor={uid + "night"} className="text-[16px] font-semibold">โหมดกลางคืน (ลดเสียงและพัดลม {d.nightStart}-{d.nightEnd})</label>
           <Switch.Root id={uid + "night"} checked={d.nightEnabled} onCheckedChange={(v) => save(be.setNight(house.id, { enabled: v }))} className="relative h-11 w-[76px] rounded-full bg-white/20 data-[state=checked]:bg-[#5fd4a0]">
             <Switch.Thumb className="block size-9 translate-x-1 rounded-full bg-white transition-transform data-[state=checked]:translate-x-[36px]" />
           </Switch.Root>
         </div>
-        <p className="text-[14px] text-ink-dim">ช่วง {d.nightStart}–{d.nightEnd} น.</p>
+        <p className="text-[14px] text-ink-dim">ช่วงนี้พัดลมไม่เกิน {d.nightFanMax}% เครื่องไม่พูดตอบ หัวยังหันตามคน · ตั้งเวลาได้ด้านล่าง</p>
         <div className="mt-3 grid grid-cols-2 gap-3">
           <label className="text-[13px] text-ink-dim">เริ่ม<select className={field} value={d.nightStart} onChange={(e) => save(be.setNight(house.id, { start: e.target.value }))}>{SLOTS.map((t) => <option key={t} value={t}>{t} น.</option>)}</select></label>
           <label className="text-[13px] text-ink-dim">สิ้นสุด<select className={field} value={d.nightEnd} onChange={(e) => save(be.setNight(house.id, { end: e.target.value }))}>{SLOTS.map((t) => <option key={t} value={t}>{t} น.</option>)}</select></label>

@@ -85,7 +85,7 @@ export class FirebaseBackend implements Backend {
       id, room: d.meta?.room ?? "ห้องนั่งเล่น", online, lastSeenTs: last,
       fanMode: fanModeOf(cfg, st), fanPct: num(n1?.fan_pct),
       nightEnabled: cfg?.night_enabled !== false, nightStart: cfg?.night_start ?? "22:00", nightEnd: cfg?.night_end ?? "06:00",
-      nightFanMax: num(cfg?.night_fan_max_pct) ?? 40, pmAlert: num(cfg?.pm_alert) ?? 35,
+      nightFanMax: num(cfg?.night_fan_max_pct) ?? 35, pmAlert: num(cfg?.pm_alert) ?? 35,
       filterPct: filterHours == null ? null : Math.max(0, Math.round(100 - (filterHours / 2000) * 100)),   // 2,000 h is a placeholder life, to confirm with Lee
       filterClogging: ratio != null && ratio < 0.7, fault: null,
       node: { ramPct: num(health?.ram_pct), diskPct: num(health?.disk_pct) },
