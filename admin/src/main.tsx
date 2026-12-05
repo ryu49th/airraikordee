@@ -9,7 +9,7 @@ import { createRoot } from 'react-dom/client'
 import { App } from './App'
 import { connect, explain } from './backend'
 import { demoBackend } from './demo'
-import { cleanName, lockedFor, lockMs, sessionMs, staleAfter, teamNames } from './logic'
+import { cleanName, lockedFor, lockMs, sessionMs, staleAfter } from './logic'
 import type { Mutation, MutationResult, Snapshot } from './types'
 import './styles.css'
 
@@ -65,16 +65,12 @@ function SignIn({ store }: { store: Connection }) {
 
 const whoKey = 'airraikordee-admin-who'
 function Who({ done }: { done: (name: string) => void }) {
-  const [choice, setChoice] = useState('')
-  const [other, setOther] = useState('')
-  const name = cleanName(choice === '' ? other : choice)
+  const [typed, setTyped] = useState('')
+  const name = cleanName(typed)
   return <Gate title="ใครกำลังใช้">
-    <p className="muted">ชื่อนี้จะถูกบันทึกไว้กับทุกการกระทำในรอบนี้</p>
+    <p className="muted">บัญชีนี้ใช้ร่วมกัน ชื่อจะถูกบันทึกไว้กับทุกการกระทำในรอบนี้</p>
     <form className="gate-form" onSubmit={(event) => { event.preventDefault(); if (name) done(name) }}>
-      <div className="chips" role="group" aria-label="เลือกชื่อ">
-        {teamNames.map((item) => <button type="button" key={item} className="secondary" aria-pressed={choice === item} onClick={() => setChoice(item)}>{item}</button>)}
-      </div>
-      <label>หรือพิมพ์ชื่อ<input value={other} maxLength={40} onChange={(event) => { setOther(event.target.value); setChoice('') }} /></label>
+      <label>ชื่อของคุณ<input value={typed} maxLength={40} required onChange={(event) => setTyped(event.target.value)} /></label>
       <button className="primary" disabled={!name}>เริ่มใช้งาน</button>
     </form>
   </Gate>
@@ -135,13 +131,12 @@ function Workspace({ store, scope, demo, logout, startedAt }: { store: Store; sc
   }, [refresh])
 
   async function mutate(input: Mutation) {
-    const result = await store.mutate({ ...input, by })
+    const result = await store.mutate(by ? { ...input, by } : input)
     if (input.action === 'toggleBudget') await refresh()
     else void refresh()
     return result
   }
 
-  if (!by) return <Who done={(name) => { sessionStorage.setItem(whoKey, name); setBy(name) }} />
   if (!snapshot || denied) return <Gate title={denied ? 'เข้าถึงไม่ได้' : 'ระบบจัดการเครื่อง'}>
     <p role={error ? 'alert' : 'status'} className={error ? 'error' : 'muted'}>{offline ? 'ออฟไลน์' : error || 'กำลังโหลด…'}</p>
     <div className="action-row">
@@ -149,6 +144,7 @@ function Workspace({ store, scope, demo, logout, startedAt }: { store: Store; sc
       {logout && <button className="secondary" onClick={logout}>ออกจากระบบ</button>}
     </div>
   </Gate>
+  if (snapshot.me.shared && !by) return <Who done={(name) => { sessionStorage.setItem(whoKey, name); setBy(name) }} />
   return <App snapshot={snapshot} demo={demo} scope={scope} offline={offline} warning={error} logout={logout} refresh={refresh} mutate={mutate} />
 }
 

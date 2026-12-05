@@ -243,9 +243,6 @@ tr.selected .unit-icon { color: var(--green); background: #1b3c38; border-color:
   .operation::backdrop { display: none; }
 }
 
-.chips { display: flex; flex-wrap: wrap; gap: 8px; }
-.chips button { min-height: 44px; min-width: 72px; }
-.chips button[aria-pressed=true] { border-color: var(--green); color: var(--green); background: #193331; }
 .audit ul { list-style: none; margin: 0; padding: 0 15px; }
 .audit .entry { min-height: 56px; }
 .audit .entry small { display: block; }

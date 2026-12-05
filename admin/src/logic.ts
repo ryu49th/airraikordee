@@ -80,7 +80,6 @@ export function download(name: string, data: Blob) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-export const teamNames = ['Farn', 'Cho', 'Lee', 'Ryu']
 export const sessionMs = 12 * 3_600_000
 export const lockAfter = 5
 export const lockMs = 60_000
