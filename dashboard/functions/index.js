@@ -158,13 +158,19 @@ async function answer(lineUserId, c) {
   if (c.cmd === "bad_fan") return C.T.fanRange;
   const id = await activeDeviceOf(linked.uid, val);
   if (!id) return C.T.noDevice;
+  if (c.cmd !== "ask") return runOnDevice(lineUserId, linked.uid, id, c);
+  const picked = await assistant().ask(lineUserId, linked.uid, id, c.arg);
+  if (typeof picked === "string") return picked;
+  if (picked.cmd === "dashboard") return answer(lineUserId, picked);
+  const done = await runOnDevice(lineUserId, linked.uid, id, picked);
+  return picked.cmd === "fan" ? line.withQuickReplies(done, C.FAN_QUICK) : done;
+}
+
+async function runOnDevice(lineUserId, uid, id, c) {
   if (c.cmd === "status") { showLoading(lineUserId); return status(id); }
   if (c.cmd === "cause") return line.formatCause(await val("devices/" + id + "/cause/latest"), Date.now() / 1000);
-  if (c.cmd === "fan") {
-    await db().ref("devices/" + id + "/config").update(line.fanConfig(c.arg, linked.uid, Date.now() / 1000));
-    return c.arg === "auto" ? C.T.fanAuto : C.T.fanSet(c.arg);
-  }
-  return assistant().ask(lineUserId, linked.uid, id, c.arg);
+  await db().ref("devices/" + id + "/config").update(line.fanConfig(c.arg, uid, Date.now() / 1000));
+  return c.arg === "auto" ? C.T.fanAuto : C.T.fanSet(c.arg);
 }
 
 async function dropOldEvents(now) {

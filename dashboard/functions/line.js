@@ -28,7 +28,20 @@ function normalise(text) {
 }
 const FAN_WORDS = { แรงสุด: 100, แรง: 100, กลาง: 60, เบา: 30, เงียบ: 20 };
 
+const POLITE_START = /^(?:(?:ช่วย|ขอ|รบกวน)\s*)+/;
+const POLITE_END = /(?:\s*(?:ได้ไหม|ได้มั้ย|ได้มั๊ย|ให้|หน่อย|ที|\?))+$/;
+const POLITE_MAX = 60;
+
+// a polite sentence around an exact command runs without the model, so it works when the daily AI quota is gone
 function parseCommand(text) {
+  const exact = exactCommand(text);
+  if (exact.cmd !== "ask" || exact.arg.length > POLITE_MAX || !POLITE_START.test(exact.arg)) return exact;
+  const core = exact.arg.replace(POLITE_START, "").replace(POLITE_END, "").replace(/(แรง|เบา|เงียบ)\s*ๆ/g, "$1");
+  const found = exactCommand(core);
+  return ["status", "cause", "fan", "dashboard"].includes(found.cmd) ? found : exact;
+}
+
+function exactCommand(text) {
   const raw = thaiDigits(shownCommand(text)).trim();
   const link = raw.match(/^(?:เชื่อม|ผูก|link)\s*(.+)$/i);
   if (link) {

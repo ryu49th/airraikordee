@@ -125,3 +125,41 @@ test("every assistant message offers a command that works, and gets quick replie
   assert.match(src, /typeof text === "string"\) text = line\.withQuickReplies/);
   assert.match(src, /reply\(ev\.replyToken, line\.withQuickReplies\(urgent\)\)/);
 });
+
+test("a request the system can run comes back as a command, not as model prose", async () => {
+  const w = setup();
+  w.reply = () => answer("CMD: พัดลม 100");
+  assert.deepEqual(await w.ask("เร่งพัดลมให้สุดเลย"), { cmd: "fan", arg: 100 });
+  w.reply = () => answer("CMD: ข้อมูล");
+  assert.deepEqual(await w.ask("ตอนนี้ฝุ่นเป็นไง"), { cmd: "status" });
+  assert.equal(w.used(), 2);
+});
+
+test("the fan is left alone when the user only asked for advice or said nothing about it", async () => {
+  const w = setup();
+  w.reply = () => answer("CMD: พัดลม 100");
+  assert.equal(await w.ask("ควรเปิดพัดลมแรงกว่านี้ไหม"), T.aiSuggest("พัดลม 100"));
+  assert.equal(await w.ask("สวัสดี"), T.aiSuggest("พัดลม 100"));
+  for (const q of ["อย่าเพิ่งเปิดพัดลมนะ", "ไม่เปิดพัดลมนะ", "พัดลมเปิดอยู่ไหม", "พัดลมแรงไหม", "พัดลมเสียงดังจัง"])
+    assert.equal(await w.ask(q), T.aiSuggest("พัดลม 100"), q);
+  assert.deepEqual(await w.ask("ช่วยเร่งพัดลมให้สุดเลยได้ไหม"), { cmd: "fan", arg: 100 });
+});
+
+test("commands the model may not run never reach the system", async () => {
+  const w = setup();
+  for (const raw of ["CMD: เลิกเชื่อม", "CMD: เชื่อม ABCD2345", "CMD: พัดลม 500", "ได้เลย CMD: พัดลม 60"]) {
+    w.reply = () => answer(raw);
+    assert.equal(await w.ask("พัดลม"), T.aiUnsure, raw);
+  }
+});
+
+test("a polite sentence around a command runs without the model", () => {
+  assert.deepEqual(parseCommand("ช่วยเปิดพัดลมแรง ๆ หน่อย"), { cmd: "fan", arg: 100 });
+  assert.deepEqual(parseCommand("ขอเปิดพัดลม 40 ได้ไหมครับ"), { cmd: "fan", arg: 40 });
+  assert.deepEqual(parseCommand("ขอข้อมูลหน่อยค่ะ"), { cmd: "status" });
+  assert.equal(parseCommand("ช่วยเลิกเชื่อมให้ที").cmd, "ask");
+  assert.deepEqual(parseCommand("ขอสาเหตุได้ไหม?"), { cmd: "cause" });
+  assert.deepEqual(parseCommand("ขอข้อมูลให้หน่อยครับ"), { cmd: "status" });
+  for (const q of ["พัดลม 60 ดีไหม", "ช่วยเปิดพัดลม 1ๆ0", "ช่วย เปิดพัดลม 100 " + "ๆ".repeat(290) + " แต่ไม่เปิดนะ"])
+    assert.equal(parseCommand(q).cmd, "ask", q);
+});
