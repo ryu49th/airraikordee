@@ -50,6 +50,27 @@ function tidy(text) {
     .replace(PARTICLES, "").replace(BARE_COMMAND, '$1 "$2"').replace(/\s+/g, " ").replace(/ ([.,!?%])/g, "$1").trim();
 }
 
+const RUNNABLE = ["status", "cause", "dashboard", "fan"];
+const FAN_TOPIC = /พัดลม|ลม|แรง|เบา|เงียบ|ออโต้|อัตโนมัติ|fan/i;
+const ORDER = /เปิด|ปิด|เร่ง|ลด|เพิ่ม|ปรับ|ตั้ง|เบา|แรง|เงียบ|หยุด|คุม|ออโต้|อัตโนมัติ|ช่วย|ขอ|\d/;
+const POLITE_REQUEST = /^((?:ช่วย|ขอ|รบกวน).*?)\s*ได้(?:ไหม|มั้ย|มั๊ย)[\s?]*(?:ครับ|ค่ะ|คะ)?$/;
+const NOT_AN_ORDER = /ไหม|มั้ย|มั๊ย|หรือ|ควร|ทำไม|ยัง|กี่|เท่าไ|อยู่|อย่า|ไม่|\?/;
+
+function ordersTheFan(question) {
+  const said = question.replace(POLITE_REQUEST, "$1");
+  return FAN_TOPIC.test(said) && ORDER.test(said) && !NOT_AN_ORDER.test(said);
+}
+
+// room names reach the model too, so the fan changes only when the user's own words ask for it
+function chosenCommand(raw, question) {
+  const m = String(raw ?? "").trim().match(/^CMD:[ \t]*["“]?([^"“”\r\n]+?)["”]?$/);
+  if (!m) return null;
+  const command = line.parseCommand(m[1]);
+  if (!RUNNABLE.includes(command.cmd)) return null;
+  if (command.cmd === "fan" && !ordersTheFan(question)) return { suggest: m[1].trim() };
+  return { command };
+}
+
 // rejects carry a short code so the model's text never reaches the logs
 function checkAnswer(raw) {
   const text = tidy(String(raw ?? ""));
@@ -59,11 +80,11 @@ function checkAnswer(raw) {
   if (leaks(text)) return { reject: "leak" };
   if (foreignLink(text)) return { reject: "link" };
   if (CLAIMS.some((re) => re.test(text))) return { reject: "claims_action" };
-  if (unknownCommand(text)) return { reject: "unknown_command" };
+  if (text.includes("CMD:") || unknownCommand(text)) return { reject: "unknown_command" };
   return { text };
 }
 
 const blocked = (resp) => !!(resp && ((resp.promptFeedback && resp.promptFeedback.blockReason) ||
   ["SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "RECITATION"].includes(line.finishReason(resp))));
 
-module.exports = { checkAnswer, blocked, tidy, MAX_CHARS };
+module.exports = { chosenCommand, checkAnswer, blocked, tidy, MAX_CHARS };

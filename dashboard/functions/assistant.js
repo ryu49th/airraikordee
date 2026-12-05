@@ -39,7 +39,10 @@ function createAssistant({ ref, lastChild, callModel, onStart, log, now }) {
       log.error("llm blocked", line.finishReason(body));
       return { text: C.T.aiOffTopic };
     }
-    const checked = guard.checkAnswer(line.extractAnswer(body));
+    const raw = line.extractAnswer(body);
+    const chosen = guard.chosenCommand(raw, question);
+    if (chosen) return chosen.command ? { command: chosen.command } : { text: C.T.aiSuggest(chosen.suggest) };
+    const checked = guard.checkAnswer(raw);
     if (checked.text) return { text: checked.text };
     log.error("llm answer rejected", checked.reject, line.finishReason(body));
     return { text: checked.reject === "off_topic" ? C.T.aiOffTopic : C.T.aiUnsure, failed: checked.reject === "empty" };
@@ -62,7 +65,7 @@ function createAssistant({ ref, lastChild, callModel, onStart, log, now }) {
       result = { text: e.name === "TimeoutError" || e.name === "AbortError" ? C.T.aiSlow : C.T.aiDown, failed: true };
     }
     if (result.failed) await giveBack(mine, day);
-    return result.text;
+    return result.command || result.text;
   }
 
   return { ask };
