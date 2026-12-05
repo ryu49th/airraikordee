@@ -1,15 +1,17 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
-  Activity, ArrowRight, Boxes, Check, ChevronRight, CircleOff, Download, Fan, KeyRound, LockKeyhole,
+  Activity, ArrowRight, Boxes, Check, ChevronRight, CircleOff, Download, Fan, Gauge, KeyRound, LockKeyhole,
   LogOut, Plus, QrCode, Radio, RefreshCw, Search, Settings2, Shield, Unlink, Users, X,
 } from 'lucide-react'
-import { age, date, claimCsv, claimStatus, download, filterAccounts, filterDevices, status, statusLabels, type Filter } from './logic'
+import { age, budgetNames, date, claimCsv, claimStatus, download, filterAccounts, filterDevices, limitNames, status, statusLabels, type Filter } from './logic'
 import { OperationDialog, type Operation } from './Operations'
-import type { Account, Claim, Device, Mutation, MutationResult, Snapshot } from './types'
+import type { Account, BudgetName, Claim, Device, Mutation, MutationResult, Snapshot, UserLimit } from './types'
 
-type Page = 'devices' | 'accounts'
+type Page = 'devices' | 'accounts' | 'quota'
 type DetailTab = 'members' | 'claims' | 'settings'
-const headings = { devices: 'เครื่องทั้งหมด', accounts: 'บัญชีผู้ใช้' }
+const headings = { devices: 'เครื่องทั้งหมด', accounts: 'บัญชีผู้ใช้', quota: 'โควตาของระบบ' }
+const summaries = { devices: 'ติดตามสถานะ จัดการรหัสและผู้ใช้ของแต่ละเครื่อง', accounts: 'ค้นหาบัญชีและดูเครื่องที่ผูกไว้', quota: 'ตัวนับและเพดานที่ระบบนี้ตั้งเอง' }
+const providerNames: Record<string, string> = { password: 'อีเมลและรหัสผ่าน', 'google.com': 'Google' }
 const filters: { id: Filter; label: string; icon: typeof Boxes }[] = [
   { id: 'all', label: 'เครื่องทั้งหมด', icon: Boxes },
   { id: 'online', label: 'ออนไลน์', icon: Radio },
@@ -38,11 +40,8 @@ export function App({ snapshot, demo, offline, warning, scope, refresh, logout, 
   const [notice, setNotice] = useState('')
   const detailRef = useRef<HTMLElement>(null)
   const detailTrigger = useRef<HTMLElement | null>(null)
-  const [now, setNow] = useState(Date.now)
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 30_000)
-    return () => window.clearInterval(timer)
-  }, [])
+  // Status and ages are judged at load time, since the list is not refreshed continuously.
+  const now = snapshot.at
   const devices = filterDevices(snapshot.devices, query, filter, now)
   const accounts = filterAccounts(snapshot.accounts, query)
   const activeDevice = devices.find((device) => device.id === selection) ?? (selection === null ? devices[0] : undefined)
@@ -92,11 +91,13 @@ export function App({ snapshot, demo, offline, warning, scope, refresh, logout, 
         <nav aria-label="เมนูหลัก">
           <button type="button" aria-current={page === 'devices' ? 'page' : undefined} onClick={() => navigate('devices')}><Boxes size={18} /> เครื่อง <ChevronRight size={15} /></button>
           <button type="button" aria-current={page === 'accounts' ? 'page' : undefined} onClick={() => navigate('accounts')}><Users size={18} /> ผู้ใช้ <ChevronRight size={15} /></button>
+          <button type="button" aria-current={page === 'quota' ? 'page' : undefined} onClick={() => navigate('quota')}><Gauge size={18} /> โควตา <ChevronRight size={15} /></button>
         </nav>
       </aside>
 
       <main className="main">
         <header className="banner"><span><Shield size={15} /> จัดการระบบ</span><div className="action-row">
+          <small>ข้อมูล ณ {date(snapshot.at)}</small>
           {demo && <span className="environment"><span className="dot" /> โหมดสาธิต</span>}
           <button className="icon-button" aria-label="รีเฟรช" title="รีเฟรช" onClick={refresh} disabled={offline}><RefreshCw size={16} /></button>
           {logout && <button className="icon-button" aria-label="ออกจากระบบ" title="ออกจากระบบ" onClick={logout}><LogOut size={16} /></button>}
@@ -105,7 +106,7 @@ export function App({ snapshot, demo, offline, warning, scope, refresh, logout, 
           {(offline || warning) && <p className="inline-warning" role="status">{offline ? 'ออฟไลน์ · แสดงข้อมูลล่าสุดที่โหลดไว้' : warning}</p>}
           <p className="sr-only" role="status">{notice}</p>
           <div className="page-heading">
-            <div><h1>{headings[page]}</h1><p>{page === 'devices' ? 'ติดตามสถานะ จัดการรหัสและผู้ใช้ของแต่ละเครื่อง' : 'ค้นหาบัญชีและดูเครื่องที่ผูกไว้'}</p></div>
+            <div><h1>{headings[page]}</h1><p>{summaries[page]}</p></div>
             {page === 'devices' && <button type="button" className="primary" disabled={offline} onClick={() => setOperation({ type: 'provision' })}><Plus size={18} /> ออกเครื่องใหม่</button>}
           </div>
           {page === 'devices' && <section className="metrics" aria-label="กรองเครื่อง">
@@ -114,7 +115,8 @@ export function App({ snapshot, demo, offline, warning, scope, refresh, logout, 
               <strong>{filterDevices(snapshot.devices, '', id, now).length}</strong>
             </button>)}
           </section>}
-          <div className="workspace">
+          {page === 'quota' && <Quota budgets={snapshot.budgets} open={setOperation} offline={offline} />}
+          {page !== 'quota' && <div className="workspace">
             <section className="inventory surface" aria-label={page === 'devices' ? 'รายการเครื่อง' : 'รายการผู้ใช้'}>
               <div className="inventory-head">
                 <div><h2>{page === 'devices' ? 'รายการเครื่อง' : 'รายการผู้ใช้'}</h2><small>{page === 'devices' ? devices.length + ' เครื่อง' : accounts.length + ' บัญชี'}</small></div>
@@ -142,8 +144,9 @@ export function App({ snapshot, demo, offline, warning, scope, refresh, logout, 
               {tab === 'claims' && <ClaimList device={activeDevice} claims={snapshot.claims.filter((claim) => claim.deviceId === activeDevice.id)} open={setOperation} offline={offline} />}
               {tab === 'settings' && <div className="detail-body settings">
                 <button className="secondary" disabled={offline} onClick={() => setOperation({ type: 'cap', device: activeDevice })}>จำกัดผู้ใช้ · {activeDevice.cap}</button>
-                <button className="secondary" disabled={offline} onClick={() => setOperation({ type: 'deviceAuth', device: activeDevice })}>{activeDevice.disabled ? 'เปิดใช้เครื่อง' : 'ระงับเครื่อง'}</button>
-                <button className="secondary" disabled={offline} onClick={() => setOperation({ type: 'deviceReset', device: activeDevice })}>ออกรหัสผ่านเครื่องใหม่</button>
+                {(activeDevice.disabled || !activeDevice.protected) && <button className="secondary" disabled={offline} onClick={() => setOperation({ type: 'deviceAuth', device: activeDevice })}>{activeDevice.disabled ? 'เปิดใช้เครื่อง' : 'ระงับเครื่อง'}</button>}
+                {!activeDevice.protected && <button className="secondary" disabled={offline} onClick={() => setOperation({ type: 'deviceReset', device: activeDevice })}>ออกรหัสผ่านเครื่องใหม่</button>}
+                {activeDevice.protected && <p className="muted">เครื่องนี้ได้รับการป้องกัน จึงระงับหรือออกรหัสผ่านใหม่จากที่นี่ไม่ได้</p>}
                 <button className="danger" disabled={offline || !activeDevice.memberUids.length} onClick={() => setOperation({ type: 'unlinkAll', device: activeDevice })}>ปลดทุกบัญชี</button>
               </div>}
             </aside>}
@@ -154,6 +157,8 @@ export function App({ snapshot, demo, offline, warning, scope, refresh, logout, 
               <dl className="facts">
                 <div><dt>อีเมล</dt><dd>{activeAccount.email ?? '—'}</dd></div>
                 <div><dt>LINE</dt><dd>{activeAccount.lineId ?? 'ยังไม่เชื่อม'}</dd></div>
+                <div><dt>วิธีเข้าสู่ระบบ</dt><dd>{activeAccount.providers.map((id) => providerNames[id] ?? id).join(', ') || '—'}</dd></div>
+                <div><dt>เข้าสู่ระบบล่าสุด</dt><dd>{date(activeAccount.lastSignInAt)}</dd></div>
               </dl>
               <div className="detail-body">
                 <div className="subhead"><h3>เครื่องที่ผูก</h3><button className="secondary" disabled={offline || activeAccount.uid === scope} onClick={() => setOperation({ type: 'account', account: activeAccount })}>{activeAccount.disabled ? 'เปิดใช้บัญชี' : 'ระงับบัญชี'}</button></div>
@@ -162,9 +167,10 @@ export function App({ snapshot, demo, offline, warning, scope, refresh, logout, 
                   <div><strong className="mono">{link.deviceId}</strong><small>{link.code ?? '—'} · {date(link.claimedAt)}</small></div>
                   <button type="button" className="icon-button" onClick={() => openDevice(link.deviceId)} aria-label={`เปิด ${link.deviceId}`}><ArrowRight size={18} /></button>
                 </div>)}
+                <Limits account={activeAccount} open={setOperation} offline={offline} />
               </div>
             </aside>}
-          </div>
+          </div>}
         </div>
       </main>
       {operation && <OperationDialog operation={operation} scope={scope} offline={offline} close={() => setOperation(null)} mutate={mutate} completed={completed} />}
@@ -214,7 +220,8 @@ type OpenOperation = (item: Operation) => void
 
 function DeviceMembers({ device, accounts, open, offline }: { device: Device; accounts: Account[]; open: OpenOperation; offline: boolean }) {
   const members = device.memberUids.map((uid) => accounts.find((item) => item.uid === uid) ??
-    { uid, name: null, email: null, lineId: null, disabled: false, links: [] })
+    { uid, name: null, email: null, lineId: null, disabled: false, providers: [], lastSignInAt: null,
+      limits: { ai: null, claim: { used: 0, max: 10 }, leave: { used: 0, max: 10 } }, links: [] })
   return <div className="detail-body">
     <div className="subhead"><h3>ผู้ใช้ที่ผูกไว้</h3><span className="muted">{device.memberUids.length} / {device.cap} บัญชี</span></div>
     {!members.length && <p className="muted">ยังไม่มีผู้ใช้ที่ผูกกับเครื่องนี้</p>}
@@ -223,7 +230,7 @@ function DeviceMembers({ device, accounts, open, offline }: { device: Device; ac
       const link = account.links.find((item) => item.deviceId === device.id)
       return <div className="entry member" key={account.uid}>
         <span className="avatar" aria-hidden="true">{title.slice(0, 1)}</span>
-        <div><strong>{title}</strong><small>{account.email ?? account.uid}</small><small>{link?.code ?? '—'} · {date(link?.claimedAt ?? null)}</small></div>
+        <div><strong>{title}</strong> {device.ownerUid === account.uid && <span className="pill">ผู้ดูแล</span>}<small>{account.email ?? account.uid}</small><small>{link?.code ?? '—'} · {date(link?.claimedAt ?? null)}</small></div>
         {account.lineId && <span className="line-tag" aria-label="เชื่อม LINE แล้ว"><Check size={12} /> LINE</span>}
         <button className="icon-button" aria-label={`ปลด ${title}`} title="ปลดการผูก" disabled={offline} onClick={() => open({ type: 'unlink', device, account, members })}><Unlink size={15} /></button>
       </div>
@@ -242,6 +249,7 @@ function ClaimList({ device, claims, open, offline }: { device: Device; claims: 
     {claims.map((claim) => <div className="entry claim-entry" key={claim.code}>
       <div><strong className="mono">{claim.code}</strong> <span className="pill">{claimStatus(claim)}</span>
         <small>{age(claim.createdAt)}{claim.note ? ' · ' + claim.note : ''}</small>
+        {claim.claimId && <small>อ้างอิง <span className="mono">{claim.claimId.slice(0, 8)}</span></small>}
         {claim.expiresAt && <small>หมดอายุ {date(claim.expiresAt)}</small>}
       </div>
       {!claim.used && <>
@@ -251,4 +259,39 @@ function ClaimList({ device, claims, open, offline }: { device: Device; claims: 
     </div>)}
     <button type="button" className="secondary wide" disabled={offline} onClick={() => open({ type: 'createClaim', device })}><Plus size={16} /> สร้างรหัส</button>
   </div>
+}
+
+function Limits({ account, open, offline }: { account: Account; open: OpenOperation; offline: boolean }) {
+  return <section className="limits" aria-label="ขีดจำกัดของบัญชี">
+    <h3>ขีดจำกัดของบัญชี</h3>
+    {(Object.keys(limitNames) as UserLimit[]).map((limit) => {
+      const usage = account.limits[limit]
+      return <div className="entry" key={limit}>
+        <div><strong>{limitNames[limit]}</strong><small>{usage ? `ใช้แล้ว ${usage.used} / ${usage.max}` : 'ยังไม่เชื่อม LINE'}</small></div>
+        <button type="button" className="secondary" aria-label={`รีเซ็ต ${limitNames[limit]}`} disabled={offline || !usage?.used} onClick={() => open({ type: 'resetLimit', account, limit })}>รีเซ็ต</button>
+      </div>
+    })}
+    <div className="entry"><div><strong>สมัครด้วยอีเมล</strong><small>จำกัดโดย Google · ดูหรือรีเซ็ตจากที่นี่ไม่ได้</small></div></div>
+  </section>
+}
+
+function Quota({ budgets, open, offline }: { budgets: Snapshot['budgets']; open: OpenOperation; offline: boolean }) {
+  return <>
+    <div className="quota">
+      {(Object.keys(budgetNames) as BudgetName[]).map((name) => {
+        const budget = budgets[name]
+        return <section className="surface detail-body" key={name} aria-label={budgetNames[name]}>
+          <div className="subhead"><h2>{budgetNames[name]}</h2><span className="pill">{budget.enabled ? 'เปิด' : 'ปิด'}</span></div>
+          <p><strong className="quota-count">{budget.count}</strong> / {budget.cap ?? 'ยังไม่ตั้งเพดาน'}</p>
+          <small>รอบ {budget.period}{budget.configured ? '' : ' · ยังไม่มีข้อมูลจากระบบ'}</small>
+          {name === 'line' && <small>การส่งครั้งถัดไปจะนับตามยอดจริงของ LINE อีกครั้ง</small>}
+          <div className="action-row">
+            <button type="button" className="secondary" disabled={offline} onClick={() => open({ type: 'setBudget', name, budget })}>ตั้งเพดานและเปิดปิด</button>
+            <button type="button" className="danger" disabled={offline || !budget.count} onClick={() => open({ type: 'resetBudget', name, budget })}>รีเซ็ตตัวนับ</button>
+          </div>
+        </section>
+      })}
+    </div>
+    <p className="muted">โควตาจริงของ Google และ LINE ดูได้ในคอนโซลของผู้ให้บริการเท่านั้น การรีเซ็ตที่นี่ล้างเฉพาะตัวนับของระบบนี้</p>
+  </>
 }

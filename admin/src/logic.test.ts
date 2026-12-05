@@ -41,7 +41,7 @@ describe('inventory', () => {
 })
 
 describe('registration', () => {
-  const claim: Claim = { code: 'BM7N-2XQE', deviceId: device.id, used: false,
+  const claim: Claim = { claimId: 'ref-1', code: 'BM7N-2XQE', deviceId: device.id, used: false,
     note: ' =HYPERLINK("unsafe")', createdAt: now, expiresAt: now + 1000 }
 
   it('formats the exact LIFF URL and escapes query data', () => {
@@ -83,9 +83,9 @@ describe('registration', () => {
     if (!('code' in response) || !response.code) throw new Error('Expected a code')
     await store.mutate({ action: 'revokeClaim', deviceId: id, code: response.code })
     await store.mutate({ action: 'cap', deviceId: id, cap: 12 })
-    await expect(store.mutate({ action: 'account', uid: 'demo-01-0', disabled: true })).rejects.toThrow('ไม่พบบัญชี')
-    await store.mutate({ action: 'account', uid: 'demo-01-1', disabled: true })
-    await store.mutate({ action: 'unlink', deviceId: id, uid: 'demo-01-1', nextUid: 'demo-01-2', confirmation: '' })
+    await expect(store.mutate({ action: 'account', uid: 'demo-01-0', disabled: true, confirmation: '' })).rejects.toThrow('ไม่พบบัญชี')
+    await store.mutate({ action: 'account', uid: 'demo-01-1', disabled: true, confirmation: '' })
+    await store.mutate({ action: 'unlink', deviceId: id, uid: 'demo-01-1', nextUid: 'demo-01-2', confirmation: '', acknowledged: true })
     const state = await store.snapshot()
     expect(state.claims.some((item) => item.code === response.code)).toBe(false)
     expect(state.devices[0]).toMatchObject({ cap: 12, ownerUid: 'demo-01-2', memberUids: ['demo-01-2', 'demo-01-3'] })

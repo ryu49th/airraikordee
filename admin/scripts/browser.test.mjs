@@ -2,16 +2,17 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { after, before, test } from 'node:test'
 import { chromium } from 'playwright'
-import { createServer } from 'vite'
+import { build, createServer, preview } from 'vite'
 
+const root = new URL('../', import.meta.url).pathname
 let browser
 let server
 let url
 before(async () => {
-  server = await createServer({ root: new URL('../', import.meta.url).pathname, server: { host: '127.0.0.1', port: 0 } })
+  server = await createServer({ root, server: { host: '127.0.0.1', port: 0 } })
   await server.listen()
   url = server.resolvedUrls.local[0]
-  browser = await chromium.launch()
+  browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined })
 })
 after(async () => {
   await browser?.close()
@@ -86,7 +87,7 @@ test('handles note, expiry, CSV and revocation in device details', async (t) => 
   await entry.waitFor({ state: 'detached' })
 })
 
-test('requires the typed phrase before releasing a last link or stopping a protected device', async (t) => {
+test('requires the typed phrase before releasing a last link or stopping a device', async (t) => {
   const page = await demo(t)
   const dialog = page.getByRole('dialog')
   await page.getByRole('button', { name: 'airraikordee-04', exact: true }).click()
@@ -94,18 +95,39 @@ test('requires the typed phrase before releasing a last link or stopping a prote
   const confirm = dialog.getByRole('button', { name: 'ยืนยัน' })
   assert.equal(await confirm.isDisabled(), true)
   await dialog.getByRole('textbox').fill('release device')
+  assert.equal(await confirm.isDisabled(), true)
+  await dialog.getByRole('checkbox', { name: 'รับทราบผลต่อเครื่องจริง' }).check()
   await confirm.click()
   await page.getByText('ยังไม่มีผู้ใช้ที่ผูกกับเครื่องนี้').waitFor()
   await page.getByRole('button', { name: 'airraikordee-01', exact: true }).click()
   await page.getByRole('button', { name: 'ตั้งค่า', exact: true }).click()
+  await page.getByText(/เครื่องนี้ได้รับการป้องกัน/).waitFor()
+  assert.equal(await page.getByRole('button', { name: 'ระงับเครื่อง', exact: true }).count(), 0)
+  assert.equal(await page.getByRole('button', { name: 'ออกรหัสผ่านเครื่องใหม่', exact: true }).count(), 0)
+  await page.getByRole('button', { name: 'airraikordee-07', exact: true }).click()
+  await page.getByRole('button', { name: 'ตั้งค่า', exact: true }).click()
   await page.getByRole('button', { name: 'ระงับเครื่อง', exact: true }).click()
   const stop = dialog.getByRole('button', { name: 'ระงับเครื่อง', exact: true })
   assert.equal(await stop.isDisabled(), true)
-  await dialog.getByRole('textbox').fill('airraikordee-01')
+  await dialog.getByRole('textbox').fill('airraikordee-07')
   assert.equal(await stop.isDisabled(), true)
   await dialog.getByRole('checkbox', { name: 'รับทราบผลต่อเครื่องจริง' }).check()
   await stop.click()
   await page.getByRole('button', { name: 'เปิดใช้เครื่อง', exact: true }).waitFor()
+})
+
+test('resets a project counter only after the typed phrase', async (t) => {
+  const page = await demo(t, { width: 384, height: 844 })
+  await page.getByRole('button', { name: 'โควตา', exact: true }).click()
+  const card = page.getByRole('region', { name: 'AI ทั้งระบบ (วันนี้)' })
+  await card.getByRole('button', { name: 'รีเซ็ตตัวนับ' }).click()
+  const dialog = page.getByRole('dialog')
+  const confirm = dialog.getByRole('button', { name: 'ยืนยัน' })
+  assert.equal(await confirm.isDisabled(), true)
+  await dialog.getByRole('textbox').fill('reset ai')
+  await confirm.click()
+  await card.getByText('0', { exact: true }).waitFor()
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 384)
 })
 
 test('searches accounts by LINE and keeps mutations disabled while offline', async (t) => {
@@ -120,6 +142,7 @@ test('searches accounts by LINE and keeps mutations disabled while offline', asy
   await page.context().setOffline(false)
   await page.getByText('ออฟไลน์ · แสดงข้อมูลล่าสุดที่โหลดไว้').waitFor({ state: 'detached' })
   await page.getByRole('button', { name: 'ระงับบัญชี' }).click()
+  await page.getByRole('dialog').getByRole('textbox').fill('natcha.01@example.com')
   await page.getByRole('dialog').getByRole('button', { name: 'ระงับบัญชี' }).click()
   await page.getByRole('button', { name: 'เปิดใช้บัญชี' }).waitFor()
 })
@@ -137,4 +160,22 @@ test('a normal launch reports loading and a missing hosting configuration', asyn
   await page.getByRole('status').getByText('กำลังโหลด…').waitFor()
   release()
   await page.getByRole('alert').getByText('ยังไม่ได้ตั้งค่า Firebase').waitFor()
+})
+
+test('the built console runs under the hosting security headers', async (t) => {
+  const hosting = JSON.parse(await readFile(new URL('../../dashboard/firebase.json', import.meta.url), 'utf8')).hosting
+  const { headers } = hosting.find((site) => site.target === 'admin').headers.find((rule) => rule.source === '**')
+  await build({ root, logLevel: 'silent' })
+  const site = await preview({ root, logLevel: 'silent', preview: { host: '127.0.0.1', port: 0,
+    headers: Object.fromEntries(headers.map(({ key, value }) => [key, value])) } })
+  t.after(() => site.close())
+  const page = await browser.newPage()
+  t.after(() => page.close())
+  const blocked = []
+  page.on('console', (message) => { if (message.text().includes('Content Security Policy')) blocked.push(message.text()) })
+  await page.goto(site.resolvedUrls.local[0] + '?demo=1')
+  await page.getByRole('button', { name: 'ออกเครื่องใหม่' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'ยืนยัน' }).click()
+  await page.getByRole('dialog').getByRole('img').waitFor()
+  assert.deepEqual(blocked, [])
 })

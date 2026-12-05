@@ -2,14 +2,16 @@ import { Copy, Download, Printer, QrCode, X } from 'lucide-react'
 import QRCode from 'qrcode'
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { explain } from './backend'
-import { download, registrationUrl } from './logic'
-import type { Account, Claim, Device, Mutation, MutationResult, Provisioned } from './types'
+import { accountPhrase, budgetNames, download, limitNames, registrationUrl, unlinkPhrase } from './logic'
+import type { Account, Budget, BudgetName, Claim, Device, Mutation, MutationResult, Provisioned, UserLimit } from './types'
 
 export type Operation =
   | { type: 'provision' }
   | { type: 'createClaim' | 'cap' | 'unlinkAll' | 'deviceAuth' | 'deviceReset'; device: Device }
   | { type: 'unlink'; device: Device; account: Account; members: Account[] }
   | { type: 'account'; account: Account }
+  | { type: 'resetLimit'; account: Account; limit: UserLimit }
+  | { type: 'resetBudget' | 'setBudget'; name: BudgetName; budget: Budget }
   | { type: 'label'; deviceId: string; code: string }
   | { type: 'revokeClaim'; claim: Claim }
 
@@ -24,6 +26,9 @@ const titles = {
   deviceAuth: 'การเชื่อมต่อเครื่อง',
   deviceReset: 'ออกรหัสผ่านเครื่องใหม่',
   label: 'สติกเกอร์ลงทะเบียน',
+  resetLimit: 'รีเซ็ตขีดจำกัดของบัญชี',
+  resetBudget: 'รีเซ็ตตัวนับของระบบ',
+  setBudget: 'ตั้งเพดานของระบบ',
 }
 
 function Dialog({ title, close, busy, children }: { title: string; close: () => void; busy: boolean; children: ReactNode }) {
@@ -70,13 +75,21 @@ export function OperationDialog({ operation, close, mutate, scope, offline, comp
   const device = 'device' in operation ? operation.device : undefined
   const disabling = type === 'deviceAuth' && !operation.device.disabled
   const deviceSecret = type === 'deviceReset'
-  const risk = disabling || deviceSecret
+  const unlinking = type === 'unlink' || type === 'unlinkAll'
+  const risk = disabling || deviceSecret || (unlinking && Boolean(device?.protected))
   const last = type === 'unlink' && operation.device.memberUids.length === 1
   const transferring = type === 'unlink' && !last && operation.device.ownerUid === operation.account.uid
-  const expected = type === 'unlinkAll' ? 'release ' + device?.id : last ? 'release device'
-    : risk ? device?.id : null
-  const destructive = risk || type === 'unlink' || type === 'unlinkAll' || type === 'revokeClaim' ||
+  const expected = operation.type === 'unlinkAll' ? 'release ' + operation.device.id
+    : operation.type === 'unlink' ? unlinkPhrase(operation.device)
+    : disabling || deviceSecret ? device!.id
+    : operation.type === 'account' && !operation.account.disabled ? accountPhrase(operation.account)
+    : operation.type === 'resetBudget' ? 'reset ' + operation.name
+    : operation.type === 'setBudget' ? 'set ' + operation.name : null
+  const destructive = disabling || deviceSecret || unlinking || type === 'revokeClaim' || type === 'resetBudget' ||
     (type === 'account' && !operation.account.disabled)
+  const warning = deviceSecret ? 'เครื่องจริงจะเชื่อมต่อระบบไม่ได้เมื่อเซสชันหมดอายุ จนกว่าจะใส่รหัสผ่านใหม่'
+    : disabling ? 'การระงับจะตัดการเชื่อมต่อของเครื่องจริงเมื่อเซสชันหมดอายุ'
+    : 'เครื่องนี้ใช้งานจริง บัญชีที่ปลดจะดูค่า สั่งงาน และรับแจ้งเตือนของเครื่องไม่ได้'
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -92,10 +105,14 @@ export function OperationDialog({ operation, close, mutate, scope, offline, comp
           note: String(fields.get('note') || ''), days: Number(fields.get('days')) }; break
         case 'cap': input = { action: operation.type, deviceId: operation.device.id, cap: Number(fields.get('cap')) }; break
         case 'unlink': input = { action: operation.type, deviceId: operation.device.id, uid: operation.account.uid,
-          confirmation: typed, ...(transferring ? { nextUid: String(fields.get('nextUid') || '') } : {}) }; break
-        case 'unlinkAll': input = { action: operation.type, deviceId: operation.device.id, confirmation: typed }; break
+          confirmation: typed, acknowledged, ...(transferring ? { nextUid: String(fields.get('nextUid') || '') } : {}) }; break
+        case 'unlinkAll': input = { action: operation.type, deviceId: operation.device.id, confirmation: typed, acknowledged }; break
+        case 'resetLimit': input = { action: 'resetUserLimit', uid: operation.account.uid, limit: operation.limit }; break
+        case 'resetBudget': input = { action: operation.type, budget: operation.name, confirmation: typed }; break
+        case 'setBudget': input = { action: operation.type, budget: operation.name, confirmation: typed,
+          cap: Number(fields.get('cap')), enabled: fields.get('enabled') === 'on' }; break
         case 'revokeClaim': input = { action: operation.type, deviceId: operation.claim.deviceId, code: operation.claim.code }; break
-        case 'account': input = { action: operation.type, uid: operation.account.uid, disabled: !operation.account.disabled }; break
+        case 'account': input = { action: operation.type, uid: operation.account.uid, disabled: !operation.account.disabled, confirmation: typed }; break
         case 'deviceAuth': input = { action: operation.type, deviceId: operation.device.id, disabled: !operation.device.disabled,
           confirmation: typed, acknowledged }; break
         case 'deviceReset': input = { action: operation.type, deviceId: operation.device.id, confirmation: typed, acknowledged }; break
@@ -135,8 +152,15 @@ export function OperationDialog({ operation, close, mutate, scope, offline, comp
         {type === 'unlinkAll' && <p>ปลดบัญชีที่ผูกไว้ทั้งหมด {operation.device.memberUids.length} บัญชี</p>}
         {type === 'account' && <p>{operation.account.disabled ? 'เปิดใช้' : 'ระงับ'}บัญชี {operation.account.email || operation.account.name || operation.account.uid}</p>}
         {type === 'deviceAuth' && operation.device.disabled && <p>เปิดให้เครื่องเชื่อมต่อระบบอีกครั้ง</p>}
+        {operation.type === 'resetLimit' && <p>รีเซ็ต {limitNames[operation.limit]} ของ {accountPhrase(operation.account)}</p>}
+        {(operation.type === 'resetBudget' || operation.type === 'setBudget') && <p>{budgetNames[operation.name]} · ตอนนี้ {operation.budget.count}</p>}
+        {type === 'resetBudget' && <p className="muted">ล้างเฉพาะตัวนับของระบบนี้ ไม่ได้เพิ่มโควตาจาก Google หรือ LINE</p>}
+        {operation.type === 'setBudget' && <>
+          <label>เพดาน<input name="cap" type="number" min="0" max="1000000" defaultValue={operation.budget.cap ?? ''} required /></label>
+          <label className="checkbox"><input type="checkbox" name="enabled" defaultChecked={operation.budget.enabled} /> เปิดใช้งาน</label>
+        </>}
         {risk && <div className="risk">
-          <p>{deviceSecret ? 'เครื่องจริงจะเชื่อมต่อระบบไม่ได้เมื่อเซสชันหมดอายุ จนกว่าจะใส่รหัสผ่านใหม่' : 'การระงับจะตัดการเชื่อมต่อของเครื่องจริงเมื่อเซสชันหมดอายุ'}</p>
+          <p>{warning}</p>
           <label className="checkbox"><input type="checkbox" checked={acknowledged} onChange={(event) => setAcknowledged(event.target.checked)} required /> รับทราบผลต่อเครื่องจริง</label>
         </div>}
         {expected && <label>พิมพ์ <code>{expected}</code> เพื่อยืนยัน<input value={typed} onChange={(event) => setTyped(event.target.value)} autoComplete="off" spellCheck={false} required /></label>}

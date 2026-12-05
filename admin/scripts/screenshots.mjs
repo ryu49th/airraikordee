@@ -8,7 +8,7 @@ const server = await createServer({ root: new URL('../', import.meta.url).pathna
 await server.listen()
 try {
   await mkdir(directory, { recursive: true })
-  const browser = await chromium.launch()
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined })
   try {
     for (const [width, height] of sizes) {
       const page = await browser.newPage({ viewport: { width, height } })

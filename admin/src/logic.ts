@@ -1,4 +1,10 @@
-import type { Account, Claim, Device } from './types'
+import type { Account, BudgetName, Claim, Device, UserLimit } from './types'
+
+export const staleAfter = 5 * 60_000
+export const budgetNames: Record<BudgetName, string> = { ai: 'AI ทั้งระบบ (วันนี้)', line: 'ข้อความ LINE push (เดือนนี้)' }
+export const limitNames: Record<UserLimit, string> = { ai: 'คำถาม AI วันนี้', claim: 'ลงทะเบียนเครื่อง (ต่อนาที)', leave: 'ออกจากเครื่อง (ต่อนาที)' }
+export const accountPhrase = (account: Account) => account.email || account.uid
+export const unlinkPhrase = (device: Device) => device.memberUids.length === 1 ? 'release device' : device.id
 
 export const onlineWindow = 90_000
 export const registrationUrl = (code: string) =>
@@ -60,8 +66,8 @@ export function claimStatus(claim: Claim, now = Date.now()) {
 export function claimCsv(claims: Claim[]) {
   const iso = (time: number | null) => time ? new Date(time).toISOString() : ''
   return '\uFEFF' + [
-    ['รหัส', 'เครื่อง', 'สถานะ', 'สร้างเมื่อ', 'หมดอายุ', 'หมายเหตุ'],
-    ...claims.map((claim) => [claim.code, claim.deviceId, claimStatus(claim), iso(claim.createdAt), iso(claim.expiresAt), claim.note]),
+    ['รหัส', 'เครื่อง', 'สถานะ', 'สร้างเมื่อ', 'หมดอายุ', 'หมายเหตุ', 'อ้างอิง'],
+    ...claims.map((claim) => [claim.code, claim.deviceId, claimStatus(claim), iso(claim.createdAt), iso(claim.expiresAt), claim.note, claim.claimId]),
   ].map((row) => row.map(csvField).join(',')).join('\r\n')
 }
 

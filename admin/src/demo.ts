@@ -21,19 +21,24 @@ export function demoSnapshot(): Snapshot {
       const uid = `demo-${number}-${index + 1}`
       accounts.push({
         uid, name: names[index], email: `${emails[index]}.${number}@example.com`,
-        lineId: index === 1 ? null : `Udemo${number}${index}`, disabled: false,
+        lineId: index === 1 ? null : `Udemo${number}${index}`, disabled: false, providers: ['google.com'], lastSignInAt: now - 3 * minute,
+        limits: { ai: index === 1 ? null : { used: 15, max: 15 }, claim: { used: 0, max: 10 }, leave: { used: 0, max: 10 } },
         links: [{ deviceId: id, code: index === 0 && number === '01' ? '6XKP-9H2W' : null, claimedAt: now - (index + 1) * day }],
       })
       return uid
     })
-    return { id, lastSeen: age === null ? null : now - age, protected: number === '01', ownerUid: memberUids[0] ?? null, memberUids, cap: 8, disabled: false }
+    return { id, lastSeen: age === null ? null : now - age, protected: age !== null, ownerUid: memberUids[0] ?? null, memberUids, cap: 8, disabled: false }
   })
   return {
-    devices, accounts,
+    at: now, devices, accounts,
+    budgets: {
+      ai: { period: '2026-12-05', count: 42, enabled: true, cap: 200, configured: true },
+      line: { period: '2026-12', count: 87, enabled: true, cap: 250, configured: true },
+    },
     claims: [
-      { deviceId: 'airraikordee-01', code: '7BRX-2QMW', used: false, note: 'ติดพร้อมเครื่อง', createdAt: now - day, expiresAt: now + 6 * day },
-      { deviceId: 'airraikordee-01', code: '6XKP-9H2W', used: true, note: null, createdAt: now - 4 * day, expiresAt: null },
-      { deviceId: 'airraikordee-03', code: 'BJ2V-R5XH', used: false, note: null, createdAt: now - 2 * day, expiresAt: null },
+      { claimId: null, deviceId: 'airraikordee-01', code: '7BRX-2QMW', used: false, note: 'ติดพร้อมเครื่อง', createdAt: now - day, expiresAt: now + 6 * day },
+      { claimId: null, deviceId: 'airraikordee-01', code: '6XKP-9H2W', used: true, note: null, createdAt: now - 4 * day, expiresAt: null },
+      { claimId: null, deviceId: 'airraikordee-03', code: 'BJ2V-R5XH', used: false, note: null, createdAt: now - 2 * day, expiresAt: null },
     ],
   }
 }
@@ -50,12 +55,12 @@ export function demoBackend() {
     const value = sequence++
     const tail = [3, 2, 1, 0].map((position) => alphabet[Math.floor(value / alphabet.length ** position) % alphabet.length]).join('')
     const code = 'DMQX-' + tail
-    data.claims.unshift({ deviceId, code, used: false, note, createdAt: Date.now(), expiresAt: days ? Date.now() + days * day : null })
+    data.claims.unshift({ claimId: crypto.randomUUID(), deviceId, code, used: false, note, createdAt: Date.now(), expiresAt: days ? Date.now() + days * day : null })
     return code
   }
 
   return {
-    snapshot: async () => structuredClone(data),
+    snapshot: async () => structuredClone({ ...data, at: Date.now() }),
     async mutate(input: Mutation): Promise<MutationResult> {
       if (input.action === 'provision') {
         const previous = receipts.get(input.requestId)
@@ -70,6 +75,20 @@ export function demoBackend() {
         const account = data.accounts.find((item) => item.uid === input.uid)
         if (!account) throw new Error('ไม่พบบัญชี')
         account.disabled = input.disabled
+        return { ok: true }
+      }
+      if (input.action === 'resetUserLimit') {
+        const usage = data.accounts.find((item) => item.uid === input.uid)?.limits[input.limit]
+        if (!usage) throw new Error('ไม่พบรายการนี้')
+        usage.used = 0
+        return { ok: true }
+      }
+      if (input.action === 'resetBudget') {
+        data.budgets[input.budget].count = 0
+        return { ok: true }
+      }
+      if (input.action === 'setBudget') {
+        Object.assign(data.budgets[input.budget], { cap: input.cap, enabled: input.enabled })
         return { ok: true }
       }
       const device = data.devices.find((item) => item.id === input.deviceId)

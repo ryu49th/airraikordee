@@ -9,6 +9,7 @@ import { createRoot } from 'react-dom/client'
 import { App } from './App'
 import { connect, explain } from './backend'
 import { demoBackend } from './demo'
+import { staleAfter } from './logic'
 import type { Mutation, MutationResult, Snapshot } from './types'
 import './styles.css'
 
@@ -55,9 +56,11 @@ function Workspace({ store, scope, demo, logout }: { store: Store; scope: string
   const [denied, setDenied] = useState(false)
   const [offline, setOffline] = useState(!navigator.onLine)
   const sequence = useRef(0)
+  const requested = useRef(0)
   const refresh = useCallback(async () => {
     if (!navigator.onLine) return
     const current = ++sequence.current
+    requested.current = Date.now()
     try {
       const value = await store.snapshot()
       if (current === sequence.current) {
@@ -80,15 +83,17 @@ function Workspace({ store, scope, demo, logout }: { store: Store; scope: string
   useEffect(() => {
     const online = () => { setOffline(false); void refresh() }
     const disconnected = () => setOffline(true)
-    const poll = () => { if (document.visibilityState === 'visible') void refresh() }
+    const poll = () => { if (document.visibilityState === 'visible' && Date.now() - requested.current >= staleAfter) void refresh() }
+    document.addEventListener('visibilitychange', poll)
     window.addEventListener('online', online)
     window.addEventListener('offline', disconnected)
-    const timer = window.setInterval(poll, 30_000)
+    const timer = window.setInterval(poll, 60_000)
     void refresh()
     return () => {
       ++sequence.current
       window.removeEventListener('online', online)
       window.removeEventListener('offline', disconnected)
+      document.removeEventListener('visibilitychange', poll)
       window.clearInterval(timer)
     }
   }, [refresh])

@@ -16,11 +16,20 @@ export type Account = {
   email: string | null
   lineId: string | null
   disabled: boolean
+  providers: string[]
+  lastSignInAt: number | null
+  limits: { ai: Usage | null; claim: Usage; leave: Usage }
   links: Link[]
 }
 
+export type Usage = { used: number; max: number }
+export type UserLimit = 'ai' | 'claim' | 'leave'
+export type BudgetName = 'ai' | 'line'
+export type Budget = { period: string; count: number; enabled: boolean; cap: number | null; configured: boolean }
+
 export type Claim = {
   code: string
+  claimId: string | null
   deviceId: string
   used: boolean
   note: string | null
@@ -28,16 +37,19 @@ export type Claim = {
   expiresAt: number | null
 }
 
-export type Snapshot = { devices: Device[]; accounts: Account[]; claims: Claim[] }
+export type Snapshot = { at: number; devices: Device[]; accounts: Account[]; claims: Claim[]; budgets: Record<BudgetName, Budget> }
 export type Provisioned = { deviceId: string; code?: string; password?: string }
 export type Mutation =
   | { action: 'provision'; requestId: string }
   | { action: 'createClaim'; deviceId: string; note: string; days: number }
   | { action: 'revokeClaim'; deviceId: string; code: string }
   | { action: 'cap'; deviceId: string; cap: number }
-  | { action: 'unlink'; deviceId: string; uid: string; confirmation: string; nextUid?: string }
-  | { action: 'unlinkAll'; deviceId: string; confirmation: string }
-  | { action: 'account'; uid: string; disabled: boolean }
+  | { action: 'unlink'; deviceId: string; uid: string; confirmation: string; acknowledged: boolean; nextUid?: string }
+  | { action: 'unlinkAll'; deviceId: string; confirmation: string; acknowledged: boolean }
+  | { action: 'account'; uid: string; disabled: boolean; confirmation: string }
+  | { action: 'resetUserLimit'; uid: string; limit: UserLimit }
+  | { action: 'resetBudget'; budget: BudgetName; confirmation: string }
+  | { action: 'setBudget'; budget: BudgetName; enabled: boolean; cap: number; confirmation: string }
   | { action: 'deviceReset'; deviceId: string; confirmation: string; acknowledged: boolean }
   | { action: 'deviceAuth'; deviceId: string; disabled: boolean; confirmation: string; acknowledged: boolean }
 

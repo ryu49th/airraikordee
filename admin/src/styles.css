@@ -152,6 +152,7 @@ tr.selected .unit-icon { color: var(--green); background: #1b3c38; border-color:
   .brand small { font-size: 10px; }
   .content { padding: 17px 12px 22px; }
   .banner { padding-inline: 12px; }
+  .banner > span:first-child { display: none; }
   .page-heading { align-items: start; gap: 8px; margin-bottom: 14px; }
   .page-heading h1 { font-size: 25px; }
   .page-heading p { font-size: 12px; max-width: 25ch; }
@@ -185,6 +186,10 @@ tr.selected .unit-icon { color: var(--green); background: #1b3c38; border-color:
 .member .icon-button, .claim-entry .icon-button { width: 31px; height: 31px; flex-shrink: 0; }
 .claim-entry { padding-block: 7px; }
 .settings { display: grid; gap: 8px; }
+.limits { margin-top: 16px; }
+.quota { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 16px; margin-bottom: 14px; }
+.quota .surface { display: grid; gap: 8px; align-content: start; }
+.quota-count { font-size: 30px; font-variant-numeric: tabular-nums; }
 .inline-warning { color: #ffd28e; border: 1px solid #655239; background: #302a24; padding: 8px 11px; border-radius: 7px; margin-bottom: 14px; }
 .error { color: #ffb4b1; }
 .danger { display: inline-flex; align-items: center; justify-content: center; min-height: 38px; padding: 7px 13px; border: 1px solid #945851; border-radius: 7px; font-weight: 600; background: #3d2b2c; color: #ffd1ce; }
