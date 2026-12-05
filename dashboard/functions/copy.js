@@ -9,10 +9,12 @@ const COMMANDS = [
   { say: "วิธีใช้", does: "ดูคำสั่งทั้งหมด" },
 ];
 
-const HELP = "พิมพ์คำสั่งได้เลย\n\n" + COMMANDS.map((c) => `${c.say} – ${c.does}`).join("\n") + "\n\nหรือถามเป็นประโยคก็ได้ เช่น\nห้องฝุ่นเยอะไหม";
-const HOW_TO_LINK = "ยังไม่ได้เชื่อมบัญชี\nเปิดแอป ไปที่ตั้งค่า แล้วเลือก LINE\nกดสร้างรหัส แล้วพิมพ์ เชื่อม ตามด้วยรหัส 8 ตัว เช่น\n\nเชื่อม K7Q2M9XR\n\nรหัสใช้ได้ 10 นาที";
+// one command in a sentence: inside double quotes. Several commands: one per line, "-> " then the command in double quotes, then " – " and what it does.
+const cmdLine = (say, does) => `-> "${say}"` + (does ? ` – ${does}` : "");
+const HELP = "พิมพ์คำสั่งได้เลย\n" + COMMANDS.map((c) => cmdLine(c.say, c.does)).join("\n") + "\n\nหรือพิมพ์ถามเป็นประโยคก็ได้ เช่น\n" + cmdLine("ห้องฝุ่นเยอะไหม");
+const HOW_TO_LINK = "ยังไม่ได้เชื่อมบัญชี\nเปิดแอป ไปที่ตั้งค่า แล้วเลือก LINE\nกดสร้างรหัส แล้วพิมพ์ \"เชื่อม\" ตามด้วยรหัส 8 ตัว เช่น \"เชื่อม K7Q2M9XR\"\nรหัสใช้ได้ 10 นาที";
 const WELCOME = "ยินดีต้อนรับสู่ AirRaiKorDee\nเครื่องฟอกอากาศที่ช่วยลดฝุ่นในบ้าน\n\n" + HOW_TO_LINK;
-const ASK_PROMPT = "พิมพ์คำถามได้เลย เช่น\n\nห้องฝุ่นเยอะไหม\nควรเปิดพัดลมแรงไหม\n\nผู้ช่วยจะตอบจากข้อมูลของเครื่อง ถามได้วันละ 15 ข้อ";
+const ASK_PROMPT = "พิมพ์คำถามได้เลย เช่น\n" + cmdLine("ห้องฝุ่นเยอะไหม") + "\n" + cmdLine("ควรเปิดพัดลมแรงไหม") + "\nผู้ช่วยจะตอบจากข้อมูลของเครื่อง ถามได้วันละ 15 ข้อ";
 
 const T = {
   codeBad: "รหัสนี้ใช้ไม่ได้ เปิดแอป ไปที่ตั้งค่า แล้วเลือก LINE เพื่อสร้างรหัสใหม่ จากนั้นส่งรหัสใหม่มาได้เลย",
@@ -29,7 +31,7 @@ const T = {
   unlinkAsk: "เลิกเชื่อมบัญชีนี้กับ LINE ไหม ถ้าเลิก แชตนี้จะไม่ได้รับแจ้งเตือนอีก",
   unlinkKeep: "บัญชียังเชื่อมกับ LINE อยู่ ใช้งานต่อได้เลย",
   alreadyLinked: "บัญชีนี้เชื่อมแล้ว",
-  fanRange: "ตั้งพัดลมได้ 0 ถึง 100 เช่น\n\nพัดลม 60",
+  fanRange: 'ตั้งพัดลมได้ 0 ถึง 100 เช่น พิมพ์ "พัดลม 60"',
   noDevice: "บัญชีนี้ยังไม่มีเครื่อง เพิ่มเครื่องในแอปก่อน",
   fanAuto: "ตอนนี้เครื่องปรับพัดลมให้เองแล้ว",
   fanSet: (n) => `ตั้งพัดลมเป็น ${n}% แล้ว กดปุ่มพัดลมอัตโนมัติเพื่อให้เครื่องปรับเอง`,
@@ -63,8 +65,27 @@ const PM_BANDS = [[15, "ดีมาก"], [25, "ดี"], [37.5, "ปานก�
 const MODE = { aim_person: "หันไปทางคน", survey: "สำรวจห้อง", night: "โหมดกลางคืน", idle: "พัก" };
 const CHARGE = { IDLE: "ไม่ได้เสียบสาย", DOCKED: "เสียบสายแล้ว ยังไม่ชาร์จ", CHARGING: "กำลังชาร์จ", FULL: "ชาร์จเต็ม", FAULT: "ผิดปกติ", FIELD_TEST: "โหมดทดสอบ" };
 const CAUSE = { window_open: "เปิดหน้าต่าง", cooking: "ทำอาหาร", incense_candle: "ธูปหรือเทียน", smoking: "สูบบุหรี่", outdoor_infiltration: "ฝุ่นจากข้างนอก", unknown: "ยังไม่ทราบ" };
-const BTN = { openApp: "เปิดแอป", fanAuto: "พัดลมอัตโนมัติ", mute: "พักแจ้งเตือน 1 ชม.", yes: "เลิกเชื่อม", no: "ไม่เลิกเชื่อม" };
+const ALERT = {
+  room: "ห้องนั่งเล่น",
+  label: { info: "แจ้งให้ทราบ", warn: "เตือน", crit: "ด่วน", ok: "ดีขึ้นแล้ว" },
+  color: { info: "#5fd4a0", warn: "#f0a04b", crit: "#ef6a5b", ok: "#5fd4a0" },
+  iconFile: { info: "info", warn: "warn", crit: "crit", ok: "ok" },
+  pm: [
+    { max: 37.5, word: "ปานกลาง", level: "warn", action: "เปิดพัดลมไว้ และเลี่ยงทำสิ่งที่ทำให้เกิดฝุ่น" },
+    { max: 75, word: "ไม่ดี", level: "warn", action: "ปิดหน้าต่างแล้วหยุดกิจกรรมที่ทำให้เกิดฝุ่น เช่น ทำอาหารหรือจุดธูป" },
+    { max: Infinity, word: "อันตราย", level: "crit", action: "ปิดหน้าต่างทันที และอยู่ในห้องที่เปิดเครื่องไว้" },
+  ],
+  reasonCause: { cooking: "น่าจะมาจากการทำอาหาร", window_open: "น่าจะมาจากหน้าต่างที่เปิดอยู่", incense_candle: "น่าจะมาจากธูปหรือเทียน", smoking: "น่าจะมาจากการสูบบุหรี่", outdoor_infiltration: "น่าจะเป็นฝุ่นที่เข้ามาจากข้างนอก" },
+  offlineHead: (room) => `${room} เครื่องออฟไลน์`,
+  filterHead: "ไส้กรองอุดตัน",
+  recoveredHead: (room, n) => `${room} ฝุ่นลดแล้ว ${n}`,
+  recoveredReason: "ค่าฝุ่นกลับมาอยู่ในระดับปกติ",
+  recoveredAction: "ไม่ต้องทำอะไร เครื่องจะปรับพัดลมให้เอง",
+  at: (hhmm) => `เมื่อ ${hhmm} น.`,
+  alt: (label, head, action) => `${label} · ${head} · ${action}`,
+};
+const BTN = { openApp: "เปิดแอป", fanAuto: "พัดลมอัตโนมัติ", mute: "เงียบ 1 ชม.", yes: "เลิกเชื่อม", no: "ไม่เลิกเชื่อม" };
 const MENU_QUICK = ["ข้อมูล", "สาเหตุ", "พัดลมอัตโนมัติ", "วิธีใช้"];
 const FAN_QUICK = ["พัดลมอัตโนมัติ", "พัดลม 30", "พัดลม 60", "พัดลม 100"];
 
-module.exports = { COMMANDS, HELP, HOW_TO_LINK, WELCOME, ASK_PROMPT, T, ADVICE, LEVEL_TAG, PM_BANDS, MODE, CHARGE, CAUSE, BTN, MENU_QUICK, FAN_QUICK };
+module.exports = { ALERT, cmdLine, COMMANDS, HELP, HOW_TO_LINK, WELCOME, ASK_PROMPT, T, ADVICE, LEVEL_TAG, PM_BANDS, MODE, CHARGE, CAUSE, BTN, MENU_QUICK, FAN_QUICK };

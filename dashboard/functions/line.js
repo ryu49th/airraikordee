@@ -17,6 +17,10 @@ function verifySignature(rawBody, signature, channelSecret) {
 }
 
 // NFKC would split Thai sara am (ำ) in two, so only full-width ASCII and Thai digits are converted by hand
+function shownCommand(x) {
+  const t = String(x || "").trim(), m = t.match(/^(?:->\s*)?["“”]([^"“”]+)["“”](?:\s+[–-]\s+.*)?$/);
+  return m ? m[1] : t;
+}
 const thaiDigits = (x) => x.replace(/[\uFF01-\uFF5E]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).replace(/\u3000/g, " ").replace(/[๐-๙]/g, (d) => String(d.charCodeAt(0) - 0x0e50));
 function normalise(text) {
   return thaiDigits(String(text || "")).replace(/\s+/g, " ").trim()
@@ -25,13 +29,13 @@ function normalise(text) {
 const FAN_WORDS = { แรงสุด: 100, แรง: 100, กลาง: 60, เบา: 30, เงียบ: 20 };
 
 function parseCommand(text) {
-  const raw = thaiDigits(String(text || "")).trim();
+  const raw = thaiDigits(shownCommand(text)).trim();
   const link = raw.match(/^(?:เชื่อม|ผูก|link)\s*(.+)$/i);
   if (link) {
     const code = link[1].replace(/[\s-]/g, "").toUpperCase();
     return LINK_RE.test(code) ? { cmd: "link", arg: code } : { cmd: "bad_code" };
   }
-  const t = normalise(text);
+  const t = normalise(shownCommand(text));
   if (/^(?:สมัคร|ลงทะเบียน|register)(?:\s.*)?$/i.test(t)) return { cmd: "signup" };
   if (/^(?:ข้อมูล|สถานะ|ค่าฝุ่น|ดูค่าฝุ่น|status|data)$/i.test(t)) return { cmd: "status" };
   if (/^(?:แอป|เปิดแอป|แดชบอร์ด|เปิดแดชบอร์ด|dashboard|app)$/i.test(t)) return { cmd: "dashboard" };
@@ -157,20 +161,51 @@ function flexStatus(snap, now, appUri, room = "ห้องนั่งเล่
       { type: "button", style: "secondary", action: { type: "message", label: C.BTN.fanAuto, text: "พัดลมอัตโนมัติ" } }] } } };
 }
 
-const LEVEL_COLOR = { info: "#5fd4a0", warn: "#f0a04b", crit: "#ef6a5b" };
-// an alert as a Flex card; only non-critical alerts get the snooze button (a critical one must never be silenced)
-function flexAlert(a, appUri) {
+const ICON_BASE = "https://airraikordee.web.app/line/";
+const hhmm = (ts) => new Date((ts + 7 * 3600) * 1000).toISOString().slice(11, 16);
+
+function pmOf(a) { const m = String(a.text || "").match(/PM2\.5\s+(\d+(?:\.\d+)?)/); return m ? Math.round(Number(m[1])) : null; }
+
+function alertParts(a, opts = {}) {
+  const A = C.ALERT, room = opts.room || A.room, now = opts.now || Date.now() / 1000;
   const advice = ADVICE_TH[a.type];
+  let level = a.level, head = a.title, reason = a.text || "", action = advice || "";
+  if (a.type === "pm_high") {
+    const n = pmOf(a), band = n == null ? A.pm[1] : A.pm.find((b) => n <= b.max);
+    level = band.level; head = n == null ? `${room} ฝุ่นสูง` : `${room} ฝุ่นสูง ${n}`; action = band.action;
+    const c = opts.cause;
+    if (c && typeof c.ts === "number" && now - c.ts < 1800 && A.reasonCause[c.cause]) reason = A.reasonCause[c.cause];
+    else if (n != null) reason = `PM2.5 ${n} µg/m³ อยู่ในระดับ${band.word}`;
+  } else if (a.type === "node_offline") { head = A.offlineHead(room); }
+  else if (a.type === "filter_clogged") { head = A.filterHead; }
+  return { level, head, reason, action, time: A.at(hhmm(typeof a.ts === "number" ? a.ts : now)) };
+}
+
+function alertBubble(level, head, reason, action, time, appUri, snooze) {
+  const A = C.ALERT, color = A.color[level] || A.color.warn;
   const footer = [{ type: "button", style: "primary", action: { type: "uri", label: C.BTN.openApp, uri: appUri } }];
-  if (a.level !== "crit") footer.push({ type: "button", style: "secondary", action: { type: "postback", label: C.BTN.mute, data: "mute=" + SNOOZE_S, displayText: C.BTN.mute } });
-  return { type: "flex", altText: `${a.title}: ${a.text || ""}`.slice(0, 400), contents: {
+  if (snooze) footer.push({ type: "button", style: "secondary", action: { type: "postback", label: C.BTN.mute, data: "mute=" + SNOOZE_S, displayText: C.BTN.mute } });
+  return { type: "flex", altText: A.alt(A.label[level], head, action).slice(0, 400), contents: {
     type: "bubble", size: "kilo",
-    header: { type: "box", layout: "vertical", backgroundColor: LEVEL_COLOR[a.level] || LEVEL_COLOR.warn, paddingAll: "4px", contents: [] },
+    header: { type: "box", layout: "horizontal", backgroundColor: color, paddingAll: "10px", spacing: "sm", contents: [
+      { type: "image", url: ICON_BASE + "lvl-" + A.iconFile[level] + ".png", size: "20px", aspectMode: "fit", flex: 0 },
+      { type: "text", text: A.label[level], weight: "bold", size: "sm", color: "#10202c", gravity: "center" }] },
     body: { type: "box", layout: "vertical", spacing: "sm", contents: [
-      { type: "text", text: a.title, weight: "bold", size: "lg", wrap: true },
-      ...(a.text ? [{ type: "text", text: a.text, wrap: true, size: "sm", color: "#4a5563" }] : []),
-      ...(advice ? [{ type: "text", text: T.adviceLabel + advice, wrap: true, size: "sm" }] : [])] },
+      { type: "text", text: head, weight: "bold", size: "lg", wrap: true },
+      ...(reason ? [{ type: "text", text: reason, wrap: true, size: "sm", color: "#4a5563" }] : []),
+      ...(action ? [{ type: "text", text: action, wrap: true, size: "sm", weight: "bold" }] : []),
+      { type: "text", text: time, size: "xs", color: "#6b7787" }] },
     footer: { type: "box", layout: "vertical", spacing: "sm", contents: footer } } };
+}
+
+function flexAlert(a, appUri, opts = {}) {
+  const p = alertParts(a, opts);
+  return alertBubble(p.level, p.head, p.reason, p.action, p.time, appUri, p.level !== "crit");
+}
+
+function flexRecovered(n, appUri, opts = {}) {
+  const A = C.ALERT, room = opts.room || A.room, now = opts.now || Date.now() / 1000;
+  return alertBubble("ok", A.recoveredHead(room, n), A.recoveredReason, A.recoveredAction, A.at(hhmm(now)), appUri, false);
 }
 
 function parsePostback(data) {
@@ -189,4 +224,4 @@ function withQuickReplies(text, labels = C.MENU_QUICK) {
   return { type: "text", text, quickReply: { items: labels.map((t) => ({ type: "action", action: { type: "message", label: t, text: t } })) } };
 }
 
-module.exports = { confirmUnlink, normalise, C, flexStatus, flexAlert, parsePostback, snoozed, withQuickReplies, SNOOZE_S, buildPrompt, extractAnswer, verifySignature, parseCommand, formatStatus, formatCause, formatAlert, isFresh, fanConfig, pmBand, codeFresh, finishReason, apiBase, eventDay, oldDays, dayKey, STALE_S, LOGIN_ORIGINS, HELP, ASK_PROMPT, HOW_TO_LINK, ADVICE_TH, LINK_RE };
+module.exports = { flexRecovered, alertParts, pmOf, confirmUnlink, normalise, C, flexStatus, flexAlert, parsePostback, snoozed, withQuickReplies, SNOOZE_S, buildPrompt, extractAnswer, verifySignature, parseCommand, formatStatus, formatCause, formatAlert, isFresh, fanConfig, pmBand, codeFresh, finishReason, apiBase, eventDay, oldDays, dayKey, STALE_S, LOGIN_ORIGINS, HELP, ASK_PROMPT, HOW_TO_LINK, ADVICE_TH, LINK_RE };

@@ -226,9 +226,10 @@ exports.lineAlert = onValueCreated({ ref: "/devices/{deviceId}/alerts/{key}", se
   if ((await val("devices/" + deviceId + "/config/notify/line/enabled")) === false) return;
   if (a.level !== "crit" && line.snoozed(await val("devices/" + deviceId + "/config/notify/line/snooze_until"), nowS())) return;
   // reads every link: fine for a handful of users; add a device -> users index if that grows
+  const cause = a.type === "pm_high" ? await val("devices/" + deviceId + "/cause/latest") : null;
   const links = Object.entries((await val("lineLinks")) || {});
   await Promise.all(links.map(async ([lineUserId, { uid }]) => {
-    if (await val("users/" + uid + "/devices/" + deviceId)) await push(lineUserId, line.flexAlert(a, "https://liff.line.me/" + LIFF_ID.value()));
+    if (await val("users/" + uid + "/devices/" + deviceId)) await push(lineUserId, line.flexAlert(a, "https://liff.line.me/" + LIFF_ID.value(), { cause }));
   }));
 });
 

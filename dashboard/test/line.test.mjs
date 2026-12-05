@@ -188,7 +188,7 @@ test("flexAlert: critical alerts have no snooze button, others do; postback pars
   const warn = flexAlert({ type: "pm_high", level: "warn", title: "PM2.5 สูง", text: "62" }, APP);
   const crit = flexAlert({ type: "node_offline", level: "crit", title: "ออฟไลน์", text: "x" }, APP);
   assert.equal(warn.contents.footer.contents.length, 2);
-  assert.deepEqual(warn.contents.footer.contents[1].action, { type: "postback", label: "พักแจ้งเตือน 1 ชม.", data: "mute=3600", displayText: "พักแจ้งเตือน 1 ชม." });
+  assert.deepEqual(warn.contents.footer.contents[1].action, { type: "postback", label: "เงียบ 1 ชม.", data: "mute=3600", displayText: "เงียบ 1 ชม." });
   assert.equal(crit.contents.footer.contents.length, 1);
   assert.equal(crit.contents.header.backgroundColor, "#ef6a5b");
   assert.deepEqual(parsePostback("mute=3600"), { cmd: "mute", seconds: 3600 });
