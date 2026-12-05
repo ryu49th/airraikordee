@@ -1,12 +1,13 @@
 # Gateway modules that run as services (python module paths, one per line). install.sh enables each one.
-# Remove a line (or `sudo systemctl disable airraikordee@<module>`) to leave a module off.
+# A line starting with ! is a module that exists but stays off: install.sh skips it (and disables it if it was on).
+# To switch, move the ! to the other line and run install.sh again (or `sudo systemctl disable airraikordee@<module>`).
 bridge.uart_bridge
 cloud.uploader
 cloud.config_listener
 health.health
 brain.decision
 sensors.dht11_reader
-# sensors.bme280_reader   (both publish ab/gw/env: enable only one)
+!sensors.bme280_reader   # off: both sensor readers publish ab/gw/env, so only one may run (DHT11 for now)
 vision.vision
 ai.cause_rules
 ai.cause_cloud

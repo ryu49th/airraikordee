@@ -29,6 +29,7 @@ uploader:
   backoff_min_s: 1
   backoff_max_s: 300
   max_rows: 500000                  # oldest rows are dropped past this so the SD card never fills up
+  storage_bucket: airraikordee.firebasestorage.app                # Firebase Storage bucket for shared alert photos (empty = photos are not shared; see cloud/photo_share.py)
   stats_every_s: 10
   timeout_s: 10
   # Firebase paths and fields: docs/protocol.md "Firebase Realtime Database" (Farn's data contract).

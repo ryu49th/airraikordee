@@ -341,7 +341,7 @@ interface AlertRecord {
 
 ```ts
 type AlertType = "pm_high" | "node_offline" | "uart_fail" | "charge_cut_temp" | "charge_fault"
-               | "battery_low" | "charge_full" | "filter_clogged" | "stop_pressed";
+               | "battery_low" | "charge_full" | "filter_clogged" | "stop_pressed" | "pm_recovered";
 ```
 
 | `type` | `level` | When |
@@ -355,6 +355,7 @@ type AlertType = "pm_high" | "node_offline" | "uart_fail" | "charge_cut_temp" | 
 | `charge_full` | info | Node 2 reached FULL |
 | `filter_clogged` | warn | fan RPM well below the filter baseline at the same `fan_pct` |
 | `stop_pressed` | info | stop button pressed on the unit |
+| `pm_recovered` | info | `pm_high` ended: PM2.5 is back under 90 % of `config.pm_alert`; stays in `state.alerts` for 60 s (`decision.pm_recovered_show_s`) so the uploader writes one `alerts/` entry |
 
 **`health`**:
 ```ts
@@ -577,3 +578,12 @@ These add to the MQTT table above and leave it unchanged.
       last_error: string | null;
     }
     ```
+
+### รูปในการแจ้งเตือน (Firebase Storage)
+
+รูปประกอบการแจ้งเตือนเก็บที่เดียวใน Firebase Storage เพื่อให้ผู้แจ้งเตือนทุกช่องทาง (Discord, LINE) ใช้ลิงก์เดียวกัน ไม่อัปโหลดซ้ำ
+
+- Jetson เบลอใบหน้าก่อน แล้วอัปโหลดครั้งเดียวไปที่ `alert_photos/<deviceId>/<ts>-<type>.jpg` ด้วยบัญชีเครื่อง (`ts` และ `type` คือค่าเดียวกับในระเบียน `alerts/<key>`)
+- ผู้อ่านหารูปจากชื่อนี้ได้โดยไม่ต้องมีฟิลด์เพิ่มใน `alerts/<key>` และอ่านผ่านลิงก์ที่มีโทเคนเท่านั้น (กฎ Storage ไม่ให้ list หรืออ่านสาธารณะ)
+- รูปถูกลบอัตโนมัติหลัง 1 วัน
+- ตั้งค่าที่ `uploader.storage_bucket` ใน `gateway/config.yaml` (ว่าง = ไม่แชร์รูป)

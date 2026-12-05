@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { initializeApp } from "firebase/app";
 import {
   createUserWithEmailAndPassword, getAuth, onAuthStateChanged, reload, sendEmailVerification,
@@ -18,15 +18,20 @@ import { lineToken, type LiffSdk } from "../lib/lineSignIn";
 import { LINK_ALPHABET } from "../lib/logic.js";
 import { routeOf } from "../lib/route";
 import { setScanner } from "../lib/scan";
+import { CameraScanner } from "../ui/CameraScanner";
 
 const SDK = "https://static.line-scdn.net/liff/edge/2/sdk.js";
-const page = "entry-card mx-auto flex min-h-full w-full flex-col justify-center gap-3 px-6 py-5 text-ink [&>*]:shrink-0";
+const stack = "flex min-w-0 flex-col gap-3 [&>*]:shrink-0";
 const field = "min-h-12 w-full rounded-xl border border-glass-line bg-black/25 px-4 text-[16px]";
 const primary = "min-h-12 rounded-full bg-white px-5 text-[16px] font-semibold text-[#12222e] disabled:opacity-60";
 const secondary = "min-h-11 rounded-full border border-glass-line px-4 text-[15px] disabled:opacity-60";
 
 function SignInFrame({ phone, children }: { phone: boolean; children: ReactNode }) {
-  return <div className={phone ? "mx-auto h-full max-w-[480px]" : "web-layout h-full"}><div className="entry-surface scroll-y h-full bg-[#13222f]">{children}</div></div>;
+  return (
+    <main className={phone ? "mx-auto h-full max-w-[480px]" : "auth-viewport h-full"}>
+      <div className="auth-surface scroll-y h-full bg-[#13222f]">{children}</div>
+    </main>
+  );
 }
 
 function loadLiff(): Promise<LiffSdk> {
@@ -58,6 +63,11 @@ export default function RealApp() {
   const resend = useRef(new Map<string, number>());
   const [now, setNow] = useState(Date.now);
   const [route] = useState(() => routeOf(location));
+  const [cameraScan, setCameraScan] = useState<((value?: string) => void) | null>(null);
+  const finishCameraScan = useCallback((value?: string) => {
+    setCameraScan(null);
+    cameraScan?.(value);
+  }, [cameraScan]);
 
   useEffect(() => {
     let active = true;
@@ -86,6 +96,10 @@ export default function RealApp() {
         } catch { sdk = null; }
       }
 
+      if (!sdk?.isInClient()) {
+        setScanner(() => new Promise((resolve) => setCameraScan(() => resolve)));
+      }
+
       await auth.authStateReady();
       if (!active) return;
       if (!auth.currentUser && sdk && c.liff && (sdk.isInClient() || sdk.isLoggedIn())) {
@@ -99,8 +113,12 @@ export default function RealApp() {
       if (!active) return;
 
       const publish = (u: User | null) => {
-        if (!u) return setState({ step: "signin" });
+        if (!u) {
+          setCameraScan(null);
+          return setState({ step: "signin" });
+        }
         if (requiresEmailVerification(u)) {
+          setCameraScan(null);
           return setState({
             step: "verify", user: u,
             check: async () => {
@@ -113,7 +131,7 @@ export default function RealApp() {
             },
           });
         }
-        const be = new FirebaseBackend(db, u.uid, { name: u.displayName || u.email?.split("@")[0] || "ฉัน", color: 160 }, callables, true, () => signOut(auth));
+        const be = new FirebaseBackend(db, u.uid, { name: u.displayName || u.email?.split("@")[0] || "ฉัน", color: 160 }, callables, () => signOut(auth));
         if (!u.uid.startsWith("line:")) {
           be.lineLinkCode = async () => {
             const code = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => LINK_ALPHABET[b % LINK_ALPHABET.length]).join("");
@@ -127,7 +145,7 @@ export default function RealApp() {
     })().catch(() => {
       if (active) setState({ step: "error", text: "เข้าสู่ระบบไม่สำเร็จ ตรวจอินเทอร์เน็ตแล้วลองใหม่" });
     });
-    return () => { active = false; off(); };
+    return () => { active = false; off(); setScanner(null); };
   }, []);
 
   useEffect(() => {
@@ -160,16 +178,21 @@ export default function RealApp() {
   const status = feedback && <p role={feedback.error ? "alert" : "status"} className={feedback.error ? "text-[14px] text-danger" : "text-[14px] text-ink-dim"}>{feedback.text}</p>;
   const phone = liff?.isInClient() ?? false;
 
-  if (state.step === "ready") return <AppRoot key={state.be.me().id} be={state.be} start={route} phone={phone} />;
-  if (state.step === "loading") return <SignInFrame phone={phone}><div className={page + " items-center"}>กำลังเปิด…</div></SignInFrame>;
+  if (state.step === "ready") return (
+    <>
+      <AppRoot key={state.be.me().id} be={state.be} start={route} phone={phone} />
+      {cameraScan && <CameraScanner onFinish={finishCameraScan} />}
+    </>
+  );
+  if (state.step === "loading") return <SignInFrame phone={phone}><div className="auth-page flex min-h-full flex-col items-center justify-center px-6 py-5 text-center"><p className="w-full" role="status">กำลังเปิด…</p></div></SignInFrame>;
   if (state.step === "error") {
-    return <SignInFrame phone={phone}><div className={page + " items-center text-center"} role="alert"><p>{state.text}</p><button onClick={() => location.reload()} className={primary}>ลองใหม่</button></div></SignInFrame>;
+    return <SignInFrame phone={phone}><div className={"auth-page min-h-full items-center justify-center px-6 py-5 text-center " + stack} role="alert"><p className="w-full">{state.text}</p><button onClick={() => location.reload()} className={primary}>ลองใหม่</button></div></SignInFrame>;
   }
   if (state.step === "verify") {
     const wait = secondsUntilResend(resend.current.get(state.user.uid) ?? 0, now);
     return (
       <SignInFrame phone={phone}>
-        <section className={page}>
+        <section className={"auth-page auth-card mx-auto min-h-full justify-center px-6 py-5 " + stack}>
           <h1 className="text-[26px] font-semibold">{UNVERIFIED_EMAIL}</h1>
           <p className="break-words text-ink-dim">เปิดลิงก์ยืนยันในอีเมล {state.user.email} แล้วกลับมาลงทะเบียนเครื่อง</p>
           {status}
@@ -231,23 +254,25 @@ export default function RealApp() {
 
   return (
     <SignInFrame phone={phone}>
-      <form className={page} noValidate onSubmit={submit}>
-        <h1 className="text-[26px] font-semibold">พัดลมฟอกอากาศ</h1>
-        {liff && <button type="button" disabled={busy} onClick={viaLine} className="min-h-12 rounded-full bg-[#06c755] text-[16px] font-semibold text-[#06210f] disabled:opacity-60">เข้าสู่ระบบด้วย LINE</button>}
-        <p className="text-[14px] text-ink-dim">{mode === "signup" ? "สมัครด้วยอีเมล" : "หรือใช้อีเมล"}</p>
-        <input className={field} type="email" autoComplete="username" aria-label="อีเมล" placeholder="อีเมล" value={email} onChange={(e) => setEmail(e.target.value)} />
-        <input className={field} type="password" autoComplete={mode === "signup" ? "new-password" : "current-password"} aria-label="รหัสผ่าน" placeholder="รหัสผ่าน" value={pw} onChange={(e) => setPw(e.target.value)} />
-        {status}
-        <button disabled={busy} className={primary}>{mode === "signup" ? "สมัครด้วยอีเมล" : "เข้าสู่ระบบ"}</button>
-        <div className="flex flex-wrap gap-2">
-          <button type="button" disabled={busy} className={secondary + " flex-1"} onClick={() => {
-            setMode(mode === "signin" ? "signup" : "signin");
-            setPw("");
-            setFeedback(null);
-          }}>{mode === "signup" ? "กลับไปเข้าสู่ระบบ" : "สมัครด้วยอีเมล"}</button>
-          {mode === "signin" && <button type="button" disabled={busy} className={secondary + " flex-1"} onClick={reset}>ลืมรหัสผ่าน</button>}
-        </div>
-      </form>
+      <div className="auth-page auth-signin mx-auto flex min-h-full flex-col justify-center gap-3 px-6 py-5">
+        <h1 className="auth-brand shrink-0 text-[26px] font-semibold">พัดลมฟอกอากาศ</h1>
+        <form className={"auth-card shrink-0 " + stack} noValidate onSubmit={submit}>
+          {liff && <button type="button" disabled={busy} onClick={viaLine} className="min-h-12 rounded-full bg-[#06c755] text-[16px] font-semibold text-[#06210f] disabled:opacity-60">เข้าสู่ระบบด้วย LINE</button>}
+          <p className="text-[14px] text-ink-dim">{mode === "signup" ? "สมัครด้วยอีเมล" : "หรือใช้อีเมล"}</p>
+          <input className={field} type="email" autoComplete="username" aria-label="อีเมล" placeholder="อีเมล" value={email} onChange={(e) => setEmail(e.target.value)} />
+          <input className={field} type="password" autoComplete={mode === "signup" ? "new-password" : "current-password"} aria-label="รหัสผ่าน" placeholder="รหัสผ่าน" value={pw} onChange={(e) => setPw(e.target.value)} />
+          {status}
+          <button disabled={busy} className={primary}>{mode === "signup" ? "สมัครด้วยอีเมล" : "เข้าสู่ระบบ"}</button>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" disabled={busy} className={secondary + " flex-1"} onClick={() => {
+              setMode(mode === "signin" ? "signup" : "signin");
+              setPw("");
+              setFeedback(null);
+            }}>{mode === "signup" ? "กลับไปเข้าสู่ระบบ" : "สมัครด้วยอีเมล"}</button>
+            {mode === "signin" && <button type="button" disabled={busy} className={secondary + " flex-1"} onClick={reset}>ลืมรหัสผ่าน</button>}
+          </div>
+        </form>
+      </div>
     </SignInFrame>
   );
 }

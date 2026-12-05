@@ -2,12 +2,15 @@
 const { onSchedule } = require("firebase-functions/v2/scheduler");
 const { onCall, onRequest } = require("firebase-functions/v2/https");
 const { onValueCreated, onValueDeleted } = require("firebase-functions/v2/database");
+const { onSchedule } = require("firebase-functions/v2/scheduler");
+const logger = require("firebase-functions/logger");
 const { defineSecret, defineString } = require("firebase-functions/params");
 const { initializeApp } = require("firebase-admin/app");
 const { getDatabase } = require("firebase-admin/database");
 const { getAuth } = require("firebase-admin/auth");
 const { getStorage } = require("firebase-admin/storage");
 const { alertPhotoUrl } = require("./alert-photo");
+const { deleteExpiredAlertPhotos } = require("./alert-photo-cleanup");
 const line = require("./line");
 const { activeDeviceOf, sendAlertToMembers } = require("./devices");
 const accounts = require("./device-accounts");
@@ -25,7 +28,7 @@ const LIFF_ID = defineString("LIFF_ID");
 const RICHMENU_AFTER = defineString("RICHMENU_AFTER", { default: "none" });
 const menuAfter = () => { const v = RICHMENU_AFTER.value(); return v && v !== "none" ? v : null; };   // "none" = not set yet (a deploy needs some value)   // id printed by richmenu.mjs: the menu for users who have a device
 const LOGIN_CHANNEL_ID = defineString("LINE_LOGIN_CHANNEL_ID");
-const LLM_MODEL = defineString("LLM_MODEL", { default: "gemini-2.5-flash" });          // pinned: an alias like "-latest" can change mid-semester
+const LLM_MODEL = defineString("LLM_MODEL", { default: "gemini-3.5-flash-lite" });          // pinned: an alias like "-latest" can change mid-semester
 const AI_PER_DAY = 15;                                                  // per LINE user, keeps the free quota
 const AI_TIMEOUT_MS = 8000;                                             // LINE expects a fast webhook answer
 const LINK_CODE_TTL_S = 10 * 60;                                        // a dashboard link code works for 10 minutes
@@ -119,7 +122,7 @@ async function ask(lineUserId, deviceId, question) {
     const r = await fetch(LLM_API() + "/v1beta/models/" + LLM_MODEL.value() + ":generateContent", {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_KEY.value() },
-      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: line.buildPrompt(question, context) }] }], generationConfig: { maxOutputTokens: 1024, temperature: 0.3, thinkingConfig: { thinkingBudget: 0 } } }),
+      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: line.buildPrompt(question, context) }] }], generationConfig: { maxOutputTokens: 1024, temperature: 0.3, thinkingConfig: { thinkingLevel: "minimal" } } }),
       signal: AbortSignal.timeout(AI_TIMEOUT_MS),
     });
     if (!r.ok) { console.error("llm", r.status); return fallback; }
@@ -236,6 +239,18 @@ exports.lineAlert = onValueCreated({ ref: "/devices/{deviceId}/alerts/{key}", se
   ]);
   const message = line.flexAlert(a, "https://liff.line.me/" + LIFF_ID.value(), { cause, photoUrl });
   await sendAlertToMembers(val, push, deviceId, message);
+});
+
+exports.cleanAlertPhotos = onSchedule({ schedule: "every 60 minutes", region: REGION }, async () => {
+  let counts;
+  try {
+    counts = await deleteExpiredAlertPhotos(getStorage().bucket());
+  } catch {
+    logger.error("Alert photo cleanup", { deleted: 0, failed: 1 });
+    return;
+  }
+  if (counts.failed) logger.error("Alert photo cleanup", counts);
+  else logger.info("Alert photo cleanup", counts);
 });
 
 // first sign-in from LINE creates the account and the link in one step; an account linked earlier by code is kept

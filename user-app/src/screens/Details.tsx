@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useState } from "react";
 import { DetachDevice, type Detach } from "./DetachDevice";
 import { SignOutButton } from "../ui/SignOutButton";
 import { Sheet } from "../ui/Sheet";
+import { useCommand } from "../lib/command";
 import { boxMode } from "../lib/logic.js";
 import * as Tabs from "@radix-ui/react-tabs";
 import * as Switch from "@radix-ui/react-switch";
@@ -19,16 +20,14 @@ const METRICS: { id: Metric; label: string; unit: string }[] = [
   { id: "rh", label: "ความชื้น", unit: "%" }, { id: "fanPct", label: "พัดลม", unit: "%" },
 ];
 const RANGES: { id: Range; label: string }[] = [{ id: "1h", label: "1 ชม." }, { id: "24h", label: "24 ชม." }, { id: "7d", label: "7 วัน" }];
-// causes already answered on this phone (keyed by house and cause time), so switching tabs cannot send a second answer
 const FAULTS: Record<string, string> = { over_current: "กระแสสูงเกิน", over_temp: "อุณหภูมิสูงเกิน", timer: "ชาร์จนานเกินเวลา" };
-const ANSWERED = new Set<string>();
 const SLOTS = Array.from({ length: 48 }, (_, i) => String(Math.floor(i / 2)).padStart(2, "0") + ":" + (i % 2 ? "30" : "00"));
 const tab = "min-h-11 flex-1 border-b-2 border-transparent px-2 text-[15px] text-ink-dim data-[state=active]:border-white data-[state=active]:font-semibold data-[state=active]:text-ink";
 
 export default function Details({ be, house, onClose, onDetach }: { be: Backend; house: House; onClose: () => void; onDetach: Detach }) {
   const [activeTab, setActiveTab] = useState("history");
   return (
-    <Sheet label="รายละเอียด" onClose={onClose}>
+    <Sheet swipeToOpen label="รายละเอียด" onClose={onClose}>
       <header className="flex items-center justify-between px-5 pt-[max(14px,env(safe-area-inset-top))]">
         <h2 className="min-w-0 break-words text-[18px] font-semibold">
           <span className="details-room">{house.device.room}</span>
@@ -66,11 +65,15 @@ function History({ be, house }: { be: Backend; house: House }) {
   const c = metric === "pm25" ? bandStyle(house.reading.pm25).color : "#8fb4ff";
   const cause = house.device.cause;
   const gid = "g" + useId().replace(/:/g, "");
-  const key = cause ? `${be.me().id}:${house.id}:${cause.ts}` : "";
-  const [, bump] = useState(0);
-  const answered = key && ANSWERED.has(key);
-  const [fbErr, setFbErr] = useState(false);
-  const answer = (ok: boolean) => { if (!cause || ANSWERED.has(key)) return; setFbErr(false); be.causeFeedback(house.id, cause.ts, ok).then(() => { ANSWERED.add(key); bump((n) => n + 1); }, () => setFbErr(true)); };
+  const feedback = useCommand(be, house.id, `cause:${cause?.ts ?? ""}`);
+  const answered = feedback.status === "saved" || feedback.status === "acknowledged";
+  const answer = (correct: boolean) => {
+    if (!cause) return;
+    void feedback.run(
+      () => be.causeFeedback(house.id, cause.ts, correct),
+      (written) => written ? "saved" : "acknowledged",
+    ).catch(() => {});
+  };
   const fmtT = (t: number) => { const d = new Date(t * 1000); return range === "7d" ? d.toLocaleDateString("th-TH", { weekday: "short" }) : d.toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" }); };
   return (
     <div className="space-y-4">
@@ -129,11 +132,11 @@ function History({ be, house }: { be: Backend; house: House }) {
           <div className="text-[18px] font-semibold">{cause.label}</div>
           {!answered ? (
             <div className="mt-3 flex gap-2">
-              <button onClick={() => answer(true)} className="min-h-11 flex-1 rounded-full bg-white text-[15px] font-semibold text-[#12222e]">ใช่</button>
-              <button onClick={() => answer(false)} className="min-h-11 flex-1 rounded-full border border-glass-line text-[15px]">ไม่ใช่</button>
+              <button disabled={feedback.status === "pending"} onClick={() => answer(true)} className="min-h-11 flex-1 rounded-full bg-white text-[15px] font-semibold text-[#12222e]">ใช่</button>
+              <button disabled={feedback.status === "pending"} onClick={() => answer(false)} className="min-h-11 flex-1 rounded-full border border-glass-line text-[15px]">ไม่ใช่</button>
             </div>
-          ) : <p className="mt-2 text-[14px] text-ink-dim">ขอบคุณ บันทึกคำตอบแล้ว</p>}
-          {fbErr && <p role="alert" className="mt-2 text-[14px] text-danger">บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง</p>}
+          ) : <p className="mt-2 text-[14px] text-ink-dim">{feedback.status === "saved" ? "ขอบคุณ บันทึกคำตอบแล้ว" : "ขอบคุณสำหรับคำตอบ"}</p>}
+          {feedback.status === "failed" && <p role="alert" className="mt-2 text-[14px] text-danger">บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง</p>}
         </Card>
       )}
     </div>
@@ -206,37 +209,53 @@ function Settings({ be, house, onDetach }: { be: Backend; house: House; onDetach
   useEffect(() => setRoom(d.room), [d.room]);
   useEffect(() => setName(house.name), [house.name]);
   useEffect(() => { if (!note) return; const t = setTimeout(() => setNote(null), 2500); return () => clearTimeout(t); }, [note]);
-  const save = (p: Promise<unknown>, revert?: () => void) =>
-    p.then(() => setNote({ ok: true, text: "บันทึกแล้ว" }), () => { revert?.(); setNote({ ok: false, text: "บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง" }); });
+  const roomCommand = useCommand(be, house.id, "room");
+  const nameCommand = useCommand(be, house.id, "name");
+  const pmCommand = useCommand(be, house.id, "pm-alert");
+  const nightEnabled = useCommand(be, house.id, "night-enabled");
+  const nightStart = useCommand(be, house.id, "night-start");
+  const nightEnd = useCommand(be, house.id, "night-end");
+  const filter = useCommand(be, house.id, "reset-filter");
+  const link = useCommand(be, house.id, "line-link");
+  const save = (command: ReturnType<typeof useCommand>, write: () => Promise<unknown>, revert?: () => void) =>
+    void command.run(async () => {
+      try {
+        await write();
+        setNote({ ok: true, text: "บันทึกแล้ว" });
+      } catch {
+        revert?.();
+        setNote({ ok: false, text: "บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง" });
+      }
+    });
   const field = "min-h-11 w-full rounded-xl border border-glass-line bg-black/25 px-3 text-[16px] disabled:opacity-70";
   const [linkCode, setLinkCode] = useState<string | null>(null);
   return (
     <div className="space-y-4">
-      {be.multi && <Card>
+      {be.householdEditing && <Card>
         <label className="block text-[14px] text-ink-dim" htmlFor={uid + "room"}>ชื่อห้อง</label>
-        <input id={uid + "room"} className={field} value={room} maxLength={30} disabled={!owner} onChange={(e) => setRoom(e.target.value)} onBlur={() => !room.trim() ? setRoom(d.room) : room !== d.room && save(be.rename(house.id, { room }), () => setRoom(d.room))} />
+        <input id={uid + "room"} className={field} value={room} maxLength={30} disabled={!owner || roomCommand.status === "pending"} onChange={(e) => setRoom(e.target.value)} onBlur={() => !room.trim() ? setRoom(d.room) : room !== d.room && save(roomCommand, () => be.rename(house.id, { room }), () => setRoom(d.room))} />
         <label className="mt-3 block text-[14px] text-ink-dim" htmlFor={uid + "hname"}>ชื่อบ้าน</label>
-        <input id={uid + "hname"} className={field} value={name} maxLength={30} disabled={!owner} onChange={(e) => setName(e.target.value)} onBlur={() => !name.trim() ? setName(house.name) : name !== house.name && save(be.rename(house.id, { house: name }), () => setName(house.name))} />
+        <input id={uid + "hname"} className={field} value={name} maxLength={30} disabled={!owner || nameCommand.status === "pending"} onChange={(e) => setName(e.target.value)} onBlur={() => !name.trim() ? setName(house.name) : name !== house.name && save(nameCommand, () => be.rename(house.id, { house: name }), () => setName(house.name))} />
         {!owner && <p className="mt-2 text-[13px] text-ink-dim">เจ้าของเท่านั้นที่เปลี่ยนชื่อได้</p>}
       </Card>}
       <Card>
         <div className="flex items-baseline justify-between"><label htmlFor={uid + "pma"} className="text-[16px] font-semibold">แจ้งเตือนเมื่อฝุ่นเกิน</label><span className="tabular-nums">{pm} µg/m³</span></div>
-        <Slider.Root className="relative mt-3 flex h-11 touch-none items-center" min={15} max={100} step={5} value={[pm]} onValueChange={([v]) => setPm(v)} onValueCommit={([v]) => save(be.setPmAlert(house.id, v), () => setPm(d.pmAlert))} aria-label="ระดับฝุ่นที่แจ้งเตือน">
+        <Slider.Root className="relative mt-3 flex h-11 touch-none items-center" min={15} max={100} step={5} value={[pm]} disabled={pmCommand.status === "pending"} onValueChange={([v]) => setPm(v)} onValueCommit={([v]) => save(pmCommand, () => be.setPmAlert(house.id, v), () => setPm(d.pmAlert))} aria-label="ระดับฝุ่นที่แจ้งเตือน">
           <Slider.Track className="relative h-1.5 grow rounded-full bg-white/20"><Slider.Range className="absolute h-full rounded-full bg-white" /></Slider.Track>
           <Slider.Thumb id={uid + "pma"} className="block size-7 rounded-full bg-white shadow" aria-label="ระดับฝุ่นที่แจ้งเตือน" />
         </Slider.Root>
       </Card>
       <Card>
         <div className="flex min-h-11 items-center justify-between gap-3">
-          <label htmlFor={uid + "night"} className="min-w-0 text-[16px] font-semibold">โหมดกลางคืน (ลดเสียงและพัดลม {d.nightStart}-{d.nightEnd})</label>
-          <Switch.Root id={uid + "night"} checked={d.nightEnabled} onCheckedChange={(v) => save(be.setNight(house.id, { enabled: v }))} className="relative h-11 w-[76px] shrink-0 rounded-full bg-white/20 data-[state=checked]:bg-[#5fd4a0]">
+          <label htmlFor={be.mock ? uid + "night" : undefined} className="min-w-0 text-[16px] font-semibold">เวลาโหมดกลางคืน</label>
+          {be.mock && <Switch.Root id={uid + "night"} checked={d.nightEnabled} disabled={nightEnabled.status === "pending"} onCheckedChange={(v) => save(nightEnabled, () => be.setNight(house.id, { enabled: v }))} className="relative h-11 w-[76px] shrink-0 rounded-full bg-white/20 data-[state=checked]:bg-[#5fd4a0]">
             <Switch.Thumb className="block size-9 translate-x-1 rounded-full bg-white transition-transform data-[state=checked]:translate-x-[36px]" />
-          </Switch.Root>
+          </Switch.Root>}
         </div>
-        <p className="text-[14px] text-ink-dim">ช่วงนี้พัดลมไม่เกิน {d.nightFanMax}% เครื่องไม่พูดตอบ หัวยังหันตามคน · ตั้งเวลาได้ด้านล่าง</p>
+        <p className="text-[14px] text-ink-dim">{be.mock ? `จำกัดพัดลมอัตโนมัติไม่เกิน ${d.nightFanMax}% เมื่อเปิดโหมดกลางคืน` : "ช่วงนี้เครื่องคงทิศทางลมล่าสุดและจำกัดความแรงพัดลมในโหมดอัตโนมัติ"}</p>
         <div className="mt-3 grid grid-cols-2 gap-3">
-          <label className="text-[13px] text-ink-dim">เริ่ม<select className={field} value={d.nightStart} onChange={(e) => save(be.setNight(house.id, { start: e.target.value }))}>{SLOTS.map((t) => <option key={t} value={t}>{t} น.</option>)}</select></label>
-          <label className="text-[13px] text-ink-dim">สิ้นสุด<select className={field} value={d.nightEnd} onChange={(e) => save(be.setNight(house.id, { end: e.target.value }))}>{SLOTS.map((t) => <option key={t} value={t}>{t} น.</option>)}</select></label>
+          <label className="text-[13px] text-ink-dim">เริ่ม<select className={field} value={d.nightStart} disabled={nightStart.status === "pending"} onChange={(e) => { const start = e.target.value; save(nightStart, () => be.setNight(house.id, { start })); }}>{SLOTS.map((t) => <option key={t} value={t}>{t} น.</option>)}</select></label>
+          <label className="text-[13px] text-ink-dim">สิ้นสุด<select className={field} value={d.nightEnd} disabled={nightEnd.status === "pending"} onChange={(e) => { const end = e.target.value; save(nightEnd, () => be.setNight(house.id, { end })); }}>{SLOTS.map((t) => <option key={t} value={t}>{t} น.</option>)}</select></label>
         </div>
       </Card>
       <Card>
@@ -244,16 +263,16 @@ function Settings({ be, house, onDetach }: { be: Backend; house: House; onDetach
         <p className="text-[14px] text-ink-dim">นับอายุไส้กรองใหม่เป็น 100%</p>
         {confirmFilter ? (
           <div className="mt-3 flex gap-2">
-            <button onClick={() => { save(be.resetFilter(house.id)); setConfirmFilter(false); }} className="min-h-11 flex-1 rounded-full bg-white font-semibold text-[#12222e]">ยืนยัน</button>
+            <button disabled={filter.status === "pending"} onClick={() => { save(filter, () => be.resetFilter(house.id)); setConfirmFilter(false); }} className="min-h-11 flex-1 rounded-full bg-white font-semibold text-[#12222e]">ยืนยัน</button>
             <button onClick={() => setConfirmFilter(false)} className="min-h-11 flex-1 rounded-full border border-glass-line">ยกเลิก</button>
           </div>
-        ) : <button onClick={() => setConfirmFilter(true)} className="mt-3 min-h-11 w-full rounded-full border border-glass-line">รีเซ็ตอายุไส้กรอง</button>}
+        ) : <button disabled={filter.status === "pending"} onClick={() => setConfirmFilter(true)} className="mt-3 min-h-11 w-full rounded-full border border-glass-line">รีเซ็ตอายุไส้กรอง</button>}
       </Card>
       {be.lineLinkCode && <Card>
         <p className="text-[16px] font-semibold">เชื่อม LINE ด้วยรหัส</p>
         <p className="text-[14px] text-ink-dim">ใช้เมื่อเข้าด้วยอีเมล ส่งข้อความตามนี้ในแชต LINE ภายใน 10 นาที</p>
         {linkCode ? <p className="mt-3 text-center text-[20px] font-semibold tracking-widest">เชื่อม {linkCode}</p>
-          : <button onClick={() => be.lineLinkCode!().then(setLinkCode, () => setNote({ ok: false, text: "สร้างรหัสไม่สำเร็จ" }))} className="mt-3 min-h-11 w-full rounded-full border border-glass-line">สร้างรหัส</button>}
+          : <button disabled={link.status === "pending"} onClick={() => void link.run(() => be.lineLinkCode!()).then((code) => { if (code) setLinkCode(code); }, () => setNote({ ok: false, text: "สร้างรหัสไม่สำเร็จ" }))} className="mt-3 min-h-11 w-full rounded-full border border-glass-line">สร้างรหัส</button>}
       </Card>}
       <DetachDevice house={house} uid={be.me().id} onDetach={onDetach} label="ถอดพัดลมฟอกอากาศนี้ออกจากบัญชี" />
       {be.signOut && <SignOutButton signOut={be.signOut} />}

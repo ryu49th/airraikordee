@@ -29,7 +29,9 @@ export function Register({ be, onDone, initial = "login", notice, onCancel }: { 
   const scan = async () => {
     setErr(null);
     try {
-      const c = codeFromQr((await getScanner()!()) ?? "");
+      const value = await getScanner()!();
+      if (value === undefined) return;
+      const c = codeFromQr(value ?? "");
       if (!c) return setErr("QR นี้ไม่ใช่รหัสเครื่อง ลองสแกนใหม่หรือพิมพ์รหัสเอง");
       setCode(c); setStep("name");
     } catch { setErr("เปิดกล้องสแกนไม่ได้ พิมพ์รหัสเองได้เลย"); }
@@ -49,7 +51,7 @@ export function Register({ be, onDone, initial = "login", notice, onCancel }: { 
             <div className="mt-8 flex items-center gap-3 rounded-2xl border border-glass-line bg-glass p-3"><Avatar p={me} size={44} /><div><div className="text-[13px] text-ink-dim">เข้าสู่ระบบในชื่อ</div><div className="text-[17px] font-semibold">{me.name}</div></div></div>
             <div className="register-spacer flex-1" />
             <button className={primary} onClick={() => setStep("code")}>ดำเนินการต่อ</button>
-            {be.multi && <button className="mt-2 min-h-12 w-full text-[15px] text-ink-dim" onClick={() => setStep("join")}>มีรหัสเชิญจากคนในบ้าน</button>}
+            {be.householdEditing && <button className="mt-2 min-h-12 w-full text-[15px] text-ink-dim" onClick={() => setStep("join")}>มีรหัสเชิญจากคนในบ้าน</button>}
           </div>
         )}
 

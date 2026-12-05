@@ -7,6 +7,11 @@
 <title>AirRaiKorDee</title>
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <style>html,body{margin:0;background:#13222f;color:#fff}</style>
+<script id="stale-reload">(function(){
+function stale(){var k="stale-reload",now=Date.now();try{if(now-Number(sessionStorage.getItem(k)||0)>300000){sessionStorage.setItem(k,String(now));location.reload();return}}catch(e){}
+if(document.getElementById(k+"-note"))return;var d=document.createElement("div");d.id=k+"-note";d.setAttribute("role","alert");d.style.cssText="position:fixed;inset:0;z-index:100;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;background:#13222f;font:18px/1.5 sans-serif";var p=document.createElement("p");p.textContent="มีเวอร์ชันใหม่ กดโหลดใหม่";var b=document.createElement("button");b.textContent="โหลดใหม่";b.style.cssText="min-height:48px;padding:0 28px;border:0;border-radius:24px;font:inherit";b.onclick=function(){location.reload()};d.appendChild(p);d.appendChild(b);(document.body||document.documentElement).appendChild(d)}
+window.addEventListener("vite:preloadError",function(e){e.preventDefault();stale()});
+window.addEventListener("error",function(e){var t=e.target;if(t&&t.tagName==="SCRIPT"&&t.type==="module")stale()},true)})();</script>
 <script>window.addEventListener("error",function(e){var d=document.createElement("pre");d.style.cssText="white-space:pre-wrap;padding:16px;font:13px/1.4 monospace;color:#ffb4a8";d.textContent=(e.message||"error")+" "+(e.filename||"");document.body.appendChild(d)});window.addEventListener("unhandledrejection",function(e){var d=document.createElement("pre");d.style.cssText="white-space:pre-wrap;padding:16px;font:13px/1.4 monospace;color:#ffb4a8";d.textContent="promise: "+((e.reason&&e.reason.message)||e.reason);document.body.appendChild(d)});</script>
 </head>
 <body>

@@ -51,6 +51,7 @@ TOPIC_CAUSE_REQUEST = "ab/gw/cause/request"
 DEFAULTS = {
     "pm_alert": 35,
     "pm_alert_min": 10,
+    "pm_recovered_show_s": 60,
     "humidity_k": 0.5,
     "fan_table": [[15, 25], [35, 45], [55, 70], [100000, 100]],
     "night_start": "22:00",
@@ -76,10 +77,10 @@ TILT_LIMIT = 30.0
 TITLES = {
     "pm_high": "PM2.5 สูง", "charge_cut_temp": "หยุดชาร์จเพราะร้อนเกิน", "charge_fault": "ที่ชาร์จขัดข้อง",
     "battery_low": "แบตเตอรี่ต่ำ", "charge_full": "ชาร์จเต็มแล้ว", "filter_clogged": "ไส้กรองอุดตัน",
-    "stop_pressed": "กดปุ่มหยุด",
+    "stop_pressed": "กดปุ่มหยุด", "pm_recovered": "ฝุ่นลดแล้ว",
 }
 LEVELS = {"pm_high": "warn", "charge_cut_temp": "crit", "charge_fault": "crit", "battery_low": "warn",
-          "charge_full": "info", "filter_clogged": "warn", "stop_pressed": "info"}
+          "charge_full": "info", "filter_clogged": "warn", "stop_pressed": "info", "pm_recovered": "info"}
 
 
 def correct_pm(pm25, rh, k):
@@ -147,6 +148,7 @@ class Brain(object):
         self._charge_sent_at = 0.0
         self._idle_centred = False
         self._pm_high_since = None
+        self._recovered_until = 0
         self._clogged_since = None
         self.active = {}                 # alert type -> StateAlert
         self.stats = {"ticks": 0, "fan_cmds": 0, "aim_cmds": 0, "charge_cmds": 0}
@@ -404,7 +406,11 @@ class Brain(object):
         high_for = now - self._pm_high_since if self._pm_high_since is not None else 0
         # starts after pm_alert_min above the limit, ends only below 90 % of it (no flapping around the limit)
         on = self._pm_high_since is not None and (high_for >= self.c["pm_alert_min"] * 60 or "pm_high" in self.active)
+        was_on = "pm_high" in self.active
         self._set_alert("pm_high", on, now, "PM2.5 %.0f µg/m³ เกิน %d นาน %d นาที" % (pm or 0, limit, high_for // 60))
+        if was_on and not on and pm is not None:
+            self._recovered_until = now + self.c["pm_recovered_show_s"]
+        self._set_alert("pm_recovered", now < self._recovered_until, now, "PM2.5 %.0f µg/m³ กลับสู่ระดับปกติ" % (pm or 0))
 
         mode2 = (node2 or {}).get("mode")
         fault = (node2 or {}).get("fault")
