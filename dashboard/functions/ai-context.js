@@ -23,7 +23,7 @@ function clean(text, max) {
 function filterLine(health, alerts) {
   const ratio = health && health.fan_rpm_ratio;
   const clogged = (num(ratio) && ratio < CLOGGED_RATIO) || (Array.isArray(alerts) && alerts.includes("filter_clogged"));
-  const state = clogged ? "เริ่มตัน ควรเปลี่ยน" : num(ratio) ? "ยังไม่พบว่าตัน" : "ยังประเมินไม่ได้";
+  const state = clogged ? "เริ่มตัน ควรเปลี่ยน แล้วกดปุ่มเปลี่ยนไส้กรองแล้วในแอป" : num(ratio) ? "ยังไม่พบว่าตัน" : "ยังประเมินไม่ได้";
   const hours = health && num(health.filter_hours) ? ` ใช้งานมาแล้ว ${Math.round(health.filter_hours)} ชั่วโมง` : "";
   return "ไส้กรอง: " + state + hours;
 }
@@ -72,7 +72,7 @@ function offlineLines(d, now) {
   const n1 = d.n1;
   if (!n1 || !num(n1.ts)) return ["สถานะเครื่อง: ยังไม่มีข้อมูลจากเครื่อง ไม่ทราบค่าใด ๆ ในห้อง"];
   const pm = num(n1.pm25_corrected) ? n1.pm25_corrected : n1.pm25;
-  const out = ["สถานะเครื่อง: ออฟไลน์ ข้อมูลล่าสุด " + line.ago(n1.ts, now), "ค่าปัจจุบันในห้อง: ไม่ทราบ"];
+  const out = ["สถานะเครื่อง: ออฟไลน์ ข้อมูลล่าสุด " + line.ago(n1.ts, now), "ค่าปัจจุบันในห้อง: ไม่ทราบ", "สิ่งที่ควรทำตอนออฟไลน์: " + C.ADVICE.node_offline];
   if (num(pm)) out.push(`ค่าฝุ่น PM2.5 ครั้งสุดท้ายก่อนออฟไลน์: ${Math.round(pm)} µg/m³`);
   out.push(fanModeLine(d.config));
   return out;
@@ -94,7 +94,6 @@ function alertLine(alert, now) {
   return `แจ้งเตือนล่าสุด: ${name} ${line.ago(alert.ts, now)}`;
 }
 
-// d = { room, n1, n2, env, state, health, config, cause, alert }; every part may be missing
 function buildContext(d, now) {
   const room = clean(d.room, ROOM_MAX);
   return [

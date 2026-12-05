@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { createRequire } from "node:module";
-const { flexStatus, flexAlert, parsePostback, snoozed, withQuickReplies, buildPrompt, extractAnswer, verifySignature, parseCommand, formatStatus, formatCause, formatAlert, isFresh, fanConfig, pmBand, ADVICE_TH } =
+const { flexStatus, flexAlert, parsePostback, snoozed, withQuickReplies, extractAnswer, verifySignature, parseCommand, formatStatus, formatCause, formatAlert, isFresh, fanConfig, pmBand, ADVICE_TH } =
   createRequire(import.meta.url)("../functions/line.js");
 import { ALERT_TITLES, LINK_ALPHABET, newLinkCode, pmBand as webBand, STALE_S } from "../public/js/logic.js";
 const { codeFresh, finishReason } = createRequire(import.meta.url)("../functions/line.js");
@@ -82,8 +82,7 @@ test("old alerts are not pushed", () => {
   assert.equal(isFresh({ ts: 1000 }, 1000 + 901), false);
 });
 
-test("llm prompt and answer", () => {
-  assert.match(buildPrompt("ฝุ่นเยอะไหม", "PM2.5 21"), /PM2\.5 21[\s\S]*ฝุ่นเยอะไหม/);
+test("llm answer", () => {
   assert.equal(extractAnswer({ candidates: [{ content: { parts: [{ text: " ไม่เยอะ " }] } }] }), "ไม่เยอะ");
   assert.equal(extractAnswer({}), null);
   assert.equal(extractAnswer({ candidates: [{ content: { parts: [{ text: "ก".repeat(2000) }] } }] }).length, 900);

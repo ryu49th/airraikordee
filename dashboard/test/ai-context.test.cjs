@@ -53,6 +53,7 @@ test("an offline unit's old readings are marked as old", () => {
   const c = buildContext(d, NOW);
   assert.match(c, /ออฟไลน์ ข้อมูลล่าสุด 2 ชั่วโมงที่แล้ว/);
   assert.match(c, /ครั้งสุดท้ายก่อนออฟไลน์: 62/);
+  assert.match(c, /เสียบไฟอยู่/);
   assert.doesNotMatch(c, /29\.4|ความแรงพัดลมตอนนี้|กำลังชาร์จ/);
   assert.match(c, /ไม่มีใน 24 ชั่วโมง/);
 });
