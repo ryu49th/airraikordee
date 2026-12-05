@@ -207,7 +207,7 @@ def test_health_publishes_node_offline_once():
     h.step()
     alerts = mqtt.on(TOPIC_GW_ALERT)
     assert len(alerts) == 1 and alerts[0]["type"] == "node_offline" and alerts[0]["level"] == "crit"
-    assert "เครื่องฟอกอากาศ" in alerts[0]["text"]
+    assert "พัดลมฟอกอากาศ" in alerts[0]["text"]
 
 
 def test_test_button_ignores_the_cooldown():
