@@ -3,8 +3,8 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
 export default defineConfig({
-  base: "./",
+  base: process.env.APP_BASE ?? "./",
   plugins: [react(), tailwindcss()],
-  build: { outDir: "dist", emptyOutDir: true, chunkSizeWarningLimit: 700 },
+  build: { target: "es2018", outDir: "dist", emptyOutDir: true, chunkSizeWarningLimit: 700 },
   test: { include: ["src/**/*.test.ts"] },
 });
