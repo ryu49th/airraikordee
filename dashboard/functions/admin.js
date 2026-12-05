@@ -35,7 +35,7 @@ const missing = () => error("not-found", "ไม่พบรายการน�
 const retry = () => error("aborted", "รายการกำลังดำเนินการ ลองใหม่อีกครั้ง");
 const unavailable = () => error("unavailable", "ระบบขัดข้อง ลองใหม่อีกครั้ง");
 
-// Only the shared account is listed under SHARED_NODE; a listed or well-known shared account without a future expiry is refused.
+// check the team email too in case its expiry record is missing
 async function authorize(root, auth, request, kind, now) {
   const uid = request.auth?.uid;
   if (!uid) throw error("unauthenticated", "กรุณาเข้าสู่ระบบ");
@@ -106,7 +106,7 @@ async function readAll(root, paths) {
   return Object.fromEntries(paths.map((path, index) => [path, values[index]]));
 }
 
-// A device node holds its whole sensor history, so only the named fields are ever read.
+// read fields separately to avoid downloading the whole sensor history
 async function readDevice(root, id) {
   const values = await Promise.all(DEVICE_FIELDS.map((field) => read(root, `devices/${id}/${field}`)));
   const device = {};
@@ -252,7 +252,7 @@ function newCode() {
   return raw.slice(0, 4) + "-" + raw.slice(4);
 }
 
-// Only these functions can create claims, so holding the metadata entry reserves the code.
+// reserve the code here so two requests cannot issue it at once
 async function reserveCode(root, deviceId, note, expiresAt, now) {
   for (let attempt = 0; attempt < 25; attempt++) {
     const code = newCode();
@@ -408,10 +408,10 @@ async function provision(root, auth, input, uid, now, auditId) {
     });
     return { deviceId, code, ...(password ? { password } : {}) };
   } catch (failure) {
-    // A lost write response can leave a committed receipt, so read it before compensating.
+    // the write may have worked even if its reply was lost, so check before cleaning up
     const current = (await receipt.get().catch(() => null))?.val();
     if (current?.code && current.uid === uid) return { deviceId: current.deviceId, code: current.code };
-    // Leave time for compensation before another invocation can acquire the lease.
+    // leave time to clean up before another request takes the lease
     if (current?.token === token && current.leaseUntil - now - (performance.now() - began) > 30_000) {
       try {
         if (reserved) await dropReservation(root, reserved.code);

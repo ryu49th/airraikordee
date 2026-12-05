@@ -89,7 +89,6 @@ export function cleanName(value: string) {
   return name && [...name].length <= 40 && !/\p{C}/u.test(name) ? name : null
 }
 
-// After a run of failed sign-ins the form waits; returns the ms still to wait, 0 when it may be tried.
 export function lockedFor(failures: number[], now: number) {
   const recent = failures.filter((at) => now - at < lockMs)
   return recent.length >= lockAfter ? Math.max(0, recent[recent.length - lockAfter] + lockMs - now) : 0

@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Shared team admin for the admin web: create, reset, extend or switch off.
 # Usage: airraikordee-make-team-admin.sh [create|reset|extend DATE|off]
 set -euo pipefail
 set +x
@@ -43,7 +42,7 @@ if [[ $mode == create || $mode == reset ]]; then
   [[ -t 1 ]] || stop 'Run this in a terminal: the password is shown there once and nowhere else.'
 fi
 
-# End of the last allowed day, exclusive, in epoch milliseconds (Bangkok time).
+# expire at the next Bangkok midnight so the chosen date is included
 end_of_day() {
   local seconds
   seconds=$(TZ=Asia/Bangkok date -d "$1 + 1 day" +%s) || stop 'Could not read that date.'

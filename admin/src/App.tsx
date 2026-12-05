@@ -213,7 +213,7 @@ export function Status({ device, now }: { device: Device; now: number }) {
   return <span className={`pill status-${state}`}><span className="dot" />{statusLabels[state]}</span>
 }
 
-// the name button stays the keyboard and screen reader target; its own click must not select twice
+// skip controls so clicking the name button selects the row once
 const rowClick = (pick: () => void) => (event: MouseEvent) => {
   if (!(event.target as Element).closest('button, a, input, select, textarea, label')) pick()
 }
