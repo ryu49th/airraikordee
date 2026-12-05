@@ -12,6 +12,7 @@ import { Airflow } from "../ui/Airflow";
 import { Avatar, Seg, Card, timeAgo } from "../ui/kit";
 import { topMembers } from "../lib/members";
 import { bandStyle, hintFor, OFFLINE_BG } from "../ui/theme";
+import { ErrorNote } from "../ui/ErrorNote";
 
 const FAN: { id: FanMode; label: string }[] = [{ id: "quiet", label: "เงียบ" }, { id: "auto", label: "อัตโนมัติ" }, { id: "strong", label: "แรง" }];
 const FAN_NOTE: Record<FanMode, string> = { auto: "ปรับเองตามฝุ่น", quiet: "ลมเบา เสียงเงียบ", strong: "ลมแรงสุด" };
@@ -114,7 +115,7 @@ export function Home({ be, house, paused, panel, onDetails, onMembers }: {
           </div>
           <Seg label="โหมดพัดลม" value={online ? pending ?? d.fanMode : null} options={FAN} disabled={!online || fan.status === "pending"} onChange={setFan} />
           {!online && <p className="mt-2 text-[13px] text-ink-dim">ปรับพัดลมไม่ได้ขณะเครื่องออฟไลน์</p>}
-          {fanErr && <p role="alert" className="mt-2 text-[13px] text-danger">ส่งคำสั่งไม่สำเร็จ ลองใหม่อีกครั้ง</p>}
+          {fanErr && <ErrorNote text="ส่งคำสั่งไม่สำเร็จ ลองใหม่อีกครั้ง" className="mt-2" />}
         </Card>
       </div>
 
