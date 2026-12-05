@@ -1,0 +1,69 @@
+import json
+
+from ai.llm_fan import LlmFan, build_inputs, build_request, parse_response
+from common.protocol import TOPIC_GW_AI_FAN, TOPIC_GW_ENV, TOPIC_GW_VISION, TOPIC_NODE1_TELEMETRY
+from conftest import FakeMqtt
+
+
+class Clock(object):
+    def __init__(self):
+        self.t = 1000.0
+
+    def __call__(self):
+        return self.t
+
+
+class FakeLlm(object):
+    def __init__(self, answer=(60, "PM is moderate"), fail=False):
+        self.answer, self.fail, self.seen = answer, fail, []
+
+    def ask(self, inputs):
+        self.seen.append(inputs)
+        if self.fail:
+            raise RuntimeError("offline")
+        return self.answer
+
+
+def make(**kw):
+    clock, mqtt, llm = Clock(), FakeMqtt(), FakeLlm(**kw)
+    fan = LlmFan({}, mqtt, llm, clock)
+    fan.start()
+    return fan, mqtt, llm, clock
+
+
+def test_asks_with_live_readings_and_publishes():
+    fan, mqtt, llm, clock = make()
+    mqtt.deliver(TOPIC_NODE1_TELEMETRY, {"pm25": 42, "fan_pct": 40, "button": False})
+    mqtt.deliver(TOPIC_GW_ENV, {"temp_c": 30.5, "rh": 70})
+    mqtt.deliver(TOPIC_GW_VISION, {"person_present": True})
+    msg = fan.step()
+    assert msg["fan_pct"] == 60 and mqtt.on(TOPIC_GW_AI_FAN) == [msg]
+    seen = llm.seen[0]
+    assert seen["pm25"] == 42 and seen["rh"] == 70 and seen["person_present"] is True and seen["current_fan_pct"] == 40
+
+
+def test_no_question_without_node1_or_while_stop_is_held():
+    fan, mqtt, llm, clock = make()
+    assert fan.step() is None and llm.seen == []               # Node 1 never talked
+    mqtt.deliver(TOPIC_NODE1_TELEMETRY, {"pm25": 10, "button": True})
+    assert fan.step() is None and llm.seen == []               # stop button held
+    mqtt.deliver(TOPIC_NODE1_TELEMETRY, {"pm25": 10, "button": False})
+    clock.t += 60                                              # telemetry went stale
+    assert fan.step() is None and llm.seen == []
+
+
+def test_failure_publishes_nothing():
+    fan, mqtt, llm, clock = make(fail=True)
+    mqtt.deliver(TOPIC_NODE1_TELEMETRY, {"pm25": 10})
+    assert fan.step() is None and mqtt.on(TOPIC_GW_AI_FAN) == [] and fan.stats["failed"] == 1
+
+
+def test_request_and_response_parsing():
+    inputs = build_inputs({"pm25": None}, None, None, None, None)
+    assert inputs["pm25"] is None and inputs["person_present"] is None
+    body = build_request(inputs)
+    assert body["generationConfig"]["responseSchema"]["required"] == ["fan_pct", "reason"]
+    ok = {"candidates": [{"content": {"parts": [{"text": json.dumps({"fan_pct": 130.4, "reason": "smoky"})}]}}]}
+    assert parse_response(ok) == (100, "smoky")                # clamped to 0..100
+    assert parse_response({"candidates": [{"content": {"parts": [{"text": "not json"}]}}]}) is None
+    assert parse_response({"promptFeedback": {"blockReason": "SAFETY"}}) is None

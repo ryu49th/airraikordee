@@ -41,6 +41,9 @@ const int PIN_BTN = 0;      // FLASH button, used as FAULT reset after boot
 // ---------- settings ----------
 const float R_SHUNT = 0.010;           // R010 on the red INA226 module
 const float OVER_CURRENT_A = 2.7;      // ALERT threshold
+const uint32_t INRUSH_MS = 50;         // after switching on, the unit's capacitors charge at up to the XL4015's 3 A
+                                       // for a few ms: ignore over-current this long, then check again (a real
+                                       // short is still there after 50 ms and trips; the XL4015 limits it to 3 A)
 const float PROBE_DOCKED_A = 0.03;     // probe current that means "a unit is on the cable"
 const float UNPLUG_A = 0.02;           // current that means "cable pulled" while the MOSFET is on
 const float CV_MIN_V = 12.45;          // XL4015 is in constant-voltage (end of charge) above this
@@ -100,12 +103,19 @@ OneWire oneWire(PIN_DS18B20);
 DallasTemperature ds(&oneWire);
 
 // ---------- MOSFET + ALERT ISR (E2) ----------
+volatile uint32_t mosOnAt = 0;        // millis() when the MOSFET last went on
+volatile bool inrushAlert = false;     // ALERT during the inrush window: re-checked after it
 void IRAM_ATTR onAlert() {
+  if (mosOn && millis() - mosOnAt < INRUSH_MS) { inrushAlert = true; return; }   // capacitor inrush
   GPOC = (1 << PIN_MOS);    // direct register write: MOSFET off first (GPIO0-15 only), then tell the loop
   mosOn = false;
   alertFired = true;
 }
-void setMos(bool on) { mosOn = on; digitalWrite(PIN_MOS, on ? HIGH : LOW); }
+void setMos(bool on) {
+  if (on && !mosOn) mosOnAt = millis();
+  mosOn = on; digitalWrite(PIN_MOS, on ? HIGH : LOW);
+}
+bool inInrush() { return mosOn && millis() - mosOnAt < INRUSH_MS; }
 
 
 // ---------- INA226 ----------
@@ -197,11 +207,19 @@ void chargeStep() {
     }
   }
 
+  // ALERT during the inrush window: clear the latch so a current that is STILL too high alerts again (-> ISR)
+  if (inrushAlert && !inInrush()) {
+    inrushAlert = false;
+    inaRead(0x06);
+    Serial.printf("[alert] inrush ignored, now I=%.3f A\n", (float)iBus);
+  }
+
   // ALERT fired in the ISR: the MOSFET is already off
   if (alertFired) {
     alertFired = false;
     inaRead(0x06);                                        // clear the latched alert
     probing = false;
+    Serial.printf("[alert] ALERT pin: over-current, last I=%.3f A\n", (float)iBus);
     if (mode == CHARGING || mode == FIELD_TEST) setMode(FAULT, "over_current");
   }
 
@@ -231,6 +249,8 @@ void chargeStep() {
 
   switch (mode) {
     case IDLE:
+      // field test (battery unplugged): no need to wait for the dock probe, power the unit right away
+      if (fieldTest) { setMode(FIELD_TEST); setMos(true); unplugSince = 0; break; }
       if (docked) setMode(DOCKED);
       break;
 
@@ -244,7 +264,10 @@ void chargeStep() {
       break;
 
     case CHARGING: {
-      if (iBus > OVER_CURRENT_A) { setMode(FAULT, "over_current"); break; }
+      if (iBus > OVER_CURRENT_A && !inInrush()) {
+        Serial.printf("[alert] measured %.3f A > %.1f A\n", (float)iBus, OVER_CURRENT_A);
+        setMode(FAULT, "over_current"); break;
+      }
       if (boxHot() || battHot()) { setMode(FAULT, "over_temp"); break; }
       if (now - chargeStart > (uint32_t)(CHARGE_TIMER_H * 3600000.0f)) { setMode(FAULT, "timer"); break; }
       if (!canCharge()) { setMode(DOCKED); break; }
@@ -276,12 +299,13 @@ void chargeStep() {
       break;
 
     case FIELD_TEST:
-      if (iBus > OVER_CURRENT_A) { setMode(FAULT, "over_current"); break; }
+      if (iBus > OVER_CURRENT_A && !inInrush()) {
+        Serial.printf("[alert] measured %.3f A > %.1f A\n", (float)iBus, OVER_CURRENT_A);
+        setMode(FAULT, "over_current"); break;
+      }
       if (boxHot()) { setMode(FAULT, "over_temp"); break; }
-      if (!fieldTest) { setMode(DOCKED); break; }
-      if (iBus < UNPLUG_A) { if (!unplugSince) unplugSince = now; if (now - unplugSince > 3000) { docked = false; setMode(IDLE); } }
-      else unplugSince = 0;
-      break;
+      if (!fieldTest) { setMode(IDLE); setMos(false); break; }
+      break;                                              // low current is fine here: no unplug check
 
     case FAULT:
       setMos(false);                                      // latched off

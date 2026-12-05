@@ -9,14 +9,19 @@ the rule result stays. Publishes ab/gw/cause with source "cloud" and logs both a
 
 The Jetson runs Python 3.6, which the Anthropic Python SDK does not support, so this calls the Messages API
 over HTTPS with requests. API key: AI_API_KEY (or ANTHROPIC_API_KEY) in .env.
+`cause.cloud_llm: gemini` sends the same photos and prompt to Gemini instead (GEMINI_API_KEY, model
+`cause.gemini_model`).
 
 Run on the Jetson from gateway/:  python3 -m ai.cause_cloud
+Try photos by hand (blurred, asked, printed; no MQTT):
+                                  python3 -m ai.cause_cloud --image a.jpg [b.jpg ...] [--pm 60]
 """
 import base64
 import json
 import logging
 import os
 import sqlite3
+import sys
 import threading
 import time
 
@@ -27,11 +32,13 @@ log = logging.getLogger("cause_cloud")
 
 TOPIC_VISION_SURVEY = "ab/gw/vision/survey"
 API_URL = "https://api.anthropic.com/v1/messages"
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent"
 MODEL = "claude-opus-5-5"
 HAAR_DIRS = ("/usr/share/opencv4/haarcascades", "/usr/share/opencv/haarcascades",
              "/usr/local/share/opencv4/haarcascades")
 DEFAULTS = {"cloud_min_confidence": 0.8, "cloud_min_interval_s": 600, "cloud_timeout_s": 30,
-            "snapshot_max_age_s": 900, "max_images": 8, "image_max_width": 640}
+            "snapshot_max_age_s": 900, "max_images": 8, "image_max_width": 640,
+            "cloud_llm": "claude", "gemini_model": "gemini-3.5-flash-lite"}
 SCHEMA = {
     "type": "object",
     "properties": {
@@ -50,8 +57,12 @@ The purifier's simple rules guessed "%s" with confidence %.2f.
 Pick the most likely cause from: window_open (an open window or door to outside), cooking, incense_candle
 (incense, candles, mosquito coils), smoking, outdoor_infiltration (dust leaking in from outside while windows
 are closed), unknown. Only choose a cause the photos or readings support; otherwise answer unknown.
-confidence is 0 to 1. advice is one short, friendly sentence in Thai that tells the user what to do; it is read
-aloud by the purifier."""
+confidence is 0 to 1. advice is one short, friendly sentence in Thai that tells the user what to do, polite with
+ครับ (the purifier speaks as a man); it is read aloud by the purifier."""
+
+
+class CloudAIError(Exception):
+    pass
 
 
 class FaceBlurrer(object):
@@ -118,6 +129,50 @@ def build_request(images_b64, rule_msg):
     }
 
 
+GEMINI_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {"cause": {"type": "STRING", "enum": list(CAUSES)}, "confidence": {"type": "NUMBER"},
+                   "advice": {"type": "STRING"}},
+    "required": ["cause", "confidence", "advice"],
+}
+
+
+def build_gemini_request(images_b64, rule_msg):
+    """generateContent body: the same photos and prompt as Claude gets, JSON-only answer."""
+    parts = [{"inlineData": {"mimeType": "image/jpeg", "data": data}} for data in images_b64]
+    features = json.dumps(rule_msg.get("features") or {}, ensure_ascii=False)
+    parts.append({"text": PROMPT % (features, rule_msg.get("cause", "unknown"),
+                                    float(rule_msg.get("confidence") or 0))})
+    return {"contents": [{"role": "user", "parts": parts}],
+            "generationConfig": {"responseMimeType": "application/json", "responseSchema": GEMINI_SCHEMA,
+                                 "maxOutputTokens": 1024}}
+
+
+def check_answer(data):
+    if not isinstance(data, dict) or data.get("cause") not in CAUSES \
+            or not isinstance(data.get("confidence"), (int, float)):
+        return None
+    data["confidence"] = round(max(0.0, min(1.0, float(data["confidence"]))), 2)
+    return data
+
+
+def parse_gemini_response(body):
+    """generateContent JSON -> {cause, confidence, advice} or None."""
+    if (body.get("promptFeedback") or {}).get("blockReason"):
+        log.warning("Gemini blocked the request: %s", body["promptFeedback"]["blockReason"])
+        return None
+    for cand in body.get("candidates") or []:
+        parts = (cand.get("content") or {}).get("parts") or []
+        text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
+        try:
+            answer = check_answer(json.loads(text))
+        except ValueError:
+            continue
+        if answer:
+            return answer
+    return None
+
+
 def parse_response(body):
     """Messages API JSON -> {cause, confidence, advice} or None if it cannot be used."""
     if body.get("stop_reason") == "refusal":
@@ -130,10 +185,7 @@ def parse_response(body):
         data = json.loads(text)
     except ValueError:
         return None
-    if data.get("cause") not in CAUSES or not isinstance(data.get("confidence"), (int, float)):
-        return None
-    data["confidence"] = round(max(0.0, min(1.0, float(data["confidence"]))), 2)
-    return data
+    return check_answer(data)
 
 
 class CauseLog(object):
@@ -175,6 +227,30 @@ class CauseCloud(object):
         self._last_call = -1e12
         self._busy = threading.Lock()
 
+    @property
+    def gemini(self):
+        return self.c.get("cloud_llm") == "gemini"
+
+    def call(self, images, rule_msg):
+        """Send the photos -> (answer or None, usage). Raises on network errors."""
+        if self.session is None:
+            import requests
+            self.session = requests.Session()
+        if self.gemini:
+            r = self.session.post(GEMINI_URL % self.c["gemini_model"], json=build_gemini_request(images, rule_msg),
+                                  timeout=self.c["cloud_timeout_s"],
+                                  headers={"x-goog-api-key": self.api_key, "content-type": "application/json"})
+        else:
+            r = self.session.post(API_URL, json=build_request(images, rule_msg), timeout=self.c["cloud_timeout_s"],
+                                  headers={"x-api-key": self.api_key, "anthropic-version": "2026-10-21",
+                                           "anthropic-beta": "server-side-fallback-2026-07-01",
+                                           "content-type": "application/json"})
+        body = r.json()
+        if r.status_code != 200:
+            raise CloudAIError("cloud AI error %s: %s" % (r.status_code, str(body)[:300]))
+        answer = parse_gemini_response(body) if self.gemini else parse_response(body)
+        return answer, body.get("usageMetadata" if self.gemini else "usage")
+
     def start(self):
         self.mqtt.subscribe(TOPIC_GW_CAUSE, self.on_cause)
         self.mqtt.subscribe(TOPIC_VISION_SURVEY, self.on_survey)
@@ -198,7 +274,7 @@ class CauseCloud(object):
         if float(msg.get("confidence") or 0) >= self.c["cloud_min_confidence"]:
             return "rules are confident"
         if not self.api_key:
-            return "AI_API_KEY not set"
+            return "%s not set" % ("GEMINI_API_KEY" if self.gemini else "AI_API_KEY")
         if self._survey is None or self.clock() - self._survey[0] > self.c["snapshot_max_age_s"]:
             return "no recent survey snapshots"
         if self.clock() - self._last_call < self.c["cloud_min_interval_s"]:
@@ -232,23 +308,15 @@ class CauseCloud(object):
                 return None
             if not images:
                 return None
-            if self.session is None:
-                import requests
-                self.session = requests.Session()
             started = time.time()
             try:
-                r = self.session.post(API_URL, json=build_request(images, rule_msg), timeout=self.c["cloud_timeout_s"],
-                                      headers={"x-api-key": self.api_key, "anthropic-version": "2026-10-21",
-                                               "anthropic-beta": "server-side-fallback-2026-07-01",
-                                               "content-type": "application/json"})
-                body = r.json()
+                answer, usage = self.call(images, rule_msg)
+            except CloudAIError as e:
+                log.warning("%s", e)
+                return None
             except Exception as e:
                 log.warning("cloud AI unavailable, keeping the rules answer: %s", e)
                 return None
-            if r.status_code != 200:
-                log.warning("cloud AI error %s: %s", r.status_code, str(body)[:300])
-                return None
-            answer = parse_response(body)
             if answer is None:
                 log.warning("cloud AI answer unusable, keeping the rules answer")
                 return None
@@ -259,11 +327,43 @@ class CauseCloud(object):
                    "rules_cause": rule_msg.get("cause"), "rules_confidence": rule_msg.get("confidence")}
             self.log.add(msg, rules_cause=rule_msg.get("cause"),
                          detail={"images": len(images), "faces_blurred": faces,
-                                 "seconds": round(time.time() - started, 1), "usage": body.get("usage")})
+                                 "seconds": round(time.time() - started, 1), "usage": usage,
+                                 "llm": self.c["gemini_model"] if self.gemini else MODEL})
             log.info("cloud AI: %s (%.2f), rules said %s; %d images, %d faces blurred",
                      msg["cause"], msg["confidence"], msg["rules_cause"], len(images), faces)
             self.mqtt.publish(TOPIC_GW_CAUSE, msg)
             return msg
+
+
+def try_images(cfg, api_key, argv):
+    """--image a.jpg [b.jpg ...] [--pm 60]: blur faces, ask, print. Nothing is published."""
+    import cv2
+    paths, pm, i = [], None, argv.index("--image") + 1
+    while i < len(argv) and not argv[i].startswith("--"):
+        paths.append(argv[i])
+        i += 1
+    if "--pm" in argv:
+        pm = float(argv[argv.index("--pm") + 1])
+    cloud = CauseCloud(cfg, None, api_key, None)
+    blurrer = FaceBlurrer(cv2)
+    images, faces = [], 0
+    for path in paths[:int(cloud.c["max_images"])]:
+        image = cv2.imread(path)
+        if image is None:
+            print("cannot read %s" % path)
+            continue
+        image, n = blurrer.blur(image)
+        faces += n
+        images.append(encode_jpeg(cv2, image, int(cloud.c["image_max_width"])))
+    if not images:
+        return 1
+    rule = {"cause": "unknown", "confidence": 0.0, "features": {"pm25": pm}}
+    started = time.time()
+    answer, usage = cloud.call(images, rule)
+    print(json.dumps({"llm": cloud.c["gemini_model"] if cloud.gemini else MODEL, "images": len(images),
+                      "faces_blurred": faces, "seconds": round(time.time() - started, 1), "answer": answer},
+                     ensure_ascii=False, indent=1))
+    return 0
 
 
 def main():
@@ -273,11 +373,18 @@ def main():
     from common.service import run_until_signal
 
     cfg = load_config()
+    gemini = (cfg.get("cause") or {}).get("cloud_llm") == "gemini"
+    api_key = (secret("GEMINI_API_KEY") or secret("GOOGLE_API_KEY")) if gemini else \
+        (secret("AI_API_KEY") or secret("ANTHROPIC_API_KEY"))
+
+    if "--image" in sys.argv:
+        return try_images(cfg, api_key, sys.argv)
+
     setup_logging("cause_cloud", cfg)
     db = os.path.join(writable_dir(cfg.get("data_dir", "/var/lib/airraikordee"), "data"), "cause_log.db")
-    api_key = secret("AI_API_KEY") or secret("ANTHROPIC_API_KEY")
     if not api_key:
-        log.error("AI_API_KEY not set in .env; only the local rules will answer")
+        log.error("%s not set in .env; only the local rules will answer",
+                  "GEMINI_API_KEY" if gemini else "AI_API_KEY")
     client = MqttClient("cause_cloud", cfg)
     client.start(wait=False)
     cloud = CauseCloud(cfg, client, api_key, CauseLog(db))

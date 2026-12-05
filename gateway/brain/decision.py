@@ -4,7 +4,10 @@ Once a second it looks at the latest messages and decides:
 
 PM and fan (AIR-13)
   pm25_corrected = pm25 / (1 + k * max(0, rh - 60) / 40)   (rh from ab/gw/env; without it, no correction)
-  fan % from `fan_table` on pm25_corrected, at most `night_fan_max` at night. Sent as ab/node1/cmd fan when the
+  fan % from `fan_table` on pm25_corrected, at most `night_fan_max` at night.
+  AI loop: while ai/llm_fan.py's advice (ab/gw/ai/fan) is younger than `llm_fan_valid_s`, its fan % is used instead
+  (also when PM is unknown), but never more than `llm_fan_max_below` points under the table, and the night cap
+  still applies. Old or missing advice -> the table again. ab/gw/state says which one drove the fan (fan_source). Sent as ab/node1/cmd fan when the
   value changes and again every `fan_resend_s`. With fan_mode "manual" on the dashboard, config_listener sends the
   fan and this module only reports it. Nothing is sent while the stop button is held.
 
@@ -39,7 +42,7 @@ import logging
 import threading
 import time
 
-from common.protocol import (TOPIC_GW_CONFIG, TOPIC_GW_ENV, TOPIC_GW_HEALTH, TOPIC_GW_STATE, TOPIC_GW_UI_CMD,
+from common.protocol import (TOPIC_GW_AI_FAN, TOPIC_GW_VOICE, TOPIC_GW_CONFIG, TOPIC_GW_ENV, TOPIC_GW_HEALTH, TOPIC_GW_STATE, TOPIC_GW_UI_CMD,
                              TOPIC_GW_VISION, TOPIC_NODE1_CMD, TOPIC_NODE1_EVENT, TOPIC_NODE1_TELEMETRY,
                              TOPIC_NODE2_CMD, TOPIC_NODE2_TELEMETRY, SeqCounter, now_ts)
 
@@ -63,6 +66,7 @@ DEFAULTS = {
     "aim_deadband_deg": 3,
     "aim_max_step_deg": 10,
     "aim_gain": 0.8,
+    "aim_pan_sign": 1,           # -1 if the head turns AWAY from people (camera/stepper direction flipped)
     "charge_person_window_s": 900,
     "charge_max_temp_c": 45,
     "charge_refresh_s": 30,
@@ -72,8 +76,14 @@ DEFAULTS = {
     "clogged_ratio": 0.7,
     "clogged_for_s": 600,
     "battery_low_pct": 25,
+    "llm_fan": True,             # use ai/llm_fan.py's advice while it is fresh
+    "llm_fan_valid_s": 90,       # advice older than this is ignored (Gemini down, Wi-Fi lost) -> fan_table
+    "llm_fan_max_below": 20,     # the LLM may go at most this many points under the fan_table value
+    "listen_quiet_s": 15,        # after the wake word: fan at most listen_fan_max so the mic hears the speaker
+    "listen_fan_max": 15,
+    "voice_hold_s": 600,         # a spoken fan command ("full speed") is kept this long, then the AI/table again
 }
-PAN_LIMIT = 178.0                # firmware soft limit; the switch is the hard stop at 180
+PAN_LIMIT = 110.0                # head range -110..+110 (same as the Node 1 firmware PAN_LIMIT)
 TILT_LIMIT = 30.0
 
 TITLES = {
@@ -135,12 +145,18 @@ class Brain(object):
         self.env = None
         self.vision = None
         self.health = None
+        self.ai_fan = None               # (time received, ab/gw/ai/fan message)
         self.settings = {}
         self.person_seen_at = None       # camera
         self.present_confirmed_at = None  # "I am here" from the dashboard / voice
         # decisions
         self.mode = "idle"
         self.fan_pct = None
+        self.fan_source = None           # "llm", "rules" or "manual"
+        self.fan_reason = None
+        self._listen_until = 0.0
+        self.voice_fan = None            # (time, pct) from ab/gw/voice
+        self.fan_base_pct = None         # fan % before the listening dip (voice steps from this)         # fan kept quiet until then (wake word: the mic is next to the fan)
         self.target = {"pan_deg": 0.0, "tilt_deg": 0.0}
         self.pm25_corrected = None
         self.charge_allowed = None
@@ -164,7 +180,8 @@ class Brain(object):
         subs = ((TOPIC_NODE1_TELEMETRY, self.on_node1), (TOPIC_NODE1_EVENT, self.on_event),
                 (TOPIC_NODE2_TELEMETRY, self.on_node2), (TOPIC_GW_ENV, self.on_env),
                 (TOPIC_GW_VISION, self.on_vision), (TOPIC_GW_HEALTH, self.on_health),
-                (TOPIC_GW_CONFIG, self.on_config), (TOPIC_GW_UI_CMD, self.on_ui_cmd))
+                (TOPIC_GW_CONFIG, self.on_config), (TOPIC_GW_UI_CMD, self.on_ui_cmd),
+                (TOPIC_GW_AI_FAN, self.on_ai_fan), (TOPIC_GW_VOICE, self.on_voice))
         for topic, handler in subs:
             self.mqtt.subscribe(topic, handler)
         self._thread = threading.Thread(target=self._loop, name="decision", daemon=True)
@@ -189,6 +206,8 @@ class Brain(object):
             self.node1 = (self.clock(), msg)
 
     def on_event(self, topic, msg):
+        if msg.get("type") == "wake":
+            self._listen_until = self.clock() + float(self.c["listen_quiet_s"])
         if msg.get("type") == "stop_pressed":
             log.info("stop button pressed")
 
@@ -209,6 +228,19 @@ class Brain(object):
     def on_health(self, topic, msg):
         with self._lock:
             self.health = (self.clock(), msg)
+
+    def on_voice(self, topic, msg):
+        pct = msg.get("fan_pct")
+        if isinstance(pct, (int, float)) and not isinstance(pct, bool):
+            with self._lock:
+                self.voice_fan = (self.clock(), int(clamp(pct, 0, 100)))
+            self._listen_until = 0.0     # the command is in: no need to stay quiet any longer
+            log.info("voice: fan %d%% for %d min", pct, int(self.c["voice_hold_s"]) // 60)
+
+    def on_ai_fan(self, topic, msg):
+        if isinstance(msg.get("fan_pct"), (int, float)) and not isinstance(msg.get("fan_pct"), bool):
+            with self._lock:
+                self.ai_fan = (self.clock(), msg)
 
     def on_config(self, topic, msg):
         keep = ("pm_alert", "night_start", "night_end", "fan_mode", "manual_fan_pct")
@@ -244,7 +276,8 @@ class Brain(object):
             log.info("aim_person: nobody in view")
             return None
         p = persons[0]
-        pan = clamp(float(node1.get("pan_deg") or 0.0) + float(p.get("pan_err_deg") or 0.0), -PAN_LIMIT, PAN_LIMIT)
+        pan = clamp(float(node1.get("pan_deg") or 0.0) + float(self.c["aim_pan_sign"]) * float(p.get("pan_err_deg") or 0.0),
+                    -PAN_LIMIT, PAN_LIMIT)
         tilt = clamp(float(node1.get("tilt_deg") or 0.0) + float(p.get("tilt_err_deg") or 0.0),
                      -TILT_LIMIT, TILT_LIMIT)
         self.target = {"pan_deg": round(pan, 1), "tilt_deg": round(tilt, 1)}
@@ -302,7 +335,9 @@ class Brain(object):
         self._decide_charge(now, node1, node2, seen)
         self._update_alerts(now, node1, node2, health, button)
 
-        state = {"ts": int(now), "mode": self.mode, "fan_pct": self.fan_pct,
+        state = {"ts": int(now), "mode": self.mode, "fan_pct": self.fan_pct, "fan_source": self.fan_source,
+                 "fan_base_pct": self.fan_base_pct,
+                 "fan_reason": self.fan_reason,
                  "target": {"pan_deg": round(self.target["pan_deg"], 1), "tilt_deg": round(self.target["tilt_deg"], 1)},
                  "pm25_corrected": self.pm25_corrected, "alerts": sorted(self.active.values(), key=lambda a: a["since"])}
         self.mqtt.publish(TOPIC_GW_STATE, state, qos=0)
@@ -314,18 +349,15 @@ class Brain(object):
         body["ts"] = now_ts()
         self.mqtt.publish(TOPIC_NODE1_CMD, body)
 
-    def _decide_fan(self, now, night):
-        if self.settings.get("fan_mode") == "manual" and self.settings.get("manual_fan_pct") is not None:
-            self.fan_pct = int(self.settings["manual_fan_pct"])  # config_listener sends it
-            self._fan_sent = (None, 0.0)
-            return
-        if self.pm25_corrected is None:
-            return  # no fresh PM: leave the fan as it is
+    def _table_pct(self, now):
+        """fan_table % for pm25_corrected, with the step-down hysteresis.
+
+        Step down only once PM is fan_hysteresis_ugm3 below the band edge: PM noise around an edge would
+        otherwise flip the fan every second or two (seen in the metrics of a simulated run).
+        The loop itself also oscillates (more fan -> PM falls under the edge -> less fan -> PM back up), so a
+        step down also waits until the fan has run fan_min_hold_s at the current speed. Steps up are immediate.
+        """
         pct = fan_from_table(self.pm25_corrected, self.c["fan_table"])
-        # Step down only once PM is fan_hysteresis_ugm3 below the band edge: PM noise around an edge would
-        # otherwise flip the fan every second or two (seen in the metrics of a simulated run).
-        # The loop itself also oscillates (more fan -> PM falls under the edge -> less fan -> PM back up), so a
-        # step down also waits until the fan has run fan_min_hold_s at the current speed. Steps up are immediate.
         prev = self._band_pct
         if prev is not None and pct < prev:
             pct = max(pct, fan_from_table(self.pm25_corrected + float(self.c["fan_hysteresis_ugm3"]),
@@ -335,13 +367,41 @@ class Brain(object):
         if pct != prev:
             self._band_since = now
         self._band_pct = pct
-        if night:
+        return pct
+
+    def _decide_fan(self, now, night):
+        if self.settings.get("fan_mode") == "manual" and self.settings.get("manual_fan_pct") is not None:
+            self.fan_pct = int(self.settings["manual_fan_pct"])  # config_listener sends it
+            self.fan_source, self.fan_reason = "manual", None
+            self._fan_sent = (None, 0.0)
+            return
+        with self._lock:
+            advice = self._fresh(self.ai_fan, now, self.c["llm_fan_valid_s"]) if self.c["llm_fan"] else None
+            spoken = self.voice_fan if self.voice_fan and now - self.voice_fan[0] < self.c["voice_hold_s"] else None
+        rule = None if self.pm25_corrected is None else self._table_pct(now)
+        if spoken is not None:
+            pct, source, reason = spoken[1], "voice", "spoken command"     # the person asked: no night cap either
+        elif advice is not None:
+            pct = int(clamp(int(advice["fan_pct"]), 0, 100))
+            if rule is not None:
+                pct = max(pct, rule - int(self.c["llm_fan_max_below"]))  # cannot starve a dusty room
+            source, reason = "llm", advice.get("reason")
+        elif rule is not None:
+            pct, source, reason = rule, "rules", None
+        else:
+            return  # no fresh PM and no LLM advice: leave the fan as it is
+        if night and source != "voice":
             pct = min(pct, int(self.c["night_fan_max"]))
+        self.fan_base_pct = pct
+        if now < self._listen_until:
+            pct = min(pct, int(self.c["listen_fan_max"]))   # listening: quiet fan, back to normal afterwards
         self.fan_pct = pct
+        self.fan_source, self.fan_reason = source, reason
         last, at = self._fan_sent
         if pct != last or now - at >= self.c["fan_resend_s"]:
             if pct != last:
-                log.info("fan %s%% (PM2.5 %.1f%s)", pct, self.pm25_corrected, ", night cap" if night else "")
+                log.info("fan %s%% from %s (PM2.5 %s%s)%s", pct, source, self.pm25_corrected,
+                         ", night cap" if night else "", ": " + reason if reason else "")
             self._cmd1({"cmd": "fan", "pct": pct})
             self._fan_sent = (pct, now)
             self.stats["fan_cmds"] += 1
@@ -363,6 +423,7 @@ class Brain(object):
             return
         p = persons[0]
         ep, et = float(p.get("pan_err_deg") or 0.0), float(p.get("tilt_err_deg") or 0.0)
+        ep *= float(self.c["aim_pan_sign"])
         db, step = float(self.c["aim_deadband_deg"]), float(self.c["aim_max_step_deg"])
         gain = float(self.c["aim_gain"])
         dp = 0.0 if abs(ep) < db else clamp(gain * ep, -step, step)

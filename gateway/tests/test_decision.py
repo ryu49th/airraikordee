@@ -356,6 +356,96 @@ def test_dashboard_buttons():
     assert len(cmds(mqtt, "aim")) == 1
 
 
+def test_llm_fan_advice_drives_the_fan_while_fresh():
+    from common.protocol import TOPIC_GW_AI_FAN
+    b, mqtt, clock = make({"fan_table": TABLE})
+    node1(b, pm25=10)                                   # table: 25 %
+    b.on_ai_fan(TOPIC_GW_AI_FAN, {"fan_pct": 35, "reason": "person in room"})
+    state = b.step()
+    assert state["fan_pct"] == 35 and state["fan_source"] == "llm" and cmds(mqtt, "fan")[-1]["pct"] == 35
+
+    clock.t += 91                                       # advice went stale -> back to the table
+    node1(b, pm25=10)
+    state = b.step()
+    assert state["fan_pct"] == 25 and state["fan_source"] == "rules"
+
+
+def test_llm_cannot_starve_a_dusty_room_and_night_cap_wins():
+    from common.protocol import TOPIC_GW_AI_FAN
+    b, mqtt, clock = make({"fan_table": TABLE})
+    node1(b, pm25=80)                                   # table: 100 %
+    b.on_ai_fan(TOPIC_GW_AI_FAN, {"fan_pct": 20, "reason": "quiet please"})
+    assert b.step()["fan_pct"] == 80                    # at most 20 points under the table
+
+    clock.minute = 23 * 60                              # night: cap 35 % still applies
+    b.on_ai_fan(TOPIC_GW_AI_FAN, {"fan_pct": 90, "reason": "dusty"})
+    node1(b, pm25=80)
+    assert b.step()["fan_pct"] == 35
+
+
+def test_llm_advice_works_without_pm_and_manual_mode_wins():
+    from common.protocol import TOPIC_GW_AI_FAN
+    b, mqtt, clock = make({"fan_table": TABLE})
+    node1(b, pm25=None)                                 # PMS5003 not reporting
+    b.on_ai_fan(TOPIC_GW_AI_FAN, {"fan_pct": 45, "reason": "PM unknown"})
+    assert b.step()["fan_pct"] == 45
+
+    b.on_config(TOPIC_GW_CONFIG, {"fan_mode": "manual", "manual_fan_pct": 70})
+    state = b.step()
+    assert state["fan_pct"] == 70 and state["fan_source"] == "manual"
+
+
+def test_fan_goes_quiet_while_listening_after_the_wake_word():
+    from common.protocol import TOPIC_NODE1_EVENT
+    b, mqtt, clock = make({"fan_table": TABLE})
+    node1(b, pm25=80)                                   # table: 100 %
+    assert b.step()["fan_pct"] == 100
+    b.on_event(TOPIC_NODE1_EVENT, {"type": "wake"})
+    clock.t += 1
+    node1(b, pm25=80)
+    assert b.step()["fan_pct"] == 15 and cmds(mqtt, "fan")[-1]["pct"] == 15
+    clock.t += 15                                       # listening over: back to normal at once
+    node1(b, pm25=80)
+    assert b.step()["fan_pct"] == 100 and cmds(mqtt, "fan")[-1]["pct"] == 100
+
+
+def test_aim_pan_sign_flips_the_turn_direction():
+    b, mqtt, clock = make({"aim_pan_sign": -1})
+    node1(b, pan_deg=0.0)
+    person(b, pan_err=10.0)                             # person to the right in the image
+    b.step()
+    assert cmds(mqtt, "aim")[-1]["pan_deg"] < 0          # flipped: head turns the other way
+
+
+def test_spoken_fan_command_wins_for_voice_hold_s_then_ai_again():
+    from common.protocol import TOPIC_GW_AI_FAN, TOPIC_GW_VOICE, TOPIC_NODE1_EVENT
+    b, mqtt, clock = make({"fan_table": TABLE})
+    node1(b, pm25=10)
+    b.on_ai_fan(TOPIC_GW_AI_FAN, {"fan_pct": 35, "reason": "moderate"})
+    assert b.step()["fan_pct"] == 35
+    b.on_event(TOPIC_NODE1_EVENT, {"type": "wake"})
+    clock.t += 1
+    node1(b, pm25=10)
+    b.on_ai_fan(TOPIC_GW_AI_FAN, {"fan_pct": 35, "reason": "moderate"})
+    state = b.step()
+    assert state["fan_pct"] == 15 and state["fan_base_pct"] == 35      # listening dip; voice steps from 35
+    b.on_voice(TOPIC_GW_VOICE, {"intent": "fan_max", "fan_pct": 100})
+    clock.t += 1
+    node1(b, pm25=10)
+    state = b.step()
+    assert state["fan_pct"] == 100 and state["fan_source"] == "voice"
+    clock.minute = 23 * 60                              # night cap does not undo what the person asked
+    clock.t += 60
+    node1(b, pm25=10)
+    b.on_ai_fan(TOPIC_GW_AI_FAN, {"fan_pct": 35, "reason": "moderate"})
+    assert b.step()["fan_pct"] == 100
+    clock.minute = 12 * 60
+    clock.t += 600                                      # hold over: the AI decides again
+    node1(b, pm25=10)
+    b.on_ai_fan(TOPIC_GW_AI_FAN, {"fan_pct": 35, "reason": "moderate"})
+    assert b.step()["fan_source"] == "llm"
+
+
 def test_fan_steps_down_only_below_the_band_edge_minus_hysteresis():
     b, mqtt, clock = make()
     for pm in (36, 34, 36, 34, 33.5, 32):          # noise around the 35 edge of the 45 % / 70 % bands

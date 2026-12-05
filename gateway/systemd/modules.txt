@@ -11,5 +11,6 @@ sensors.dht11_reader
 vision.vision
 ai.cause_rules
 ai.cause_cloud
+ai.llm_fan
 voice.voice
 notify.discord

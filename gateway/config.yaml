@@ -59,8 +59,16 @@ health:
   save_every_s: 60
   state_file: health_state.json     # inside data_dir: filter/PMS hours and the RPM baseline
 
+# --- ai/llm_fan.py: sensors -> Gemini -> fan advice (decision.py uses it while fresh) ---
+llm_fan:
+  period_s: 30
+  gemini_model: gemini-3.5-flash-lite
+
 # --- brain/decision.py (spec section 4) ---
 decision:
+  llm_fan: true                     # follow ai/llm_fan.py's advice while younger than llm_fan_valid_s
+  llm_fan_valid_s: 90
+  llm_fan_max_below: 20             # LLM may go at most 20 points under fan_table (never starves a dusty room)
   pm_alert: 35                      # µg/m³; default until the dashboard sets config.pm_alert
   humidity_k: 0.5                   # pm25_corrected = pm25 / (1 + k * max(0, rh - 60) / 40); calibrate later
   fan_table:                        # [pm25_corrected upper bound, fan %]
@@ -82,13 +90,15 @@ decision:
   pm_alert_min: 10                  # pm_high after this many minutes above pm_alert
   fan_resend_s: 60                  # repeat the fan command (Node 1 forgets it after a reset)
   aim_gain: 0.8                     # P-controller gain on the person's pan/tilt error
+  aim_pan_sign: -1                  # head turned AWAY from people with +1 (tested 5 Dec 2026)
   clogged_ratio: 0.7                # filter_clogged when health's fan_rpm_ratio stays below this
   clogged_for_s: 600
   battery_low_pct: 25
 
 # --- vision/vision.py ---
 vision:
-  device: /dev/video0
+  device: /dev/v4l/by-id/usb-Jieli_Technology_USB_Composite_Device-video-index0   # stable name (video0/1 changes)
+  codec: mjpeg
   width: 640
   height: 480
   fps: 10
@@ -99,7 +109,7 @@ vision:
   threshold: 0.5
   person_height_m: 1.7              # for the distance estimate
   snapshot_keep: 200
-  survey_every_s: 1800              # also on a dust spike and on {"cmd":"survey"}
+  survey_every_s: 7200              # every 2 h; also on a dust spike and on {"cmd":"survey"}
   survey_step_timeout_s: 20         # 180° takes ~15 s
   survey_settle_s: 1.0
 
@@ -116,6 +126,8 @@ cause:
   outdoor_pm_url: ""                # JSON API for outdoor PM2.5 (empty = not used)
   outdoor_pm_key: pm25              # dotted path to the number in that JSON, e.g. data.iaqi.pm25.v
   cloud_min_confidence: 0.8
+  cloud_llm: gemini                 # photos to: gemini (GEMINI_API_KEY) or claude (AI_API_KEY)
+  gemini_model: gemini-3.5-flash-lite
   cloud_min_interval_s: 600
   cloud_timeout_s: 30               # the model thinks before answering; 10 s was too short
   snapshot_max_age_s: 900
@@ -124,7 +136,9 @@ cause:
 
 # --- voice/voice.py: wake word -> INMP441 clip from Node 1 -> Google STT -> command -> Google TTS (AIR-20) ---
 voice:
-  player: aplay -q                  # USB speaker: add -D plughw:<card>,0 (card number from `aplay -l`)
+  player: paplay                    # PulseAudio default output (Bluetooth headset when connected);
+                                    # aplay -q -D plughw:<card>,0 for a USB speaker without PulseAudio
+  wake_sound: voice/sounds/hello_en.wav   # greeting on the wake word (chime if the file is missing)
   volume: 1.0                       # 0-1, scales the WAV before playing
   language: th-TH
   tts_voice: th-TH-Standard-A       # th-TH-Neural2-C sounds better, smaller free quota
@@ -134,6 +148,8 @@ voice:
   cause_wait_s: 20                  # "ทำไมฝุ่นเยอะ": wait this long for cause_rules
   llm_timeout_s: 15
   llm: gemini                       # sentences without a keyword: gemini (GEMINI_API_KEY) or claude (AI_API_KEY)
+  stt: google_web                   # without STT_API_KEY: google_web (free, no key) or gemini (GEMINI_API_KEY)
+  claude_model: claude-haiku-5-5    # fast, cheap spoken replies; claude-opus-5-5 for harder questions
   gemini_model: gemini-3.5-flash-lite   # Gemini 3 or later: https://ai.google.dev/gemini-api/docs/models
 
 # --- notify/discord.py: alerts -> Discord webhook (AIR-52); the URL is DISCORD_WEBHOOK_URL in .env ---

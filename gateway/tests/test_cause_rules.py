@@ -110,3 +110,19 @@ def test_outdoor_pm_reads_nested_key_caches_and_survives_offline():
     clock[0] += 1000
     assert o.get() == 57.0                           # last good value while offline
     assert OutdoorPm("", "pm25", 900).get() is None
+
+
+def test_pms_warmup_after_boot_or_a_gap_is_not_a_spike():
+    """The PMS5003 reads low for ~30 s after it starts: room level after that is not a "spike" (no survey)."""
+    mqtt = FakeMqtt()
+    rules = CauseRules({}, mqtt, outdoor=OutdoorPm("", "pm25", 900), clock=lambda: T0)
+    rules.start()
+    t = T0
+    for v in [0, 3, 8, 15, 22, 27] + [29] * 30:        # boot: warm-up readings, then the room level
+        mqtt.deliver(TOPIC_NODE1_TELEMETRY, {"ts": t, "pm25": v})
+        t += 5
+    t += 120                                            # PMS silent 2 min (rewiring), then warms up again
+    for v in [2, 10, 20] + [29] * 30:
+        mqtt.deliver(TOPIC_NODE1_TELEMETRY, {"ts": t, "pm25": v})
+        t += 5
+    assert [m for m in mqtt.on(TOPIC_GW_CAUSE) if m.get("reason") == "spike"] == []

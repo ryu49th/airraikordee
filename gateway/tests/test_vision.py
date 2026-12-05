@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-from common.protocol import TOPIC_GW_VISION, TOPIC_NODE1_ACK, TOPIC_NODE1_CMD
+from common.protocol import TOPIC_GW_VISION, TOPIC_NODE1_ACK, TOPIC_NODE1_CMD, TOPIC_NODE1_TELEMETRY
 from conftest import FakeMqtt
 from vision.vision import (DEFAULTS, SURVEY_ANGLES, TOPIC_CAUSE_REQUEST, TOPIC_VISION_SNAPSHOT,
                            TOPIC_VISION_SURVEY, Vision, box_to_angles, estimate_distance, persons_from_boxes)
@@ -125,11 +125,13 @@ def ack_node1(mqtt):
         original(topic, msg, qos, retain)
         if topic == TOPIC_NODE1_CMD:
             threading.Thread(target=mqtt.deliver, args=(TOPIC_NODE1_ACK, {"ack_seq": msg["seq"]})).start()
+            if "pan_deg" in msg:   # the head "arrives" right away
+                threading.Thread(target=mqtt.deliver, args=(TOPIC_NODE1_TELEMETRY, {"pan_deg": msg["pan_deg"]})).start()
         return True
     mqtt.publish = publish
 
 
-def test_survey_turns_through_8_angles_takes_8_snapshots_and_turns_back(tmp_path):
+def test_survey_turns_through_every_angle_takes_a_snapshot_each_and_turns_back(tmp_path):
     camera = FakeCamera()
     v, mqtt = make(tmp_path, camera)
     ack_node1(mqtt)
@@ -146,7 +148,7 @@ def test_survey_turns_through_8_angles_takes_8_snapshots_and_turns_back(tmp_path
     steps = [m["pan_deg"] for m in mqtt.on(TOPIC_NODE1_CMD)]
     assert steps == list(SURVEY_ANGLES) + [30.0]
     survey = mqtt.on(TOPIC_VISION_SURVEY)[0]
-    assert len(survey["snapshots"]) == 8 and survey["reason"] == "request"
+    assert len(survey["snapshots"]) == len(SURVEY_ANGLES) and survey["reason"] == "request"
     assert mqtt.on(TOPIC_CAUSE_REQUEST)[0]["reason"] == "survey"
     assert not v.surveying.is_set()
 
@@ -165,3 +167,20 @@ def test_spike_triggers_survey_but_not_at_night(tmp_path):
     mqtt.deliver("ab/gw/cause", {"source": "rules", "reason": "spike"})
     time.sleep(0.05)
     assert started == ["spike"]
+
+
+def test_survey_waits_until_the_head_really_arrives(tmp_path):
+    """An ACK only means Node 1 read the command; the photo waits for telemetry pan_deg to reach the angle."""
+    v, mqtt = make(tmp_path, FakeCamera(), {"survey_move_timeout_s": 0.6})
+    v.start()
+    mqtt.publish = lambda topic, msg, qos=1, retain=False: (
+        threading.Thread(target=mqtt.deliver, args=(TOPIC_NODE1_ACK, {"ack_seq": msg["seq"]})).start()
+        if topic == TOPIC_NODE1_CMD else None)
+    v._pan_deg = 0.0
+    assert v._turn(-135) is False                    # ACKed, but the head never moved
+    later = threading.Timer(0.2, mqtt.deliver, args=(TOPIC_NODE1_TELEMETRY, {"pan_deg": -134.0}))
+    later.start()
+    try:
+        assert v._turn(-135) is True                 # arrives within the 3° tolerance
+    finally:
+        v.stop()

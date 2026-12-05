@@ -5,7 +5,7 @@ import struct
 import wave
 
 from bridge.uart_bridge import UartBridge
-from common.protocol import (TOPIC_GW_CAUSE, TOPIC_GW_VISION, TOPIC_NODE1_AUDIO, TOPIC_NODE1_CMD,
+from common.protocol import (TOPIC_GW_CAUSE, TOPIC_GW_STATE, TOPIC_GW_VISION, TOPIC_NODE1_AUDIO, TOPIC_NODE1_CMD,
                              TOPIC_NODE1_TELEMETRY)
 from conftest import FakeMqtt
 from voice.voice import (DEFAULTS, REPLIES, TOPIC_CAUSE_REQUEST, TOPIC_GW_VOICE, TOPIC_VISION_CMD, AudioAssembler,
@@ -377,3 +377,83 @@ def test_gemini_request_answer_and_key():
     keys = {"GEMINI_API_KEY": "g", "AI_API_KEY": "c"}
     assert make_llm(dict(DEFAULTS), keys.get, None).name == "Gemini"
     assert make_llm(dict(DEFAULTS, llm="claude"), keys.get, None).api_key == "c"
+
+
+def test_gemini_stt_sends_the_clip_and_reads_the_text():
+    from voice.voice import GeminiStt
+
+    class Resp(object):
+        status_code = 200
+
+        def json(self):
+            return {"candidates": [{"content": {"parts": [{"text": " ฟอกแรงขึ้น \n"}]}}]}
+
+    class Session(object):
+        def __init__(self):
+            self.sent = []
+
+        def post(self, url, json=None, headers=None, timeout=None):
+            self.sent.append(json)
+            assert headers["x-goog-api-key"] == "g" and "gemini" in url
+            return Resp()
+
+    s = Session()
+    stt = GeminiStt("g", s, DEFAULTS)
+    assert stt.transcribe(b"\0\0" * 1600, 16000) == ""      # 0.1 s: Node 1 heard no speech, no request
+    assert s.sent == []
+    assert stt.transcribe(b"\0\0" * 16000, 16000) == "ฟอกแรงขึ้น"
+    audio = s.sent[0]["contents"][0]["parts"][1]["inlineData"]
+    assert audio["mimeType"] == "audio/wav" and base64.b64decode(audio["data"])[:4] == b"RIFF"
+    try:
+        GeminiStt("", s, DEFAULTS).transcribe(b"\0\0" * 16000, 16000)
+        assert False, "no key must raise"
+    except CloudError:
+        pass
+
+
+def test_gtts_language_and_wake_sound(tmp_path):
+    from voice.voice import GttsTts, has_thai
+    assert has_thai("หยุดแล้วครับ") and not has_thai("Hello there")
+    tts = GttsTts(DEFAULTS, str(tmp_path))
+    assert tts.lang("หยุด") == "th" and tts.lang("stop") == "en" and tts.path("a") != tts.path("หยุด")
+
+    sound = tmp_path / "hello.wav"
+    sound.write_bytes(wav_bytes(b"\0\0" * 10, 16000))
+    v, mqtt, tts, _ = make()
+    v.c["wake_sound"] = str(sound)
+    v.on_event(None, {"type": "wake"})
+    import time
+    for _ in range(50):
+        if v.player.played:
+            break
+        time.sleep(0.01)
+    assert v.player.played == [str(sound)]  # the greeting, not the chime
+
+
+def test_google_web_stt_skips_empty_clips():
+    from voice.voice import GoogleWebStt
+    assert GoogleWebStt(DEFAULTS).transcribe(b"", 16000) == ""            # Node 1: no speech, no request
+    assert GoogleWebStt(DEFAULTS).transcribe(b"\0\0" * 1000, 16000) == ""
+
+
+def test_claude_haiku_request_has_no_fallbacks():
+    from voice.voice import build_llm_request
+    assert build_llm_request("x")["fallbacks"] == "default"          # Opus: server-side fallbacks on
+    body = build_llm_request("x", "claude-haiku-5-5")
+    assert body["model"] == "claude-haiku-5-5" and "fallbacks" not in body
+
+
+def test_full_speed_and_steps_from_the_speed_before_the_listening_dip():
+    v, mqtt, tts, _ = make("full speed please")
+    v.handle_clip(1, b"", 16000)
+    assert cmds(mqtt, "fan")[-1]["pct"] == 100 and tts.said[-1] == REPLIES["fan_max"]
+    voice_msgs = [m for m in mqtt.on(TOPIC_GW_VOICE) if "fan_pct" in m]
+    assert voice_msgs[-1]["fan_pct"] == 100              # decision holds it (voice_hold_s)
+
+    v, mqtt, tts, _ = make("ฟอกแรงขึ้น")
+    v.on_telemetry(TOPIC_NODE1_TELEMETRY, {"fan_pct": 15})            # quiet while listening
+    v.on_state(TOPIC_GW_STATE, {"mode": "idle", "fan_base_pct": 35})  # its normal speed
+    v.handle_clip(1, b"", 16000)
+    assert cmds(mqtt, "fan")[-1]["pct"] == 60            # 35 + 25, not 15 + 25
+    v.handle_clip(2, b"", 16000)
+    assert cmds(mqtt, "fan")[-1]["pct"] == 85
