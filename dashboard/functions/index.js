@@ -6,7 +6,7 @@ const { initializeApp } = require("firebase-admin/app");
 const { getDatabase } = require("firebase-admin/database");
 const { getAuth } = require("firebase-admin/auth");
 const line = require("./line");
-const { activeDeviceOf } = require("./devices");
+const { activeDeviceOf, sendAlertToMembers } = require("./devices");
 const accounts = require("./device-accounts");
 const C = require("./copy");
 
@@ -227,10 +227,8 @@ exports.lineAlert = onValueCreated({ ref: "/devices/{deviceId}/alerts/{key}", se
   if (a.level !== "crit" && line.snoozed(await val("devices/" + deviceId + "/config/notify/line/snooze_until"), nowS())) return;
   // reads every link: fine for a handful of users; add a device -> users index if that grows
   const cause = a.type === "pm_high" ? await val("devices/" + deviceId + "/cause/latest") : null;
-  const links = Object.entries((await val("lineLinks")) || {});
-  await Promise.all(links.map(async ([lineUserId, { uid }]) => {
-    if (await val("users/" + uid + "/devices/" + deviceId)) await push(lineUserId, line.flexAlert(a, "https://liff.line.me/" + LIFF_ID.value(), { cause }));
-  }));
+  const message = line.flexAlert(a, "https://liff.line.me/" + LIFF_ID.value(), { cause });
+  await sendAlertToMembers(val, push, deviceId, message);
 });
 
 // first sign-in from LINE creates the account and the link in one step; an account linked earlier by code is kept
@@ -271,3 +269,4 @@ exports.lineLogin = onRequest({ cors: line.LOGIN_ORIGINS, region: REGION, maxIns
 });
 
 exports.claimDevice = onCall({ region: REGION }, (request) => accounts.claimDevice(db().ref(), request));
+exports.leaveDevice = onCall({ region: REGION }, (request) => accounts.leaveDevice(db().ref(), request));

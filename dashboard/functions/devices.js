@@ -9,4 +9,11 @@ async function activeDeviceOf(uid, read) {
   return activeDevice(await read("users/" + uid));
 }
 
-module.exports = { activeDevice, activeDeviceOf };
+async function sendAlertToMembers(read, send, deviceId, message) {
+  const links = Object.entries((await read("lineLinks")) || {});
+  await Promise.all(links.map(async ([lineUserId, { uid }]) => {
+    if (await read("users/" + uid + "/devices/" + deviceId)) await send(lineUserId, message);
+  }));
+}
+
+module.exports = { activeDevice, activeDeviceOf, sendAlertToMembers };
