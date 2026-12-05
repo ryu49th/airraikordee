@@ -13,8 +13,8 @@ sensors/dht11_read.c, which needs root for /dev/mem. One-time install on the Jet
   sudo systemctl enable --now airraikordee@sensors.dht11_reader
 
 Publishes ab/gw/env {ts, temp_c, rh, pressure_hpa: null} every `period_s` (same message as the BME280 reader;
-run only one of the two). After `fail_alert_after` failed reads in a row it publishes one ab/gw/alert
-(at most one per `alert_cooldown_s`), and logs when the sensor comes back.
+run only one of the two). After `fail_alert_after` failed reads in a row it publishes one ab/gw/alert,
+and logs when the sensor comes back.
 
 Run on the Jetson from gateway/:  python3 -m sensors.dht11_reader
 One-shot test:                    python3 -m sensors.dht11_reader --once
@@ -22,7 +22,6 @@ One-shot test:                    python3 -m sensors.dht11_reader --once
 import logging
 import subprocess
 import sys
-import time
 
 from common.protocol import TOPIC_GW_ALERT, TOPIC_GW_ENV, clean_json, now_ts
 
@@ -36,7 +35,6 @@ DEFAULTS = {
     "timeout_s": 15.0,
     "temp_offset_c": 0.0,
     "fail_alert_after": 5,    # consecutive failed readings before an alert
-    "alert_cooldown_s": 3600, # at least this long between two sensor alerts
 }
 
 
@@ -77,7 +75,7 @@ def run_helper(cfg):
 class Dht11Reader(object):
     """Calls the helper and publishes ab/gw/env. `runner(cfg) -> stdout` is injectable for tests."""
 
-    def __init__(self, cfg, mqtt, runner=None, clock=time.monotonic):
+    def __init__(self, cfg, mqtt, runner=None):
         c = dict(DEFAULTS)
         c.update((cfg or {}).get("dht11", {}) or {})
         self.cfg = c
@@ -85,8 +83,6 @@ class Dht11Reader(object):
         self.runner = runner or run_helper
         self.fails = 0
         self.alerted = False
-        self.clock = clock
-        self.last_alert = None
 
     def step(self):
         """One reading. Returns the published message or None. Never raises."""
@@ -95,18 +91,14 @@ class Dht11Reader(object):
         except Exception as e:  # ValueError, timeout, missing binary/sudo rule
             self.fails += 1
             log.debug("DHT11 read failed (%d in a row): %s", self.fails, e)
-            now = self.clock()
-            # an intermittent wire recovers and fails again within minutes
-            due = self.last_alert is None or now - self.last_alert >= float(self.cfg["alert_cooldown_s"])
-            if self.fails >= int(self.cfg["fail_alert_after"]) and not self.alerted and due:
+            if self.fails >= int(self.cfg["fail_alert_after"]) and not self.alerted:
                 self.alerted = True
-                self.last_alert = now
                 log.error("DHT11 not responding (%d failed reads): %s", self.fails, e)
                 # Same contract as health.py: level must be info|warn|crit or the Firebase rules reject
                 # the whole upload batch (401 Permission denied) and the uploader queue stalls.
                 self.mqtt.publish(TOPIC_GW_ALERT, {"ts": now_ts(), "type": "sensor_fail", "level": "warn",
                                                    "title": "เซนเซอร์อุณหภูมิไม่ตอบ",
-                                                   "text": "DHT11: %s" % e})
+                                                   "text": "DHT11 ไม่ตอบ: %s" % e})
             return None
         if self.alerted:
             log.info("DHT11 back online")
