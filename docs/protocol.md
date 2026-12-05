@@ -339,7 +339,7 @@ interface AlertRecord {
 
 ```ts
 type AlertType = "pm_high" | "node_offline" | "uart_fail" | "charge_cut_temp" | "charge_fault"
-               | "battery_low" | "charge_full" | "filter_clogged" | "stop_pressed";
+               | "battery_low" | "charge_full" | "filter_clogged" | "stop_pressed" | "pm_recovered";
 ```
 
 | `type` | `level` | When |
@@ -353,6 +353,7 @@ type AlertType = "pm_high" | "node_offline" | "uart_fail" | "charge_cut_temp" | 
 | `charge_full` | info | Node 2 reached FULL |
 | `filter_clogged` | warn | fan RPM well below the filter baseline at the same `fan_pct` |
 | `stop_pressed` | info | stop button pressed on the unit |
+| `pm_recovered` | info | `pm_high` ended: PM2.5 is back under 90 % of `config.pm_alert`; stays in `state.alerts` for 60 s (`decision.pm_recovered_show_s`) so the uploader writes one `alerts/` entry |
 
 **`health`**:
 ```ts
