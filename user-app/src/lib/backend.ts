@@ -45,7 +45,7 @@ export interface House {
   invite: { code: string; expiresTs: number } | null;
 }
 
-export interface AlertRow { id: string; ts: number; level: "warn" | "bad" | "info"; title: string; text: string }
+export interface AlertRow { id: string; ts: number; type?: string; level: "warn" | "bad" | "info"; title: string; text: string }
 export interface HistoryPoint { ts: number; pm25: number | null; tempC: number | null; rh: number | null; fanPct: number | null }
 export type Range = "1h" | "24h" | "7d";
 

@@ -9,6 +9,7 @@ import * as Slider from "@radix-ui/react-slider";
 import { Area, AreaChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { BatteryCharging, Cpu, Filter } from "lucide-react";
 import type { AlertRow, Backend, HistoryPoint, House, Range } from "../lib/backend";
+import { clockLabel, groupAlerts } from "../lib/alerts";
 import { Card, Row, Seg, timeAgo } from "../ui/kit";
 import { bandStyle } from "../ui/theme";
 import { useNow } from "../lib/useHouse";
@@ -155,7 +156,7 @@ function DeviceTab({ be, house }: { be: Backend; house: House }) {
     <div className="device-grid space-y-4">
       <Card>
         <div className="mb-1 flex items-center gap-2 text-[16px] font-semibold"><Filter size={18} aria-hidden /> ไส้กรอง</div>
-        {d.filterPct == null ? <p className="text-[14px] text-ink-dim">ยังไม่มีข้อมูลอายุไส้กรอง</p> : <>
+        {d.filterPct == null ? <p className="text-[14px] text-ink-dim">เครื่องยังไม่ได้ส่งชั่วโมงใช้งานไส้กรองมา จึงยังบอกอายุที่เหลือไม่ได้</p> : <>
           <div className="mb-2 flex justify-between text-[14px]"><span className="text-ink-dim">อายุที่เหลือ</span><span className="tabular-nums">{Math.round(d.filterPct)}% · {d.filterPct! > 30 ? "ปกติ" : d.filterPct > 10 ? "ใกล้เปลี่ยน" : "ควรเปลี่ยน"}</span></div>
           <Bar pct={d.filterPct} color={fc} /></>}
         {d.filterClogging && <p className="mt-2 text-[14px] text-[#f0a04b]">ไส้กรองเริ่มตัน ลมออกน้อยกว่าปกติ</p>}
@@ -164,7 +165,7 @@ function DeviceTab({ be, house }: { be: Backend; house: House }) {
         <Card>
           <div className="mb-1 flex items-center gap-2 text-[16px] font-semibold"><BatteryCharging size={18} aria-hidden /> กล่องชาร์จ</div>
           <Row label="สถานะ" value={(boxMode(d.charger.mode) as { label: string }).label} />
-          <Row label="แบตเตอรี่" value={d.charger.batteryPct == null ? "–" : d.charger.batteryPct + "%"} />
+          {d.charger.batteryPct != null && <Row label="แบตเตอรี่" value={d.charger.batteryPct + "%"} />}
           {d.charger.fault && <p className="text-[14px] text-danger">{FAULTS[d.charger.fault] ?? "เครื่องชาร์จมีปัญหา"}</p>}
         </Card>
       )}
@@ -193,8 +194,13 @@ function Alerts({ be, house }: { be: Backend; house: House }) {
   const retry = () => setTries((n) => n + 1);
   const empty = <Card><p className="text-[16px] font-semibold">ยังไม่มีแจ้งเตือน</p><p className="mt-1 text-[14px] text-ink-dim">เมื่อฝุ่นสูงกว่า {house.device.pmAlert} µg/m³ จะแจ้งทาง LINE และเก็บไว้ที่นี่</p></Card>;
   const col = { warn: "#f0a04b", bad: "#ef6a5b", info: "#8fb4ff" };
-  const list = rows && <div className="space-y-2">{rows.map((a) => (
-    <Card key={a.id} className="!p-3"><div className="flex items-baseline justify-between gap-2"><b className="text-[16px]" style={{ color: col[a.level] }}>{a.title}</b><span className="text-[12px] text-ink-dim">{timeAgo(a.ts, now)}</span></div><p className="text-[14px] text-ink-dim">{a.text}</p></Card>
+  const list = rows && <div className="space-y-2">{groupAlerts(rows).map((a) => (
+    <Card key={a.id} className="!p-3">
+      <div className="flex items-baseline justify-between gap-2"><b className="text-[16px]" style={{ color: col[a.level] }}>{a.title}</b><span className="shrink-0 text-[12px] text-ink-dim">{timeAgo(a.lastTs, now)}</span></div>
+      <p className="text-[14px] text-ink-dim">{a.text}</p>
+      {a.count > 1 && <p className="mt-1 text-[13px] tabular-nums">เกิด {a.count} ครั้ง ตั้งแต่ {clockLabel(a.firstTs, now)} ถึง {clockLabel(a.lastTs, now)}</p>}
+      {a.detail && <details className="text-[12px] text-ink-dim"><summary className="flex min-h-11 cursor-pointer items-center underline underline-offset-4">ข้อมูลสำหรับช่าง</summary><p className="break-words">{a.detail}</p></details>}
+    </Card>
   ))}</div>;
   return <LoadState loading={!rows && !err} failed={err} hasData={!!rows} label="กำลังโหลดแจ้งเตือน" errorText="โหลดแจ้งเตือนไม่ได้" onRetry={retry} age={staleAge(okAt / 1000, Date.now() / 1000)} className="min-h-40">{rows && !rows.length ? empty : list}</LoadState>;
 }
