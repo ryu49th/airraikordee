@@ -15,12 +15,12 @@ import { topMembers } from "../lib/members";
 import { bandStyle, hintFor, OFFLINE_BG } from "../ui/theme";
 import { ActionToast } from "../ui/states";
 import { commandAck } from "../lib/loading";
-import { FAN_TARGET_PCT } from "../lib/fan";
+import { FAN_LABEL, FAN_TARGET_PCT } from "../lib/fan";
 import { reportFetch } from "../lib/online";
 import { DesktopHome } from "./DesktopHome";
 
-const FAN: { id: FanMode; label: string }[] = [{ id: "quiet", label: "เงียบ" }, { id: "auto", label: "อัตโนมัติ" }, { id: "strong", label: "แรง" }];
-const FAN_NOTE: Record<FanMode, string> = { auto: "ปรับเองตามฝุ่น", quiet: "ลมเบา เสียงเงียบ", strong: "ลมแรงสุด" };
+const FAN = (["quiet", "auto", "strong"] as const).map((id) => ({ id, label: FAN_LABEL[id] }));
+const FAN_NOTE: Record<FanMode, string> = { auto: "ปรับเองตามฝุ่น", quiet: "โหมดเบา", strong: "โหมดแรงสุด" };
 
 export function Home({ be, house, desktop = false, paused, panel, onDetails, onMembers }: {
   be: Backend; house: House; desktop?: boolean; paused: boolean; panel: Panel | null;

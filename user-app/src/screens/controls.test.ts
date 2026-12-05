@@ -136,7 +136,7 @@ it("unlocks fan controls when a write of the current mode finishes", async () =>
   await act(async () => {});
 });
 
-it.each([["quiet", 20], ["strong", 100]] as const)("waits for newer telemetry reporting the exact %s speed", async (mode, target) => {
+it.each([["quiet", 30], ["strong", 100]] as const)("waits for newer telemetry reporting the exact %s speed", async (mode, target) => {
   const { firebase, house } = fixture();
   const sentTs = house.device.lastSeenTs;
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -145,6 +145,7 @@ it.each([["quiet", 20], ["strong", 100]] as const)("waits for newer telemetry re
   vi.spyOn(firebase, "setFan").mockReturnValue(new Promise<void>((resolve) => { finish = resolve; }));
   const render = () => act(() => root.render(h(Home, { be: firebase, house, paused: true, panel: null, onDetails: vi.fn(), onMembers: vi.fn() })));
   render();
+  expect([...host.querySelectorAll(".fan-card button[data-id]")].map((b) => b.textContent)).toEqual(["เบา", "อัตโนมัติ", "แรงสุด"]);
   const control = host.querySelector<HTMLButtonElement>(`[data-id="${mode}"]`)!;
   act(() => control.click());
 
@@ -293,7 +294,9 @@ it("uses reported desktop readings, real fan targets and the command retry and c
   })));
   await render();
   const strong = host.querySelector<HTMLButtonElement>('[data-mode="strong"]')!;
-  expect(strong.textContent).toBe("แรง 100%");
+  expect(strong.textContent).toBe("แรงสุด");
+  expect(host.querySelector('[data-mode="quiet"]')?.textContent).toBe("เบา");
+  expect(host.querySelector('[data-mode="auto"]')?.textContent).toBe("อัตโนมัติ");
   expect(host.querySelector('.cc-manual [data-mode="auto"]')).toBeNull();
   expect(host.querySelector(".cc-speed")?.textContent).toBe("42%");
   expect(host.querySelector(".cc-pm")?.textContent).toBe("31 µg/m³");

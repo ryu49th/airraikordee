@@ -1,7 +1,8 @@
 
 import {
-  ALREADY_HAS_DEVICE, Backend, BackendError, Activity, AlertRow, Device, FanMode, House, HistoryPoint, LeaveChoice, LeaveResult, Member, Person, Range, Reading, Unsub,
+  ALREADY_HAS_DEVICE, Backend, BackendError, Activity, AlertRow, Device, House, HistoryPoint, LeaveChoice, LeaveResult, Member, Person, Range, Reading, Unsub,
 } from "./backend";
+import { FAN_LABEL, FAN_TARGET_PCT } from "./fan";
 import { causeLabel } from "./logic.js";
 import { FULL_MESSAGE, isFull } from "./members";
 
@@ -116,7 +117,7 @@ export class World {
       const base = 9 + 4 * Math.sin((hour / 24) * 2 * Math.PI);
       const target = base + this.burst;
       const pm = h.reading.pm25 ?? target;
-      let fan = d.fanMode === "quiet" ? 20 : d.fanMode === "strong" ? 100 : autoFan(pm);
+      let fan = FAN_TARGET_PCT[d.fanMode] ?? autoFan(pm);
       if (night && d.fanMode === "auto") fan = Math.min(fan, d.nightFanMax);
       d.fanPct = fan;
       const next = pm + (target - pm) * (0.12 + fan / 900) + (this.rand() - 0.5) * 0.8;
@@ -226,8 +227,6 @@ function inNight(hour: number, start: string, end: string) {
   return s <= e ? m >= s && m < e : m >= s || m < e;
 }
 
-const FAN_TEXT: Record<FanMode, string> = { auto: "อัตโนมัติ", quiet: "เงียบ", strong: "แรง" };
-
 export function mockBackend(world: World, personId: string): Backend {
   const me = PEOPLE.find((p) => p.id === personId)!;
   const myHouses = () => [...world.houses.values()].filter((h) => h.members.some((m) => m.personId === personId));
@@ -252,7 +251,7 @@ export function mockBackend(world: World, personId: string): Backend {
     history: async (id, range) => world.history(id, range),
     alerts: async (id) => world.alertsOf(id),
 
-    setFan: async (id, mode) => world.mutate(id, personId, `ปรับพัดลมเป็นโหมด${FAN_TEXT[mode]}`, (h) => { h.device.fanMode = mode; }),
+    setFan: async (id, mode) => world.mutate(id, personId, `ปรับพัดลมเป็นโหมด${FAN_LABEL[mode]}`, (h) => { h.device.fanMode = mode; }),
     setNight: async (id, v) => world.mutate(id, personId, "ตั้งโหมดกลางคืน", (h) => {
       const d = h.device;
       if (v.enabled !== undefined) d.nightEnabled = v.enabled;

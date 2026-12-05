@@ -26,7 +26,9 @@ describe("world", () => {
     mom.watchHouse(h.id, (x) => { seen = x.device.fanMode; });
     await mai.setFan(h.id, "quiet");
     expect(seen).toBe("quiet");
-    expect(w.houses.get(h.id)!.activity[0].text).toContain("เงียบ");
+    w.tick();
+    expect(w.houses.get(h.id)!.device.fanPct).toBe(30);
+    expect(w.houses.get(h.id)!.activity[0].text).toContain("โหมดเบา");
   });
   it("only the owner can invite or remove; owner must hand over before leaving", async () => {
     const { w } = mk();

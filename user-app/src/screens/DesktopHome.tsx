@@ -3,7 +3,6 @@ import { Bell, Check, ChevronRight, Droplet, Filter, House as HouseIcon, Refresh
 import type { Backend, FanMode, House } from "../lib/backend";
 import type { DetailsTab, Panel } from "../lib/layout";
 import { clockLabel, groupAlerts, useAlertHistory } from "../lib/alerts";
-import { FAN_TARGET_PCT } from "../lib/fan";
 import { topMembers } from "../lib/members";
 import { Avatar } from "../ui/kit";
 import { ActionToast } from "../ui/states";
@@ -15,8 +14,8 @@ const DesktopHistory = lazy(() => import("./HistoryChart").then(({ DesktopHistor
 type FanOption = { id: FanMode; label: string };
 const fanReason: Record<FanMode, string> = {
   auto: "อัตโนมัติ: ความแรงตามค่าฝุ่น",
-  quiet: "กำหนดเอง: โหมดเงียบ",
-  strong: "กำหนดเอง: โหมดแรง",
+  quiet: "กำหนดเอง: โหมดเบา",
+  strong: "กำหนดเอง: โหมดแรงสุด",
 };
 
 function FanGauge({ speed }: { speed: number | null }) {
@@ -40,7 +39,7 @@ function ModeButton({ option, selected, disabled, onFan }: {
   return (
     <button type="button" className="cc-mode" data-mode={id} aria-pressed={selected} disabled={disabled} onClick={() => onFan(id)}>
       {id === "auto" && <RefreshCw size={16} aria-hidden />}
-      <span>{label}{id !== "auto" && <small> {FAN_TARGET_PCT[id]}%</small>}</span>
+      <span>{label}</span>
       {selected && <Check className="cc-mode-check" size={17} aria-hidden />}
     </button>
   );

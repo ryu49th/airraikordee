@@ -197,7 +197,6 @@
 .cc-mode[aria-pressed="true"] { border-color: var(--cc-accent); background: var(--cc-accent); color: #152a20; }
 .cc-mode:disabled { cursor: default; }
 .cc-mode:disabled[aria-pressed="false"] { background: #182e27; color: var(--cc-muted); }
-.cc-mode small { font-size: 13px; font-weight: 400; white-space: nowrap; }
 .cc-mode-check { position: absolute; right: 8px; }
 .cc-mode[data-mode="auto"] .cc-mode-check { right: 14px; }
 .cc-mode:not(:disabled):hover, .cc-members:hover { filter: brightness(1.12); }

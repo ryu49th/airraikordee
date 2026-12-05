@@ -23,6 +23,11 @@ End-user app for normal home users: one air-quality status and the fan on the fi
 - Step 3 names the place and room (skippable, keeping "บ้านของเรา" and "ห้องนั่งเล่น"). The names are saved by calling `claimDevice` again with `house`; the step is not shown to someone who is not the owner.
 - `?view=states` (demo build only) shows every error and waiting state on one page.
 
+## Fan controls
+
+- Mobile and desktop use **เบา** (30%), **อัตโนมัติ** (adjusts to dust levels), and **แรงสุด** (100%). LINE quick replies use the same labels and settings. The percentage above the buttons comes from the fan's latest report.
+- The manual presets write `fan_mode: "manual"` and `manual_fan_pct: 30` or `100`. Automatic mode writes `fan_mode: "auto"` and clears `manual_fan_pct`. The default night schedule caps automatic speed at 35% from 22:00 to 06:00.
+
 ## Layers
 - `src/lib/backend.ts`: the one interface the screens use (houses, claim, invite, fan, night, history, alerts).
 - `src/lib/world.ts`: mock backend. One shared in-memory world; every phone listens to it, so a change by one person reaches the others like Firebase listeners. Sensor values move on their own; "cook" and "device offline" buttons exist for the demo.

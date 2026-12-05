@@ -161,7 +161,7 @@ function flexStatus(snap, now, appUri, room = "ห้องนั่งเล่
       { type: "text", text: T.updated(ago(n1.ts, now)), size: "xs", color: "#6b7787" }] },
     footer: { type: "box", layout: "vertical", spacing: "sm", contents: [
       { type: "button", style: "primary", action: { type: "uri", label: C.BTN.openApp, uri: appUri } },
-      { type: "button", style: "secondary", action: { type: "message", label: C.BTN.fanAuto, text: "พัดลมอัตโนมัติ" } }] } } };
+      { type: "button", style: "secondary", action: { type: "message", ...C.FAN_AUTO_ACTION } }] } } };
 }
 
 const ICON_BASE = "https://airraikordee.web.app/line/";
@@ -233,8 +233,8 @@ function confirmUnlink() {
 }
 const snoozed = (untilTs, now) => typeof untilTs === "number" && untilTs > now;
 
-function withQuickReplies(text, labels = C.MENU_QUICK) {
-  return { type: "text", text, quickReply: { items: labels.map((t) => ({ type: "action", action: { type: "message", label: t, text: t } })) } };
+function withQuickReplies(text, replies = C.MENU_QUICK) {
+  return { type: "text", text, quickReply: { items: replies.map((reply) => ({ type: "action", action: { type: "message", ...reply } })) } };
 }
 
 // the account behind a LINE user who signed in through LIFF: stable uid, and an email because the database rules read auth.token.email

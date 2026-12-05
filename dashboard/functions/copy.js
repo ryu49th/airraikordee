@@ -40,7 +40,7 @@ const T = {
   fanRange: 'ตั้งพัดลมได้ 0 ถึง 100 เช่น พิมพ์ "พัดลม 60"',
   noDevice: "บัญชีนี้ยังไม่มีเครื่อง เพิ่มเครื่องในแอปก่อน",
   fanAuto: "ตอนนี้เครื่องปรับพัดลมให้เองแล้ว",
-  fanSet: (n) => `ตั้งพัดลมเป็น ${n}% แล้ว กดปุ่มพัดลมอัตโนมัติเพื่อให้เครื่องปรับเอง`,
+  fanSet: (n) => `ตั้งพัดลมเป็น ${n}% แล้ว กดปุ่มอัตโนมัติเพื่อให้เครื่องปรับเอง`,
   error: "ระบบมีปัญหา ลองใหม่อีกครั้ง",
   openApp: (url) => "เปิดแอปได้ที่ " + url,
   muted: (hhmm) => `พักแจ้งเตือนฝุ่นไว้ 1 ชั่วโมง ถึง ${hhmm} น. กดปุ่มข้อมูลเพื่อดูค่าฝุ่นล่าสุดได้ตลอด`,
@@ -98,9 +98,19 @@ const ALERT = {
   at: (hhmm) => `เมื่อ ${hhmm} น.`,
   alt: (label, head, action) => `${label} · ${head} · ${action}`,
 };
-const BTN = { openApp: "เปิดแอป", fanAuto: "พัดลมอัตโนมัติ", mute: "เงียบ 1 ชม.", yes: "เลิกเชื่อม", no: "ไม่เลิกเชื่อม" };
-const MENU_QUICK = ["ข้อมูล", "สาเหตุ", "พัดลมอัตโนมัติ", "วิธีใช้"];
-const FAN_QUICK = ["พัดลมอัตโนมัติ", "พัดลม 30", "พัดลม 60", "พัดลม 100"];
+const BTN = { openApp: "เปิดแอป", fanAuto: "อัตโนมัติ", mute: "เงียบ 1 ชม.", yes: "เลิกเชื่อม", no: "ไม่เลิกเชื่อม" };
+const FAN_AUTO_ACTION = { label: BTN.fanAuto, text: "พัดลมอัตโนมัติ" };
+const MENU_QUICK = [
+  { label: "ข้อมูล", text: "ข้อมูล" },
+  { label: "สาเหตุ", text: "สาเหตุ" },
+  FAN_AUTO_ACTION,
+  { label: "วิธีใช้", text: "วิธีใช้" },
+];
+const FAN_QUICK = [
+  { label: "เบา", text: "พัดลมเบา" },
+  FAN_AUTO_ACTION,
+  { label: "แรงสุด", text: "พัดลมแรงสุด" },
+];
 
 const WELCOME_CARD = {
   title: "ยินดีต้อนรับสู่ AirRaiKorDee",
@@ -109,4 +119,4 @@ const WELCOME_CARD = {
   alt: "ยินดีต้อนรับสู่ AirRaiKorDee กดเพื่อลงทะเบียนเครื่อง",
 };
 
-module.exports = { WELCOME_CARD, ALERT, cmdLine, COMMANDS, HELP, HOW_TO_LINK, WELCOME, ASK_PROMPT, T, ADVICE, PLAIN, LEVEL_TAG, PM_BANDS, MODE, CHARGE, CAUSE, BTN, MENU_QUICK, FAN_QUICK };
+module.exports = { WELCOME_CARD, ALERT, cmdLine, COMMANDS, HELP, HOW_TO_LINK, WELCOME, ASK_PROMPT, T, ADVICE, PLAIN, LEVEL_TAG, PM_BANDS, MODE, CHARGE, CAUSE, BTN, FAN_AUTO_ACTION, MENU_QUICK, FAN_QUICK };
