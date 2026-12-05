@@ -16,6 +16,7 @@ const { createPushBudget } = require("./push-budget");
 const { deliverAlert } = require("./alert-delivery");
 const accounts = require("./device-accounts");
 const C = require("./copy");
+const { applyLineProfile, clearLineProfile } = require("./line-profile");
 
 initializeApp();
 const REGION = "asia-southeast1";   // same region as the database
@@ -151,6 +152,7 @@ async function ask(lineUserId, deviceId, question) {
 
 async function unlink(lineUserId, uid) {
   await db().ref().update({ ["lineLinks/" + lineUserId]: null, ["users/" + uid + "/line"]: null });
+  await clearLineProfile(getAuth(), uid).catch((e) => console.error("clear profile", e.message));
   return C.T.unlinked;
 }
 
@@ -299,9 +301,10 @@ exports.lineLogin = onRequest({ cors: line.LOGIN_ORIGINS, region: REGION, maxIns
       body: new URLSearchParams({ id_token: idToken, client_id: LOGIN_CHANNEL_ID.value() }),
     });
     if (!r.ok) return void res.status(401).send("invalid token");
-    const { sub, name } = await r.json();
+    const { sub, name, picture } = await r.json();
     if (typeof sub !== "string" || !sub) return void res.status(401).send("invalid token");
     const uid = await accountFor(sub, name);
+    await applyLineProfile(getAuth(), uid, { name, picture }).catch((e) => console.error("profile", e.message));
     const deviceId = await activeDeviceOf(uid, val);
     res.json({ token: await getAuth().createCustomToken(uid), deviceId });
   } catch (e) {
