@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { lineToken, type LiffSdk } from "./lineSignIn";
+import { lineToken, refreshLineProfile, type LiffSdk } from "./lineSignIn";
 
 const sdk = (loggedIn: boolean, token: string | null = "t"): LiffSdk => ({ init: async () => {}, isInClient: () => true, isLoggedIn: () => loggedIn, login: vi.fn(), getIDToken: () => token });
 const answer = (status: number, body: unknown = {}) => vi.fn(async () => ({ status, ok: status === 200, json: async () => body })) as unknown as typeof fetch;
@@ -22,5 +22,28 @@ describe("lineToken", () => {
   it("fails loudly on a server error or a missing token", async () => {
     await expect(lineToken(sdk(true), "u", answer(502))).rejects.toThrow();
     await expect(lineToken(sdk(true, null), "u", answer(200))).rejects.toThrow();
+  });
+});
+
+describe("refreshLineProfile", () => {
+  const custom = (uid: string) => "h." + btoa(JSON.stringify({ uid })) + ".s";
+  const run = async (user: { uid: string; photoURL: string | null }, reply: ReturnType<typeof answer>, liff = sdk(true)) => {
+    const signIn = vi.fn(async () => {});
+    await refreshLineProfile(user, liff, "u", signIn, reply);
+    return { signIn, reply, liff };
+  };
+  it("signs in again for a LINE account without a picture", async () => {
+    const { signIn } = await run({ uid: "line:U1", photoURL: null }, answer(200, { token: custom("line:U1") }));
+    expect(signIn).toHaveBeenCalledWith(custom("line:U1"));
+  });
+  it("does nothing when there is a picture or another kind of account", async () => {
+    for (const user of [{ uid: "line:U1", photoURL: "p" }, { uid: "abc", photoURL: null }])
+      expect((await run(user, answer(200))).reply).not.toHaveBeenCalled();
+  });
+  it("keeps the session when the answer is for another account or the token is stale, without a redirect", async () => {
+    expect((await run({ uid: "line:U1", photoURL: null }, answer(200, { token: custom("other") }))).signIn).not.toHaveBeenCalled();
+    const stale = await run({ uid: "line:U1", photoURL: null }, answer(401));
+    expect(stale.signIn).not.toHaveBeenCalled();
+    expect(stale.liff.login).not.toHaveBeenCalled();
   });
 });
