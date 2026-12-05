@@ -17,6 +17,12 @@ End-user app for normal home users: one air-quality status and the fan on the fi
 - `VITE_LIFF_ID` at build time turns LIFF on; without it, or outside LINE, a banner says the data is sample data.
 - `user-app/firebase.json` has the SPA rewrite. Not deployed: the hosting address and the LIFF endpoint are still to be chosen.
 
+## Registering a device
+- Two steps: sign in, then the code on the device (typed, scanned, or `?code=` in the address). The button "ลงทะเบียน" claims the device right there, with place "บ้านของเรา" and room "ห้องนั่งเล่น", and the app opens Home. A wrong or used code stays on that step with the message under the field and the typed code kept.
+- A scanned or linked code first asks "ลงทะเบียนเครื่อง V2LM-5EN8?" and claims on confirm.
+- "ตั้งชื่อห้อง" (skippable with "ข้าม") follows only when room names can be saved, i.e. multi-user rules are live (`householdEditing`). On the current rules it is not shown.
+- `?view=states` (demo build only) shows every error and waiting state on one page.
+
 ## Layers
 - `src/lib/backend.ts`: the one interface the screens use (houses, claim, invite, fan, night, history, alerts).
 - `src/lib/world.ts`: mock backend. One shared in-memory world; every phone listens to it, so a change by one person reaches the others like Firebase listeners. Sensor values move on their own; "cook" and "device offline" buttons exist for the demo.

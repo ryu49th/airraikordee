@@ -88,7 +88,7 @@ export function DetachDevice({ house, uid, onDetach, label }: { house: House; ui
               </label>}
             </div>
           )}
-          {error && <ErrorNote text={error} />}
+          {error && <ErrorNote id="detach-error" text={error} />}
           <div className="flex flex-wrap gap-2">
             <Dialog.Close asChild><button disabled={busy} className={button + " flex-1"}>ยกเลิก</button></Dialog.Close>
             <button disabled={busy || !choice} onClick={confirm} className={button + " flex-1 border-danger text-danger"}>{busy ? "กำลังถอดเครื่อง…" : shared && selected !== "leave" ? `ยืนยัน${labels[selected]}` : labels.leave}</button>
