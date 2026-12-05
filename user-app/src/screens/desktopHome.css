@@ -135,6 +135,19 @@
   box-shadow: 0 6px 14px #05080d80;
 }
 .cc-gauge-blades { position: absolute; inset: 6%; transform: rotate(12deg); }
+@keyframes cc-fan-turn {
+  from { transform: rotate(12deg); }
+  to { transform: rotate(372deg); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .cc-gauge-blades[data-spinning="true"] {
+    animation: cc-fan-turn var(--cc-fan-duration) linear infinite paused;
+  }
+  .cc-gauge-blades[data-running="true"] {
+    animation-play-state: running;
+    will-change: transform;
+  }
+}
 .cc-gauge-blades i {
   position: absolute;
   top: 5%;
