@@ -206,6 +206,20 @@ and which causes were mistaken for which).
 - Counters are saved to `data_dir/health_state.json` every minute.
 - Logs: every module rotates its own file (5 MB x 3). For the broker log see `logrotate/airraikordee-mqtt.conf`.
 
+## Metrics for the report (tools/metrics_recorder.py, tools/metrics_report.py)
+Record every MQTT message during a test (field test, failure test, demo rehearsal), then print the tables:
+```bash
+nohup python3 -m tools.metrics_recorder > /tmp/metrics_recorder.log 2>&1 &   # start before the test
+python3 -m tools.metrics_report --last 24h                                  # Markdown tables to paste
+python3 -m tools.metrics_report --csv /tmp/metrics_csv                       # also CSV per section
+```
+The recording is `data_dir/metrics.db` (audio frames are skipped, vision kept at 1 Hz). The report covers:
+packet delivery from seq gaps, node online time and longest gap, command -> ACK latency per command,
+PM2.5 band rise -> fan command -> new fan % (and fan changes per hour), Node 2 mode time and "charging while
+not allowed" (must be 0, rule 4.3), battery and charger temperatures, uploader backlog, Jetson CPU / RAM / disk,
+alerts per type, voice success and wake -> reply latency, dust causes per source. Each row says how it was
+measured. Stop the recorder with `pkill -f tools.metrics_recorder`.
+
 ## Simulators (no hardware needed)
 
 `tools/sim_node1.py` stands in for Node 1 + `uart_bridge`, `tools/sim_node2.py` for the charging box.
