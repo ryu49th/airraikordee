@@ -22,6 +22,7 @@ export interface Device {
   fanMode: FanMode;
   fanPct: number | null;
   nightEnabled: boolean;
+  nightToggle?: boolean;
   nightStart: string;
   nightEnd: string;
   nightFanMax: number;

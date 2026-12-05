@@ -207,6 +207,8 @@ function Alerts({ be, house }: { be: Backend; house: House }) {
 
 function Settings({ be, house, onDetach }: { be: Backend; house: House; onDetach: Detach }) {
   const d = house.device;
+  const canToggleNight = be.mock || d.nightToggle === true;
+  const nightOff = canToggleNight && !d.nightEnabled;
   const uid = useId().replace(/:/g, "");
   const owner = house.members.find((m) => m.personId === be.me().id)?.role === "owner";
   const [room, setRoom] = useState(d.room), [name, setName] = useState(house.name);
@@ -257,15 +259,18 @@ function Settings({ be, house, onDetach }: { be: Backend; house: House; onDetach
       </Card>
       <Card>
         <div className="flex min-h-11 items-center justify-between gap-3">
-          <label htmlFor={be.mock ? uid + "night" : undefined} className="min-w-0 text-[16px] font-semibold">เวลาโหมดกลางคืน</label>
-          {be.mock && <Switch.Root id={uid + "night"} checked={d.nightEnabled} disabled={nightEnabled.status === "pending"} onCheckedChange={(v) => save(nightEnabled, () => be.setNight(house.id, { enabled: v }))} className="relative h-11 w-[76px] shrink-0 rounded-full bg-white/20 data-[state=checked]:bg-[#5fd4a0]">
+          <label htmlFor={canToggleNight ? uid + "night" : undefined} className="min-w-0 text-[16px] font-semibold">เวลาโหมดกลางคืน</label>
+          {canToggleNight && <Switch.Root id={uid + "night"} checked={d.nightEnabled} disabled={nightEnabled.status === "pending"} onCheckedChange={(v) => save(nightEnabled, () => be.setNight(house.id, { enabled: v }))} className="relative h-11 w-[76px] shrink-0 rounded-full bg-white/20 data-[state=checked]:bg-[#5fd4a0]">
             <Switch.Thumb className="block size-9 translate-x-1 rounded-full bg-white transition-transform data-[state=checked]:translate-x-[36px]" />
           </Switch.Root>}
         </div>
-        <p className="text-[14px] text-ink-dim">{be.mock ? `จำกัดพัดลมอัตโนมัติไม่เกิน ${d.nightFanMax}% เมื่อเปิดโหมดกลางคืน` : "ช่วงนี้เครื่องคงทิศทางลมล่าสุดและจำกัดความแรงพัดลมในโหมดอัตโนมัติ"}</p>
+        <p className="text-[14px] text-ink-dim">{nightOff ? "ปิดโหมดกลางคืนอยู่ เครื่องทำงานตามปกติตลอดวัน"
+          : be.mock ? `จำกัดพัดลมอัตโนมัติไม่เกิน ${d.nightFanMax}% เมื่อเปิดโหมดกลางคืน`
+          : canToggleNight ? "ตามเวลาที่ตั้งไว้ เครื่องจะคงทิศทางลมล่าสุดและจำกัดความแรงพัดลมในโหมดอัตโนมัติ"
+          : "ช่วงนี้เครื่องคงทิศทางลมล่าสุดและจำกัดความแรงพัดลมในโหมดอัตโนมัติ"}</p>
         <div className="mt-3 grid grid-cols-2 gap-3">
-          <label className="text-[13px] text-ink-dim">เริ่ม<select className={field} value={d.nightStart} disabled={nightStart.status === "pending"} onChange={(e) => { const start = e.target.value; save(nightStart, () => be.setNight(house.id, { start })); }}>{SLOTS.map((t) => <option key={t} value={t}>{t} น.</option>)}</select></label>
-          <label className="text-[13px] text-ink-dim">สิ้นสุด<select className={field} value={d.nightEnd} disabled={nightEnd.status === "pending"} onChange={(e) => { const end = e.target.value; save(nightEnd, () => be.setNight(house.id, { end })); }}>{SLOTS.map((t) => <option key={t} value={t}>{t} น.</option>)}</select></label>
+          <label className="text-[13px] text-ink-dim">เริ่ม<select className={field} value={d.nightStart} disabled={nightOff || nightStart.status === "pending"} onChange={(e) => { const start = e.target.value; save(nightStart, () => be.setNight(house.id, { start })); }}>{SLOTS.map((t) => <option key={t} value={t}>{t} น.</option>)}</select></label>
+          <label className="text-[13px] text-ink-dim">สิ้นสุด<select className={field} value={d.nightEnd} disabled={nightOff || nightEnd.status === "pending"} onChange={(e) => { const end = e.target.value; save(nightEnd, () => be.setNight(house.id, { end })); }}>{SLOTS.map((t) => <option key={t} value={t}>{t} น.</option>)}</select></label>
         </div>
       </Card>
       <Card>

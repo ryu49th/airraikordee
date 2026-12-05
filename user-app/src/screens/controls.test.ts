@@ -45,13 +45,14 @@ function button(label: string) {
   return [...host.querySelectorAll("button")].find((el) => el.textContent?.trim() === label);
 }
 
-it("shows household editing and the night switch only in the demo", async () => {
+it("keeps the existing settings for a real device without night toggle support", async () => {
   const { demo, firebase, house, world } = fixture();
   world.join(PEOPLE[1].id, (await demo.createInvite(house.id)).code);
   const sharedHouse = world.houses.get(house.id)!;
   const onClose = vi.fn();
   const onDetach = vi.fn();
   for (const be of [firebase, demo]) {
+    house.device.nightEnabled = be.mock;
     await act(async () => root.render(h(SheetHost.Provider, { value: { el: host, inline: true, modal: false, focusOnOpen: false } },
       h(Register, { be, onDone: vi.fn() }),
       h(Members, { be, house: sharedHouse, onClose, onDetach }),
@@ -70,8 +71,44 @@ it("shows household editing and the night switch only in the demo", async () => 
     expect(Boolean(host.querySelector('input[id$="hname"]'))).toBe(be.mock);
     expect(Boolean(host.querySelector('[role="switch"]'))).toBe(be.mock);
     expect(host.querySelectorAll("select")).toHaveLength(2);
+    expect([...host.querySelectorAll("select")].every((el) => !el.disabled)).toBe(true);
     expect(host.textContent?.includes(`${house.device.nightFanMax}%`)).toBe(be.mock);
   }
+});
+
+it("toggles night mode on a supported real device and retries failed writes", async () => {
+  const { firebase, house } = fixture();
+  house.device.nightToggle = true;
+  let fail!: (reason: Error) => void;
+  const write = vi.spyOn(firebase, "setNight").mockImplementationOnce(() => new Promise<void>((_, reject) => { fail = reject; }))
+    .mockResolvedValue(undefined);
+  const render = () => root.render(h(SheetHost.Provider, { value: { el: host, inline: true, modal: false, focusOnOpen: false } },
+    h(Details, { be: firebase, house, onDetach: vi.fn() }),
+  ));
+  await act(async () => render());
+  act(() => button("ตั้งค่า")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+  const toggle = host.querySelector<HTMLButtonElement>('[role="switch"]')!;
+  const pickers = [...host.querySelectorAll("select")];
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+  expect(pickers).toHaveLength(2);
+  expect(pickers.every((el) => !el.disabled)).toBe(true);
+
+  act(() => toggle.click());
+  expect(toggle.disabled).toBe(true);
+  expect(write).toHaveBeenCalledExactlyOnceWith(house.id, { enabled: false });
+  await act(async () => fail(new Error("write failed")));
+  expect(toggle.disabled).toBe(false);
+  expect(host.textContent).toContain("บันทึกไม่สำเร็จ");
+  await act(async () => button("ลองใหม่")!.click());
+  expect(write.mock.calls).toEqual([[house.id, { enabled: false }], [house.id, { enabled: false }]]);
+
+  house.device.nightEnabled = false;
+  act(() => render());
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
+  expect(pickers.every((el) => el.disabled)).toBe(true);
+  expect(host.textContent).toContain("ปิดโหมดกลางคืนอยู่");
+  await act(async () => toggle.click());
+  expect(write).toHaveBeenLastCalledWith(house.id, { enabled: true });
 });
 
 it("unlocks fan controls when a write of the current mode finishes", async () => {

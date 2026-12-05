@@ -12,7 +12,7 @@ PM and fan (AIR-13)
   fan and this module only reports it. Nothing is sent while the stop button is held.
 
 Mode (AIR-14), first match wins
-  night       inside night_start..night_end (dashboard settings): fan capped, the head keeps its last aim
+  night       enabled and inside night_start..night_end: fan capped, the head keeps its last aim
   survey      vision.py is turning the head through its 8 photos (it starts surveys itself: every 30 min and
               on a dust spike from cause_rules); this module does not aim meanwhile
   aim_person  a person was seen within idle_after_s (10 min): P-control on the nearest person's pan/tilt error
@@ -59,6 +59,7 @@ DEFAULTS = {
     "fan_table": [[15, 25], [35, 45], [55, 70], [100000, 100]],
     "fan_hysteresis_ugm3": 3,    # step the fan down only this far below a band edge
     "fan_min_hold_s": 60,        # and only after this long at the current speed
+    "night_enabled": True,
     "night_start": "22:00",
     "night_end": "06:00",
     "night_fan_max": 35,
@@ -243,7 +244,7 @@ class Brain(object):
                 self.ai_fan = (self.clock(), msg)
 
     def on_config(self, topic, msg):
-        keep = ("pm_alert", "night_start", "night_end", "fan_mode", "manual_fan_pct")
+        keep = ("pm_alert", "night_enabled", "night_start", "night_end", "fan_mode", "manual_fan_pct")
         with self._lock:
             self.settings = dict((k, msg[k]) for k in keep if k in msg)
 
@@ -320,8 +321,9 @@ class Brain(object):
             self.pm25_corrected = None
 
         # mode
-        night = in_window(self.local_minutes(now), minutes_of_day(self._setting("night_start")),
-                          minutes_of_day(self._setting("night_end")))
+        night = self._setting("night_enabled") is not False and in_window(
+            self.local_minutes(now), minutes_of_day(self._setting("night_start")),
+            minutes_of_day(self._setting("night_end")))
         surveying = bool(vision and vision.get("surveying"))
         recent_person = camera_seen is not None and now - camera_seen < self.c["idle_after_s"]
         mode = "night" if night else "survey" if surveying else "aim_person" if recent_person else "idle"

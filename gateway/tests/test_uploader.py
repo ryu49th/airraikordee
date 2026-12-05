@@ -251,6 +251,7 @@ def test_health_every_10s_with_uploader_counts_and_node_online(outbox):
     assert health["node1_online"] is True and health["node2_online"] is False
     assert health["cpu_temp_c"] == 52 and health["filter_hours"] == 312 and health["ram_pct"] == 61
     assert health["fan_rpm_ratio"] == 0.97 and health["disk_pct"] == 38
+    assert health["night_toggle"] is True
     assert health["node1_last_seen"] == int(clock.t - 10)
     assert "pending_rows" in health and "last_upload_ts" in health
     restarted, clock = make(outbox, fb)

@@ -1,15 +1,15 @@
 import type { Database } from "firebase/database";
-import { push, update } from "firebase/database";
+import { onValue, push, update } from "firebase/database";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Backend } from "./backend";
 import { FirebaseBackend } from "./firebaseBackend";
 
 vi.mock("firebase/database", () => ({
   ref: (_db: Database, path = "") => path,
-  onValue: (path: string, listener: (snapshot: { val: () => unknown }) => void) => {
+  onValue: vi.fn((path: string, listener: (snapshot: { val: () => unknown }) => void) => {
     listener({ val: () => path.endsWith("telemetry/node1/latest") ? { ts: Math.floor(Date.now() / 1000), pm25: 17 } : null });
     return () => {};
-  },
+  }),
   query: (path: string) => path,
   orderByKey: vi.fn(),
   limitToLast: vi.fn(),
@@ -78,10 +78,21 @@ describe("Firebase writes", () => {
     expect(vi.mocked(update).mock.calls.map(([, changes]) => Object.keys(changes).sort())).toEqual([
       ["fan_mode", "manual_fan_pct", "updated_by", "updated_ts"].map((key) => `devices/device/config/${key}`),
       ["pm_alert", "updated_by", "updated_ts"].map((key) => `devices/device/config/${key}`),
-      ["night_end", "night_start", "updated_by", "updated_ts"].map((key) => `devices/device/config/${key}`),
+      ["night_enabled", "night_end", "night_start", "updated_by", "updated_ts"].map((key) => `devices/device/config/${key}`),
       ["devices/device/ui_cmd/entry"],
     ]);
     expect(push).toHaveBeenCalledExactlyOnceWith("devices/device/ui_cmd");
+  });
+
+  it("writes either night toggle value on its own with config metadata", async () => {
+    await be.setNight("device", { enabled: false });
+    await be.setNight("device", { enabled: true });
+
+    expect(vi.mocked(update).mock.calls).toEqual([false, true].map((enabled) => ["", {
+      "devices/device/config/night_enabled": enabled,
+      "devices/device/config/updated_by": "uid",
+      "devices/device/config/updated_ts": expect.any(Number),
+    }]));
   });
 
   it("reports whether cause feedback was written", async () => {
@@ -90,4 +101,17 @@ describe("Firebase writes", () => {
     await expect(be.causeFeedback("device", 123, false)).resolves.toBe(true);
     expect(push).toHaveBeenCalledExactlyOnceWith("devices/device/feedback", { cause_ts: 123, correct: false });
   });
+});
+
+it.each([null, { night_toggle: "true" }, { night_toggle: true }])("reads night capability from health %j", (health) => {
+  vi.mocked(onValue).mockImplementation((ref, receive) => {
+    const value = String(ref) === "devices/device/health" ? health : null;
+    receive({ val: () => value } as Parameters<typeof receive>[0]);
+    return () => {};
+  });
+  const receive = vi.fn();
+  be.watchHouse("device", receive)();
+  expect(receive).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    device: expect.objectContaining({ nightToggle: health?.night_toggle === true, nightEnabled: true }),
+  }));
 });
