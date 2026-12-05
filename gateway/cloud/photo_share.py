@@ -1,4 +1,4 @@
-"""One shared copy of an alert photo, in Firebase Storage (card #87177).
+"""One shared copy of an alert photo, in Firebase Storage.
 
 The Jetson blurs faces once, uploads the JPEG once to alert_photos/<deviceId>/<ts>-<type>.jpg with its device
 account, and every notifier (Discord here, the LINE alert function in the cloud) shows the same link. No notifier
@@ -39,7 +39,7 @@ class PhotoShare(object):
         self._lock = threading.Lock()
 
     def url_for(self, jpeg, alert):
-        """The shared link for this alert's photo, or None. Uploads at most once per alert."""
+        """Shared link for this alert's photo, or None; one upload per alert."""
         name = photo_name(self.device_id, alert)
         with self._lock:
             if name in self._done:

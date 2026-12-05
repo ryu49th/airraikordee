@@ -115,7 +115,7 @@ class DiscordNotifier(object):
         self.c = c
         self.mqtt = mqtt
         self.webhook = webhook
-        self.photo_share = photo_share     # set: the photo goes to the shared store and Discord shows its link
+        self.photo_share = photo_share
         self.photo_reader = photo_reader   # path -> blurred JPEG bytes, or None
         self.clock = clock
         self._stop = threading.Event()
