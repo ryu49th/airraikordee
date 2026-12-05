@@ -1,0 +1,16 @@
+{
+  "name": "airraikordee-emulator-test",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node fake-env.mjs && firebase emulators:exec --only auth,database,functions --project demo-ab --config ../firebase.json \"node line.emulator.mjs\"",
+    "e2e": "node fake-env.mjs && firebase emulators:exec --only auth,database,functions --project demo-ab --config ../firebase.json \"node e2e.mjs\"",
+    "autolink": "node fake-env.mjs && firebase emulators:exec --only auth,database,functions --project demo-ab --config ../firebase.json \"node autolink.emulator.mjs\"",
+    "admin": "node fake-env.mjs && firebase emulators:exec --only auth,database,functions --project demo-ab --config ../firebase.json \"node --test admin.emulator.mjs\"",
+    "sessions": "node fake-env.mjs && firebase emulators:exec --only auth,database,functions --project demo-ab --config ../firebase.json \"node sessions.emulator.mjs\""
+  },
+  "devDependencies": {
+    "firebase-tools": "^15.0.0",
+    "playwright-core": "^1.56.0"
+  }
+}

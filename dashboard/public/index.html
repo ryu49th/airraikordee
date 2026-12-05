@@ -4,6 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>AirRaiKorDee</title>
+  <link rel="icon" href="favicon.ico" sizes="48x48">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <meta name="theme-color" content="#0f766e">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%230f766e'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="style.css">
@@ -85,7 +88,7 @@
         </article>
 
         <article class="card">
-          <h2>เครื่องฟอก</h2>
+          <h2>พัดลมฟอกอากาศ</h2>
           <dl class="stats">
             <div><dt>โหมด</dt><dd id="unit-mode">–</dd></div>
             <div><dt>พัดลม</dt><dd id="fan">–</dd></div>
@@ -189,9 +192,12 @@
       <article class="card">
         <h2>สถานะระบบ</h2>
         <dl class="stats">
-          <div><dt>Node 1 เครื่องฟอก</dt><dd id="h-node1">–</dd></div>
+          <div><dt>Node 1 พัดลมฟอกอากาศ</dt><dd id="h-node1">–</dd></div>
           <div><dt>Node 2 ที่ชาร์จ</dt><dd id="h-node2">–</dd></div>
           <div><dt>Jetson CPU</dt><dd id="h-cpu">–</dd></div>
+          <div><dt>Jetson RAM</dt><dd id="h-ram">–</dd></div>
+          <div><dt>Jetson ดิสก์</dt><dd id="h-disk">–</dd></div>
+          <div><dt>สภาพไส้กรอง</dt><dd id="h-filter-state">–</dd></div>
           <div><dt>รออัปโหลด</dt><dd id="h-pending">–</dd></div>
           <div><dt>อัปโหลดล่าสุด</dt><dd id="h-upload">–</dd></div>
           <div><dt>ไส้กรองใช้ไป</dt><dd id="h-filter">–</dd></div>
@@ -246,6 +252,20 @@
         <p class="muted">เครื่องส่งแจ้งเตือนเข้าห้อง Discord ที่ตั้ง webhook ไว้บน Jetson (เรื่องเดิมไม่เกิน 1 ครั้งต่อ 15 นาที)</p>
         <button type="button" data-cmd="test_notify" data-status="notify-status">ส่งข้อความทดสอบ</button>
         <span id="notify-status" class="small"></span>
+      </article>
+
+      <article class="card">
+        <h2>LINE</h2>
+        <p class="muted">เชื่อมบัญชีนี้กับ LINE เพื่อดูค่าฝุ่น สั่งพัดลม และรับแจ้งเตือนในแชต</p>
+        <p id="line-linked" class="small" role="status"></p>
+        <button type="button" class="primary" id="line-code-btn">สร้างรหัสเชื่อม LINE</button>
+        <div id="line-code-box" hidden>
+          <p>ส่งข้อความนี้ในแชต LINE ของ AirRaiKorDee (ใช้ได้ครั้งเดียว ภายใน 10 นาที)</p>
+          <p class="link-code" id="line-code"></p>
+          <button type="button" id="line-copy">คัดลอก</button>
+        </div>
+        <p id="line-status" class="small" role="status"></p>
+        <label class="inline" id="line-alerts-row" hidden><input type="checkbox" id="line-alerts"> รับแจ้งเตือนของเครื่องนี้ทาง LINE</label>
       </article>
 
       <article class="card">

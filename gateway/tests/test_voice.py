@@ -351,6 +351,7 @@ def test_gemini_request_answer_and_key():
     body = build_gemini_request('เปิด "ลม" หน่อย')
     cfg = body["generationConfig"]
     assert cfg["responseMimeType"] == "application/json" and "unknown" in cfg["responseSchema"]["properties"]["intent"]["enum"]
+    assert cfg["thinkingConfig"] == {"thinkingLevel": "minimal"}
     assert '"ลม"' not in body["contents"][0]["parts"][0]["text"]
     ok = {"candidates": [{"content": {"parts": [{"text": "thinking...", "thought": True},
                                                 {"text": json.dumps({"intent": "fan_up", "reply": "ได้ครับ"})}]}}]}
@@ -372,7 +373,7 @@ def test_gemini_request_answer_and_key():
     s = Session()
     g = GeminiIntent("k", s, DEFAULTS)
     assert g.classify("แรงกว่านี้") == ("fan_up", "ได้ครับ")
-    assert s.url.endswith("/models/gemini-2.5-flash:generateContent") and s.headers["x-goog-api-key"] == "k"
+    assert s.url.endswith("/models/gemini-3.5-flash-lite:generateContent") and s.headers["x-goog-api-key"] == "k"
     keys = {"GEMINI_API_KEY": "g", "AI_API_KEY": "c"}
     assert make_llm(dict(DEFAULTS), keys.get, None).name == "Gemini"
     assert make_llm(dict(DEFAULTS, llm="claude"), keys.get, None).api_key == "c"

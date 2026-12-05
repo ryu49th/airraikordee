@@ -29,6 +29,7 @@ uploader:
   backoff_min_s: 1
   backoff_max_s: 300
   max_rows: 500000                  # oldest rows are dropped past this so the SD card never fills up
+  storage_bucket: airraikordee.firebasestorage.app                # Firebase Storage bucket for shared alert photos (empty = photos are not shared; see cloud/photo_share.py)
   stats_every_s: 10
   timeout_s: 10
   # Firebase paths and fields: docs/protocol.md "Firebase Realtime Database" (Farn's data contract).
@@ -78,6 +79,8 @@ decision:
   night_start: "22:00"
   night_end: "06:00"
   night_fan_max: 35
+  fan_hysteresis_ugm3: 3            # step the fan down only once PM is this far below the band edge (no flapping)
+  fan_min_hold_s: 60                # ...and only after this long at the current speed (steps up are immediate)
   idle_after_s: 600
   aim_deadband_deg: 3
   aim_max_step_deg: 10
@@ -147,7 +150,7 @@ voice:
   llm: gemini                       # sentences without a keyword: gemini (GEMINI_API_KEY) or claude (AI_API_KEY)
   stt: google_web                   # without STT_API_KEY: google_web (free, no key) or gemini (GEMINI_API_KEY)
   claude_model: claude-haiku-5-5    # fast, cheap spoken replies; claude-opus-5-5 for harder questions
-  gemini_model: gemini-3.5-flash-lite # any model from https://ai.google.dev/gemini-api/docs/models
+  gemini_model: gemini-3.5-flash-lite   # Gemini 3 or later: https://ai.google.dev/gemini-api/docs/models
 
 # --- notify/discord.py: alerts -> Discord webhook (AIR-52); the URL is DISCORD_WEBHOOK_URL in .env ---
 notify:

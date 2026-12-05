@@ -5,9 +5,10 @@ import test from "node:test";
 
 const DEV = "airraikordee-01", OTHER = "airraikordee-02";
 const DEVMAIL = `device-${DEV}@devices.airraikordee.example`;
+const [HOST, PORT] = (process.env.FIREBASE_DATABASE_EMULATOR_HOST || "127.0.0.1:9000").split(":");
 let env;
 test.before(async () => {
-  env = await initializeTestEnvironment({ projectId: "demo-ab", database: { host: "127.0.0.1", port: 9000, rules: readFileSync("rules.copy.json", "utf8") } });
+  env = await initializeTestEnvironment({ projectId: "demo-ab", database: { host: HOST, port: Number(PORT), rules: readFileSync(new URL("../database.rules.json", import.meta.url), "utf8") } });
   await env.withSecurityRulesDisabled(async (c) => {
     const d = c.database();
     await set(ref(d, "claims/AB12CD34"), { deviceId: DEV, used: false });
@@ -18,12 +19,20 @@ test.before(async () => {
     await set(ref(d, `devices/${DEV}/telemetry/node1/latest`), { ts: 1 });
     await set(ref(d, `devices/${DEV}/ui_cmd/k1`), { ts: 1, by: "owner1", cmd: "reset_fault" });
     await set(ref(d, `devices/${OTHER}/telemetry/node1/latest`), { ts: 1 });
+    for (const uid of ["unverified", "mail1", "mail5", "line:Uself"]) await set(ref(d, `users/${uid}/devices/${DEV}`), { code: "AB12CD34" });
+    await set(ref(d, "lineLinks/Ulinked"), { uid: "mail1", ts: 1 });
+    await set(ref(d, "lineLinks/Uelse"), { uid: "someone", ts: 1 });
+    await set(ref(d, "session_cutoff/mail5"), 1000);
+    await set(ref(d, "lineLinks/Umail5"), { uid: "mail5", ts: 1 });
+    await set(ref(d, "session_cutoff/devuid"), 9e9);
   });
 });
 test.after(async () => env.cleanup());
-const owner = () => env.authenticatedContext("owner1", { email: "o1@example.com" }).database();
-const stranger = () => env.authenticatedContext("stranger", { email: "s@example.com" }).database();
-const device = () => env.authenticatedContext("devuid", { email: DEVMAIL }).database();
+const password = (email, verified = true) => ({ email, email_verified: verified, firebase: { sign_in_provider: "password" } });
+const owner = () => env.authenticatedContext("owner1", password("o1@example.com")).database();
+const stranger = () => env.authenticatedContext("stranger", password("s@example.com")).database();
+// The gateway signs in with email and password and its address is never verified.
+const device = () => env.authenticatedContext("devuid", password(DEVMAIL, false)).database();
 const anon = () => env.unauthenticatedContext().database();
 
 test("owner reads own unit", () => assertSucceeds(get(ref(owner(), `devices/${DEV}/telemetry/node1/latest`))));
@@ -68,20 +77,18 @@ test("feedback: owner cannot overwrite existing", async () => {
   const r = push(ref(owner(), `devices/${DEV}/feedback`), { cause_ts: 5, correct: true }); await assertSucceeds(r);
   await assertFails(set(r, { cause_ts: 6, correct: false }));
 });
-test("claim: owner claims unit once", async () => {
-  const d = env.authenticatedContext("owner2", { email: "o2@example.com" }).database();
-  await assertSucceeds(get(ref(d, "claims/ZZ99YY88")));
-  await assertSucceeds(set(ref(d, `users/owner2/devices/${OTHER}`), { code: "ZZ99YY88" }));
-  await assertSucceeds(update(ref(d, "claims/ZZ99YY88"), { used: true }));
+test("claim: client writes to membership and claims are denied (the claimDevice callable owns them)", async () => {
+  const d = env.authenticatedContext("owner2", password("o2@example.com")).database();
+  await assertFails(get(ref(d, "claims/ZZ99YY88")));
+  await assertFails(set(ref(d, `users/owner2/devices/${OTHER}`), { code: "ZZ99YY88" }));
+  await assertFails(update(ref(d, "claims/ZZ99YY88"), { used: true }));
+  await assertFails(update(ref(d), { [`users/owner2/devices/${OTHER}`]: { code: "ZZ99YY88" }, "claims/ZZ99YY88/used": true }));
+  await assertFails(set(ref(d, `devices/${OTHER}/members/owner2`), true));
+  await assertFails(set(ref(d, `devices/${OTHER}/owner_uid`), "owner2"));
 });
-test("claim: second user with a used code denied", async () => {
-  const d = env.authenticatedContext("owner3", { email: "o3@example.com" }).database();
-  await assertFails(set(ref(d, `users/owner3/devices/${DEV}`), { code: "AB12CD34" }));
-});
-test("claim: wrong code for unit denied", async () => {
-  const d = env.authenticatedContext("owner4", { email: "o4@example.com" }).database();
-  await env.withSecurityRulesDisabled(async (c) => set(ref(c.database(), "claims/QQ11WW22"), { deviceId: "airraikordee-09", used: false }));
-  await assertFails(set(ref(d, `users/owner4/devices/${DEV}`), { code: "QQ11WW22" }));
+test("claim: owner cannot remove or rewrite their own membership link", async () => {
+  await assertFails(remove(ref(owner(), `users/owner1/devices/${DEV}`)));
+  await assertFails(set(ref(owner(), `users/owner1/devices/${DEV}/room`), "x"));
 });
 test("claims cannot be listed", () => assertFails(get(ref(stranger(), "claims"))));
 test("users cannot read another user's devices", () => assertFails(get(ref(stranger(), "users/owner1/devices"))));
@@ -96,15 +103,72 @@ test("deviceSecrets: other unit's device denied", () => assertFails(get(ref(env.
 
 // LINE linking (live rules had this before the repo file did)
 test("owner writes and reads own link code", async () => {
-  await assertSucceeds(set(ref(owner(), "users/owner1/linkcode"), "K7Q2M9"));
+  await assertSucceeds(set(ref(owner(), "users/owner1/linkcode"), "K7Q2M9XR"));
   await assertSucceeds(get(ref(owner(), "users/owner1/linkcode")));
 });
 test("another user cannot write or read someone else's link code", async () => {
-  await assertFails(set(ref(stranger(), "users/owner1/linkcode"), "XXXXXX"));
+  await assertFails(set(ref(stranger(), "users/owner1/linkcode"), "XXXXXXXX"));
   await assertFails(get(ref(stranger(), "users/owner1/linkcode")));
 });
 test("link code must be a short string", async () => {
   await assertFails(set(ref(owner(), "users/owner1/linkcode"), 12345));
   await assertFails(set(ref(owner(), "users/owner1/linkcode"), "x".repeat(65)));
 });
-test("signed-out cannot touch link codes", () => assertFails(set(ref(anon(), "users/owner1/linkcode"), "K7Q2M9")));
+test("signed-out cannot touch link codes", () => assertFails(set(ref(anon(), "users/owner1/linkcode"), "K7Q2M9XR")));
+
+const as = (uid, token) => env.authenticatedContext(uid, token).database();
+const lineSession = (sub, authTime = 2000) => ({ line_sub: sub, auth_time: authTime, firebase: { sign_in_provider: "custom" } });
+const legacyLine = (authTime) => ({ auth_time: authTime, firebase: { sign_in_provider: "custom" } });
+const human = [
+  ["read the unit", (d, uid) => get(ref(d, `devices/${DEV}/telemetry/node1/latest`))],
+  ["write config", (d, uid) => update(ref(d, `devices/${DEV}/config`), { pm_alert: 41, updated_by: uid })],
+  ["create feedback", (d, uid) => push(ref(d, `devices/${DEV}/feedback`), { cause_ts: 5, correct: false })],
+  ["create ui_cmd", (d, uid) => push(ref(d, `devices/${DEV}/ui_cmd`), { ts: 3, by: uid, cmd: "reset_filter" })],
+  ["write deviceSecrets", (d, uid) => set(ref(d, `deviceSecrets/${DEV}/discord`), "https://discord.com/api/webhooks/9/z")],
+  ["read own device list", (d, uid) => get(ref(d, `users/${uid}/devices`))],
+  ["write link code", (d, uid) => set(ref(d, `users/${uid}/linkcode`), "K7Q2M9XR")],
+  ["read own LINE link", (d, uid) => get(ref(d, `users/${uid}/line`))],
+];
+async function expectAll(ok, uid, token) {
+  for (const [, op] of human) await (ok ? assertSucceeds : assertFails)(op(as(uid, token), uid));
+}
+
+test("unverified email/password member is denied every human path", () => expectAll(false, "unverified", password("u@example.com", false)));
+test("the same member is allowed once the token says verified", () => expectAll(true, "unverified", password("u@example.com", true)));
+test("LINE session bound to a current link is allowed without email verification", () =>
+  expectAll(true, "mail1", { ...lineSession("Ulinked"), email: "m1@example.com", email_verified: false }));
+test("LINE session after unlink (no link) is denied", () => expectAll(false, "mail1", lineSession("Ugone")));
+test("LINE session after the LINE user relinked to another account is denied", () => expectAll(false, "mail1", lineSession("Uelse")));
+test("a LINE user's own line: account keeps working without a link", () => expectAll(true, "line:Uself", { ...lineSession("Uself"), email: "uself@line.airraikordee.example" }));
+test("older custom-token session from before the cutoff is denied", async () => {
+  await expectAll(false, "mail5", legacyLine(999));
+  await expectAll(false, "mail5", legacyLine(1000));
+});
+test("cutoff leaves a LINE session that carries a current link alone", () => expectAll(true, "mail5", lineSession("Umail5", 1000)));
+test("custom-token session after the cutoff is allowed", () => expectAll(true, "mail5", legacyLine(1001)));
+test("cutoff does not touch the member's email/password session", () => expectAll(true, "mail5", { ...password("m5@example.com"), auth_time: 10 }));
+test("LINE session for a non-member still reads nothing", () => assertFails(get(ref(as("mail1", lineSession("Ulinked")), `devices/${OTHER}/telemetry/node1/latest`))));
+
+// the device also gets a cutoff stamp, to show it can still upload
+for (const [name, ctx] of [["password device", () => device()], ["custom-token device", () => as("devuid", { email: DEVMAIL })]]) {
+  test(`hardware unchanged (${name}): writes every uploader path, reads config/ui_cmd/feedback/secrets, deletes ui_cmd`, async () => {
+    const d = ctx();
+    await assertSucceeds(update(ref(d, `devices/${DEV}`), {
+      "telemetry/node1/latest": { ts: 11, pm25: 17, fan_pct: 40 },
+      "telemetry/node2/latest": { ts: 11, voltage: 12.1, est_percent: 80 },
+      "env/latest": { ts: 11, temp_c: 29, rh: 70 },
+      "history/node1/1794383800": { ts: 11, pm25: 17 },
+      "alerts/0001794383760002": { ts: 11, level: "crit", title: "t", text: "x" },
+      "health": { node1_online: true, node2_online: true, pending_rows: 0, filter_hours: 1, pms_hours: 2 },
+      "state": { mode: "idle", fan_pct: 25 },
+      "cause/latest": { ts: 11, cause: "cooking", confidence: 0.5, source: "rules", advice_th: "x" },
+    }));
+    for (const p of ["config", "ui_cmd", "feedback", "health", "alerts"]) await assertSucceeds(get(ref(d, `devices/${DEV}/${p}`)));
+    await assertSucceeds(get(ref(d, `deviceSecrets/${DEV}/discord`)));
+    await env.withSecurityRulesDisabled(async (c) => set(ref(c.database(), `devices/${DEV}/ui_cmd/hw`), { ts: 1, by: "owner1", cmd: "survey_now" }));
+    await assertSucceeds(remove(ref(d, `devices/${DEV}/ui_cmd/hw`)));
+    await assertFails(update(ref(d, `devices/${DEV}/config`), { pm_alert: 10 }));
+    await assertFails(get(ref(d, `devices/${OTHER}/config`)));
+    await assertFails(get(ref(d, "claims/AB12CD34")));
+  });
+}

@@ -154,6 +154,7 @@ export function startDemo(store, deviceId) {
       store._write(base + "health", {
         node1_online: true, node2_online: true, cpu_temp_c: 52 + (r() - 0.5) * 2,
         pending_rows: 0, last_upload_ts: now, filter_hours: 312.5, pms_hours: 410,
+        node1_last_seen: now, node2_last_seen: now, ram_pct: 41, disk_pct: 38, fan_rpm_ratio: 0.97,
       });
     }
 

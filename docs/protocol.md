@@ -182,19 +182,21 @@ Outside `devices/`:
 
 | Path | Written by | Payload |
 |---|---|---|
-| `users/(uid)/devices/(deviceId)` | owner | `UserDevice`, proof the owner claimed the unit |
-| `claims/(code)` | admin, then owner sets `used` | `Claim`, one-time claim code |
+| `users/(uid)/devices/(deviceId)` | `claimDevice` / `leaveDevice` functions (admin) | `UserDevice`, proof the owner claimed the unit; the owner reads their own list |
+| `claims/(code)` | admin; `claimDevice` sets `used` | `Claim`, one-time claim code; clients cannot read or write it |
 | `deviceSecrets/(deviceId)/(channel)` | owner (write only) | one secret string per notification channel, e.g. `discord`; read by the unit's own device account only |
-| `users/(uid)/linkcode` | owner | one-time code the owner shows in the dashboard so the LINE bot can link the account (string, up to 64 characters); the owner reads and writes only their own |
-| `users/(uid)/line`, `lineLinks/(LINE userId)` | LINE bot (admin) | LINE account links; clients cannot read or write them |
+| `users/(uid)/linkcode`, `users/(uid)/linkcode_ts` | owner | one-time code the owner shows in the dashboard so the LINE bot can link the account (8 characters from `23456789ABCDEFGHJKLMNPQRSTUVWXYZ`), and the unix second it was made; the bot refuses a code older than 10 minutes; the owner reads and writes only their own; the bot never deletes an expired code, so the dashboard shows a countdown and decides "linked" from `users/(uid)/line` only |
+| `users/(uid)/line`, `lineLinks/(LINE userId)` | LINE bot (admin) | LINE account links: `users/(uid)/line = {userId, ts}`, `lineLinks/(LINE userId) = {uid, ts}`; only the bot writes them; the owner may read their own `users/(uid)/line` (to show "linked since"), nobody reads `lineLinks` |
+| `lineEvents/(yyyy-mm-dd)/(webhookEventId)` | LINE bot (admin) | unix second a LINE webhook event was handled, so a redelivered event is answered once; days older than 2 are removed; clients cannot read or write it |
+| `aiUse/(LINE userId)/(yyyy-mm-dd)` | LINE bot (admin) | count of AI questions that day (Bangkok date); clients cannot read or write it |
+| `session_cutoff/(uid)` | LINE bot (admin) | unix second of the last unlink or relink of that account's LINE link; a custom-token session without `line_sub` that signed in at or before it is refused; clients cannot read or write it |
 
 ```ts
-interface UserDevice { code: string }
+interface UserDevice { code: string; room?: string }
 interface Claim { deviceId: string; used: boolean }
 ```
 
-Claim order: the dashboard first writes `users/(uid)/devices/(deviceId)` (the rule checks `used` is still `false`),
-then sets `claims/(code)/used = true`. The other order is denied, and nobody can list `claims`.
+Claiming and leaving go through the `claimDevice` and `leaveDevice` callable functions (region `asia-southeast1`). They change `claims`, `users/(uid)/devices`, `devices/(deviceId)/owner_uid` and `devices/(deviceId)/members` in one transaction, limit each account to 10 calls a minute and one device. The rules refuse direct client writes to these paths.
 
 ### Accounts and access
 
@@ -205,13 +207,18 @@ Two kinds of Firebase Auth account sign in:
 | Owner | the end user, one account per person | the owner's own choice: email and password, a changed password, or another provider such as Google | yes, it is the owner's account |
 | Device | one per unit, `device-(deviceId)@devices.airraikordee.example` | `signInWithPassword` from the Jetson, password in the Jetson `.env` | no, the owner never gets the password, and nobody changes it after the unit is sold |
 
-The rules do not look at how an owner signs in. They check that `users/(uid)/devices/(deviceId)` exists for the signed-in `uid`. A device account is recognised by its email.
+For an owner the rules check that `users/(uid)/devices/(deviceId)` exists for the signed-in `uid`, and that the session is still good:
+- email and password sign-in (`firebase.sign_in_provider == "password"`): the address must be verified (`email_verified`);
+- LINE sign-in (`lineLogin` mints a custom token with the claim `line_sub` = LINE userId): `lineLinks/(line_sub)` must still point at the `uid`, or the `uid` is the LINE user's own `line:(userId)` account; so an unlink or a relink to another LINE user ends that session at once;
+- a custom-token session without `line_sub` (issued before the claim existed) must have signed in after `session_cutoff/(uid)`.
+
+The callables apply the same checks and refuse device accounts. A device account is recognised by its email; its paths do not use these checks.
 
 Rules (`dashboard/database.rules.json`, tested with the Firebase emulator in `dashboard/rules-test`; deploy with `firebase deploy --only database` from `dashboard/`):
 - Device account: writes the paths the uploader writes, and reads its own unit, including `config`, `ui_cmd`, `feedback` and `deviceSecrets/(deviceId)`.
-- Owner who claimed the unit: reads everything under `devices/(deviceId)/`; writes `config` and `feedback`; creates `ui_cmd` entries (cannot change an existing one; `by` must be the owner's `uid`; `cmd` must be one of the names below); writes `deviceSecrets/(deviceId)/(channel)`, whose value must start with `https://discord.com/api/webhooks/` and be at most 300 characters.
+- Owner who claimed the unit, with a good session (above): reads everything under `devices/(deviceId)/`; writes `config` and `feedback`; creates `ui_cmd` entries (cannot change an existing one; `by` must be the owner's `uid`; `cmd` must be one of the names below); writes `deviceSecrets/(deviceId)/(channel)`, whose value must start with `https://discord.com/api/webhooks/` and be at most 300 characters.
 - Another unit's account, another owner, and anyone signed out read nothing (E5).
-- Field checks (`.validate`): types and ranges follow the Records below; unknown fields are refused on `config`, `state`, `health`, `env`, `telemetry/*/latest`, `history`, `cause`, `alerts` and `feedback`. `config` accepts the same ranges the dashboard checks (`pm_alert` 5 to 500, `HH:MM`, `fan_mode`, `manual_fan_pct` 0 to 100). `alerts/{key}` can be written again with the same key, because the uploader retries a whole batch. `claims/(code)` records are created by the admin (console or Admin SDK, outside the rules); a signed-in owner can read one code (never list them) and can only set `used` from `false` to `true` for the unit named in it.
+- Field checks (`.validate`): types and ranges follow the Records below; unknown fields are refused on `config`, `state`, `health`, `env`, `telemetry/*/latest`, `history`, `cause`, `alerts` and `feedback`. `config` accepts the same ranges the dashboard checks (`pm_alert` 5 to 500, `HH:MM`, `fan_mode`, `manual_fan_pct` 0 to 100). `alerts/{key}` can be written again with the same key, because the uploader retries a whole batch. `claims/(code)` records are created by the admin (console or Admin SDK, outside the rules); clients can neither read nor write them.
 
 The Jetson refreshes its 1-hour ID token before it expires and retries once after HTTP 401. The dashboard signs in, reads `users/(uid)/devices` to find its deviceId, then listens to the smallest branch each screen needs.
 
@@ -339,7 +346,7 @@ interface AlertRecord {
 
 ```ts
 type AlertType = "pm_high" | "node_offline" | "uart_fail" | "charge_cut_temp" | "charge_fault"
-               | "battery_low" | "charge_full" | "filter_clogged" | "stop_pressed";
+               | "battery_low" | "charge_full" | "filter_clogged" | "stop_pressed" | "pm_recovered";
 ```
 
 | `type` | `level` | When |
@@ -353,6 +360,7 @@ type AlertType = "pm_high" | "node_offline" | "uart_fail" | "charge_cut_temp" | 
 | `charge_full` | info | Node 2 reached FULL |
 | `filter_clogged` | warn | fan RPM well below the filter baseline at the same `fan_pct` |
 | `stop_pressed` | info | stop button pressed on the unit |
+| `pm_recovered` | info | `pm_high` ended: PM2.5 is back under 90 % of `config.pm_alert`; stays in `state.alerts` for 60 s (`decision.pm_recovered_show_s`) so the uploader writes one `alerts/` entry |
 
 **`health`**:
 ```ts
@@ -424,7 +432,7 @@ interface HistoryRow {
   }
 }
 ```
-Charts read: 1 h = `limitToLast(60)` of `history/node1`, 24 h = `limitToLast(1440)`, 7 d = `limitToLast(10080)` of `history/node1`. After an outage there are gaps, so a chart that must end exactly at "now − window" uses `orderByKey().startAt(String(fromSec))` instead. The uploader deletes keys older than the retention (48 h for 1 min, 30 days for 15 min) once a day, and a 1-minute row older than 48 h survives only inside its 15-minute average.
+Charts read: 1 h = `limitToLast(60)` of `history/node1`, 24 h = `limitToLast(1440)`, 7 d = `limitToLast(672)` of `history/node1_m15` (or `limitToLast(10080)` of `history/node1` while a unit has no 15-minute rows). After an outage there are gaps, so a chart that must end exactly at "now − window" uses `orderByKey().startAt(String(fromSec))` instead. The uploader deletes keys older than the retention (48 h for 1 min, 30 days for 15 min) once a day, and a 1-minute row older than 48 h survives only inside its 15-minute average.
 
 **`config`** (written by the owner). `config_listener.py` reads these fields and republishes them on `ab/gw/config`; a missing or invalid field falls back to `config.yaml`:
 ```ts
@@ -502,6 +510,11 @@ Owner flow on the dashboard (Settings, notifications): paste the webhook URL, Sa
 
 `deviceSecrets/(deviceId)/discord` is a string that starts with `https://discord.com/api/webhooks/`. The uploader falls back to `DISCORD_WEBHOOK_URL` in the Jetson `.env` when no secret exists (bench and development).
 
+The `line` channel keeps `config.notify.line.snooze_until` (unix seconds, written by the bot when the owner taps "เงียบ 1 ชม." on an alert card): until then warn and info alerts are not sent to LINE, critical ones always are.
+The `line` channel has no secret under `deviceSecrets`: the owner links their LINE account with `users/(uid)/linkcode`,
+the bot deletes the code when it is used (it works for 10 minutes), and `config.notify.line.enabled` turns its alerts on or off. The switch belongs to the unit, not to a person: with two owners of one unit, either can turn LINE alerts off for both; linking a LINE account switches it on only when the field is absent. LINE alerts are
+sent by a Cloud Function when a new `alerts/{key}` appears, so they do not depend on the gateway's own notifier.
+
 **`ui_cmd/{push_id}`**: the uploader handles it, then **deletes** it (an unknown `cmd` is deleted without effect). The dashboard treats "gone" as "received".
 ```ts
 interface UiCmd {
@@ -570,3 +583,12 @@ These add to the MQTT table above and leave it unchanged.
       last_error: string | null;
     }
     ```
+
+### รูปในการแจ้งเตือน (Firebase Storage)
+
+รูปประกอบการแจ้งเตือนเก็บที่เดียวใน Firebase Storage เพื่อให้ผู้แจ้งเตือนทุกช่องทาง (Discord, LINE) ใช้ลิงก์เดียวกัน ไม่อัปโหลดซ้ำ
+
+- Jetson เบลอใบหน้าก่อน แล้วอัปโหลดครั้งเดียวไปที่ `alert_photos/<deviceId>/<ts>-<type>.jpg` ด้วยบัญชีเครื่อง (`ts` และ `type` คือค่าเดียวกับในระเบียน `alerts/<key>`)
+- ผู้อ่านหารูปจากชื่อนี้ได้โดยไม่ต้องมีฟิลด์เพิ่มใน `alerts/<key>` และอ่านผ่านลิงก์ที่มีโทเคนเท่านั้น (กฎ Storage ไม่ให้ list หรืออ่านสาธารณะ)
+- รูปถูกลบอัตโนมัติหลัง 1 วัน
+- ตั้งค่าที่ `uploader.storage_bucket` ใน `gateway/config.yaml` (ว่าง = ไม่แชร์รูป)

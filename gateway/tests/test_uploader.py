@@ -181,6 +181,30 @@ def test_state_alert_strings_create_one_alert_each_time_they_start(outbox):
     assert fb.stored["state"]["alerts"] == ["pm25_high"]
 
 
+def test_charge_alert_survives_restart_and_requires_quiet_to_rearm(tmp_path):
+    fb = FakeFirebase()
+    path = str(tmp_path / "outbox.db")
+    outbox = Outbox(path)
+    up, clock = make(outbox, fb)
+    up.on_message(TOPIC_GW_STATE, {"ts": clock.t, "alerts": ["charge_cut_temp"]})
+    drain(up)
+    outbox.close()
+
+    outbox = Outbox(path)
+    try:
+        up, clock = make(outbox, fb)
+        for elapsed, active in ((60, False), (10, True), (1, False), (29, False), (1, True),
+                                (1, False), (30, False), (1, True)):
+            clock.t += elapsed
+            up.on_message(TOPIC_GW_STATE, {"ts": clock.t, "alerts": ["charge_cut_temp"] if active else []})
+        drain(up)
+        records = fb.under("alerts/")
+        assert len(records) == 2
+        assert max(record["ts"] for record in records.values()) == clock.t
+    finally:
+        outbox.close()
+
+
 def test_history_is_one_row_per_minute_keyed_by_minute_start(outbox):
     fb = FakeFirebase()
     up, clock = make(outbox, fb)
@@ -214,18 +238,27 @@ def test_health_every_10s_with_uploader_counts_and_node_online(outbox):
     fb = FakeFirebase()
     up, clock = make(outbox, fb)
     up.on_message(TOPIC_GW_HEALTH, {"ts": clock.t, "cpu_temp_c": 52, "filter_hours": 312, "ram_pct": 61,
+                                    "fan_rpm_ratio": 0.97, "disk_pct": 38, "node1_last_seen": int(clock.t),
                                     "nodes": {"node2": {"online": False}}})
     up.on_message(TOPIC_NODE1_TELEMETRY, {"ts": clock.t, "pm25": 5})
     up.tick()
-    assert "health" not in fb.stored and not [r for r in outbox.fetch(100) if r[1] == "health"]
+    assert not fb.under("health/") and not [r for r in outbox.fetch(100) if r[1] == "health"]
     clock.t += 10
     up.on_message(TOPIC_NODE1_TELEMETRY, {"ts": clock.t, "pm25": 5})
     up.tick()
     drain(up)
-    health = fb.stored["health"]
+    health = {path.split("/")[1]: value for path, value in fb.under("health/").items()}
     assert health["node1_online"] is True and health["node2_online"] is False
-    assert health["cpu_temp_c"] == 52 and health["filter_hours"] == 312 and "ram_pct" not in health
+    assert health["cpu_temp_c"] == 52 and health["filter_hours"] == 312 and health["ram_pct"] == 61
+    assert health["fan_rpm_ratio"] == 0.97 and health["disk_pct"] == 38
+    assert health["node1_last_seen"] == int(clock.t - 10)
     assert "pending_rows" in health and "last_upload_ts" in health
+    restarted, clock = make(outbox, fb)
+    clock.t += 10
+    restarted.tick()
+    drain(restarted)
+    assert fb.stored["health/filter_hours"] == 312
+    assert fb.stored["health/node1_online"] is False
 
 
 def test_nan_becomes_null(outbox):
@@ -323,12 +356,12 @@ def test_rows_the_rules_refuse_are_parked_and_the_rest_goes_up(outbox):
     up, _ = make(outbox, fb)
     drain(up)
     assert outbox.pending() == 0 and up.stats["dead"] == 2
-    assert "health" in fb.stored and "alerts/5" in fb.stored and "alerts/2" not in fb.stored
+    assert "health/cpu_temp_c" in fb.stored and "alerts/5" in fb.stored and "alerts/2" not in fb.stored
 
 
 def test_wrong_account_keeps_the_rows_instead_of_dropping_them(outbox):
     outbox.add("health", 1.0, '{"cpu_temp_c":50}')
-    fb = RulesFirebase(denied={"health"}, can_read=False)
+    fb = RulesFirebase(denied={"health/cpu_temp_c"}, can_read=False)
     up, _ = make(outbox, fb)
     delay = up.step()
     assert delay > 0 and outbox.pending() == 1 and up.stats["dead"] == 0

@@ -2,9 +2,11 @@ import * as L from "./logic.js";
 import { firebaseStore, demoStore } from "./store.js";
 import { demoSeed, startDemo } from "./demo.js";
 import { renderChart } from "./chart.js";
+import { inLine, liffToken } from "./liff.js";
 
 const $ = (id) => document.getElementById(id);
 const nowS = () => Math.floor(Date.now() / 1000);
+const serverNowS = () => nowS() + ((ui.store && ui.store.serverOffsetS) || 0);   // server clock: the bot and the rules judge link codes by it
 
 const ui = {
   store: null,
@@ -27,6 +29,7 @@ async function boot() {
     try {
       const mod = await import("../config.js");
       config = mod.firebaseConfig;
+      ui.liff = mod.liff && mod.liff.id && mod.liff.loginUrl ? mod.liff : null;
       ui.devLogin = mod.devLogin && mod.devLogin.email && mod.devLogin.password ? mod.devLogin : null;
     } catch (e) {
       config = null;   // no config.js yet -> demo mode
@@ -68,6 +71,19 @@ async function onAuth(user) {
       return;   // onAuth runs again with the user
     } catch (err) {
       setText("login-error", "เข้าสู่ระบบอัตโนมัติไม่ได้: " + errorText(err));
+    }
+  }
+  if (!user && ui.liff && !ui.liffTried && inLine()) {
+    ui.liffTried = true;
+    show("loading");
+    $("loading").textContent = "กำลังเข้าสู่ระบบด้วย LINE…";
+    try {
+      const r = await liffToken(ui.liff);
+      if (!r) return;
+      await ui.store.signInWithToken(r.token);
+      return;   // onAuth runs again with the user
+    } catch (err) {
+      setText("login-error", errorText(err));
     }
   }
   if (!user) {
@@ -131,13 +147,18 @@ function startDevice(id) {
   on("cause/latest", "cause", renderCause);
   on("telemetry/node2/latest", "node2", () => { renderCharge(); renderOverview(); });
   on("health", "health", renderHealth);
-  on("config", "config", () => { renderConfig(); renderHistory(); renderHealth(); });
+  on("config", "config", () => { renderConfig(); renderHistory(); renderHealth(); renderLineAlerts(); });
   ui.unsub.push(ui.store.listenLast(base + "alerts", 50, renderAlerts, onListenError));
+  ui.line = null;
+  renderLineLink();
+  ui.unsub.push(ui.store.listen("users/" + ui.user.uid + "/line", (v) => { ui.line = v; renderLineLink(); },
+    () => { ui.line = null; renderLineLink(); }));
   subscribeHistory();
   show("dash");
 }
 
 function stopDevice() {
+  resetLineCard();
   for (const u of ui.unsub) if (typeof u === "function") u();
   ui.unsub = [];
   if (ui.historyUnsub) ui.historyUnsub();
@@ -148,12 +169,31 @@ function subscribeHistory() {
   if (ui.historyUnsub) ui.historyUnsub();
   ui.data.history = null;
   renderHistory();
-  ui.historyUnsub = ui.store.listenLast(
-    "devices/" + ui.deviceId + "/history/node1",
-    L.HISTORY_LIMITS[ui.range],
-    (v) => { ui.data.history = v; renderHistory(); },
+  listenHistory(L.HISTORY_SERIES[ui.range], L.HISTORY_LIMITS[ui.range]);
+}
+
+function listenHistory(series, limit) {
+  ui.historyLimit = limit;
+  let off = null;
+  let dropped = false;
+  off = ui.store.listenLast(
+    "devices/" + ui.deviceId + "/history/" + series,
+    limit,
+    (v) => {
+      if (dropped) return;
+      if (v === null && series !== L.HISTORY_FALLBACK.series) {
+        dropped = true;
+        if (off) off();
+        listenHistory(L.HISTORY_FALLBACK.series, L.HISTORY_FALLBACK.limit);
+        return;
+      }
+      ui.data.history = v || {};
+      renderHistory();
+    },
     onListenError,
   );
+  if (dropped) off();
+  else ui.historyUnsub = off;
 }
 
 function onListenError(e) {
@@ -293,18 +333,21 @@ function renderAlerts(obj) {
   for (const a of items) list.appendChild(alertItem(a));
 }
 
-function onlineText(flag) {
-  return flag === true ? "● ออนไลน์" : flag === false ? "● ออฟไลน์" : "–";
-}
-
 function renderHealth() {
   const h = ui.data.health || {};
   const n1 = $("h-node1"), n2 = $("h-node2");
-  n1.textContent = onlineText(h.node1_online);
+  n1.textContent = L.onlineText(h.node1_online, h.node1_last_seen, nowS());
   n1.dataset.state = h.node1_online === false ? "bad" : h.node1_online ? "ok" : "";
-  n2.textContent = onlineText(h.node2_online);
+  n2.textContent = L.onlineText(h.node2_online, h.node2_last_seen, nowS());
   n2.dataset.state = h.node2_online === false ? "bad" : h.node2_online ? "ok" : "";
   setText("h-cpu", L.fmt(h.cpu_temp_c, 0, "°C"));
+  setText("h-ram", L.isNum(h.ram_pct) ? h.ram_pct + "%" : "–");
+  const full = L.isNum(h.disk_pct) && h.disk_pct > L.DISK_WARN_PCT;
+  setText("h-disk", L.isNum(h.disk_pct) ? h.disk_pct + "%" + (full ? " · ใกล้เต็ม" : "") : "–");
+  $("h-disk").dataset.state = full ? "bad" : "";
+  const filter = L.filterState(h.fan_rpm_ratio);
+  setText("h-filter-state", filter.text);
+  $("h-filter-state").dataset.state = filter.state;
   setText("h-pending", L.isNum(h.pending_rows) ? h.pending_rows + " แถว" : "–");
   setText("h-upload", L.ageText(h.last_upload_ts, nowS()));
   setText("h-filter", L.fmt(h.filter_hours, 0, "ชั่วโมง"));
@@ -350,9 +393,10 @@ function renderHistory() {
       dl.appendChild(d);
     }
   }
-  const expected = L.HISTORY_LIMITS[ui.range];
+  const expected = ui.historyLimit;
+  const unit = expected === 672 ? " ช่วง (ช่วงละ 15 นาที)" : " นาที";
   setText("history-note", all.length < expected * 0.9
-    ? "มีข้อมูล " + all.length + " จาก " + expected + " นาที (ช่วงที่เครื่องปิดหรือเน็ตหลุดจะเว้นว่าง)"
+    ? "มีข้อมูล " + all.length + " จาก " + expected + unit + " ช่วงที่เครื่องปิดหรือเน็ตหลุดจะเว้นว่าง"
     : "");
 }
 
@@ -367,6 +411,87 @@ function renderConfig() {
   f.night_start.value = c.night_start || "22:00";
   f.night_end.value = c.night_end || "06:00";
   syncManualFan();
+}
+
+
+let lineCodeTimer = null;
+const LINK_CODE_SECONDS = 10 * 60;   // the bot accepts a code for 10 minutes (functions/index.js)
+
+function resetLineCard() {
+  if (lineCodeTimer) clearInterval(lineCodeTimer);
+  lineCodeTimer = null;
+  ui.lineCodeBaseTs = undefined;
+  $("line-code-box").hidden = true;
+  setText("line-status", "");
+}
+
+function renderLineLink() {
+  const l = ui.line;
+  setText("line-linked", l && L.isNum(l.ts)
+    ? "เชื่อมกับ LINE แล้วเมื่อ " + new Date(l.ts * 1000).toLocaleString("th-TH", { timeZone: "Asia/Bangkok", dateStyle: "medium", timeStyle: "short" })
+    : "ยังไม่ได้เชื่อมกับ LINE");
+  if (ui.lineCodeBaseTs !== undefined && l && L.isNum(l.ts) && l.ts !== ui.lineCodeBaseTs) {
+    resetLineCard();
+    setText("line-status", "เชื่อมกับ LINE แล้ว");
+  }
+}
+
+function renderLineAlerts() {
+  const n = ui.data.config && ui.data.config.notify && ui.data.config.notify.line;
+  $("line-alerts-row").hidden = !n;
+  $("line-alerts").checked = Boolean(n && n.enabled);
+}
+
+async function makeLineCode(btn) {
+  resetLineCard();
+  const code = L.newLinkCode();
+  const madeAt = serverNowS();
+  const path = "users/" + ui.user.uid + "/linkcode";
+  busy(btn, true);
+  try {
+    await ui.store.update("users/" + ui.user.uid, { linkcode: code, linkcode_ts: madeAt });
+  } catch (err) {
+    setText("line-status", "สร้างรหัสไม่สำเร็จ: " + errorText(err));
+    busy(btn, false);
+    return;
+  }
+  busy(btn, false);
+  setText("line-code", "เชื่อม " + code);
+  $("line-code-box").hidden = false;
+  ui.lineCodeBaseTs = ui.line && L.isNum(ui.line.ts) ? ui.line.ts : null;
+  const tick = () => {
+    const left = madeAt + LINK_CODE_SECONDS - serverNowS();
+    if (left <= 0) {
+      resetLineCard();
+      setText("line-status", "รหัสหมดอายุ สร้างรหัสใหม่ได้");
+      return;
+    }
+    setText("line-status", "รอข้อความจาก LINE… ใช้ได้อีก " + Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0"));
+  };
+  tick();
+  lineCodeTimer = setInterval(tick, 1000);
+}
+
+function wireLine() {
+  $("line-code-btn").addEventListener("click", (e) => makeLineCode(e.currentTarget));
+  $("line-copy").addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText($("line-code").textContent);
+      setText("line-status", "คัดลอกแล้ว วางในแชต LINE ได้เลย");
+    } catch (e) {
+      setText("line-status", "คัดลอกไม่ได้ กดค้างที่ข้อความเพื่อคัดลอก");
+    }
+  });
+  $("line-alerts").addEventListener("change", async (e) => {
+    const box = e.currentTarget;
+    try {
+      await ui.store.update("devices/" + ui.deviceId + "/config/notify/line", { enabled: box.checked, set_ts: nowS() });
+      setText("line-status", box.checked ? "เปิดแจ้งเตือนทาง LINE แล้ว" : "ปิดแจ้งเตือนทาง LINE แล้ว");
+    } catch (err) {
+      box.checked = !box.checked;
+      setText("line-status", "บันทึกไม่สำเร็จ: " + errorText(err));
+    }
+  });
 }
 
 function syncManualFan() {
@@ -397,7 +522,7 @@ function refreshAges() {
   } else if (banner.textContent.startsWith("ไม่ได้รับ") || banner.textContent.startsWith("ยังไม่มี")) {
     banner.hidden = true;
   }
-  if (ui.data.health) setText("h-upload", L.ageText(ui.data.health.last_upload_ts, now));
+  if (ui.data.health) renderHealth();
 }
 
 // ------------------------------------------------------------ tabs
@@ -417,6 +542,7 @@ function showTab() {
 // ------------------------------------------------------------ actions
 
 function errorText(e) {
+  if (e && typeof e.code === "string" && e.code.startsWith("functions/")) return e.message;
   const code = (e && (e.code || e.message)) || String(e);
   const map = {
     "auth/invalid-credential": "อีเมลหรือรหัสผ่านไม่ถูกต้อง",
@@ -436,6 +562,7 @@ function busy(btn, on) {
 }
 
 function wireStatic() {
+  wireLine();
   window.addEventListener("hashchange", () => { if (!$("tabs").hidden) showTab(); });
 
   const login = $("login-form");
@@ -466,7 +593,7 @@ function wireStatic() {
 
   $("device-select").addEventListener("change", (e) => startDevice(e.target.value));
 
-  // claim: read claims/(code) for the deviceId, write users/(uid)/devices/(id) = {code}, then mark the code used
+  // claim through the claimDevice function; the rules refuse direct writes to claims and users/(uid)/devices
   const claim = $("claim-form");
   claim.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -479,17 +606,9 @@ function wireStatic() {
     const btn = claim.querySelector("button[type=submit]");
     busy(btn, true);
     try {
-      const c = await ui.store.get("claims/" + code);
-      if (!c || !c.deviceId) throw new Error("ไม่พบรหัสนี้");
-      if (c.used === true) throw new Error("รหัสนี้ถูกใช้ไปแล้ว");
-      if (c.used !== false) {
-        // e.g. "false" typed with quotes in the console is a string, which the rules will not accept
-        throw new Error("ค่า used ของรหัสนี้ใน Firebase เป็น " + JSON.stringify(c.used) + " ต้องเป็น false (boolean ไม่มีเครื่องหมายคำพูด)");
-      }
-      await ui.store.set("users/" + ui.user.uid + "/devices/" + c.deviceId, { code });
-      await ui.store.update("claims/" + code, { used: true });
+      const { deviceId } = await ui.store.call("claimDevice", { code });
       claim.reset();
-      try { localStorage.setItem("deviceId", c.deviceId); } catch (e2) { /* storage blocked */ }
+      try { localStorage.setItem("deviceId", deviceId); } catch (e2) { /* storage blocked */ }
       await onAuth(ui.user);   // reload the device list and open the new unit
     } catch (err) {
       setText("claim-error", errorText(err));

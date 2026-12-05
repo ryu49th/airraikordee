@@ -1,0 +1,34 @@
+{
+  "name": "airraikordee-admin",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "test": "vitest run src && node --test scripts/site.test.mjs",
+    "screenshots": "node scripts/screenshots.mjs",
+    "test:browser": "node --test scripts/browser.test.mjs",
+    "test:bootstrap": "node --test scripts/grant-admin.test.mjs",
+    "test:team": "node --test scripts/make-team-admin.test.mjs"
+  },
+  "dependencies": {
+    "@fontsource/ibm-plex-sans-thai": "^5.2.0",
+    "firebase": "^12.0.0",
+    "lucide-react": "^0.562.0",
+    "qrcode": "^1.5.4",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.0",
+    "@types/qrcode": "^1.5.5",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^5.1.0",
+    "playwright": "1.61.1",
+    "tailwindcss": "^4.1.0",
+    "typescript": "^5.9.0",
+    "vite": "7.3.3",
+    "vitest": "4.0.18"
+  }
+}

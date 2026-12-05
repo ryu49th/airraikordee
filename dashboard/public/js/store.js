@@ -7,21 +7,30 @@
 const SDK = "https://www.gstatic.com/firebasejs/10.12.2/";
 
 export async function firebaseStore(config) {
-  const [{ initializeApp }, A, D] = await Promise.all([
+  const [{ initializeApp }, A, D, F] = await Promise.all([
     import(SDK + "firebase-app.js"),
     import(SDK + "firebase-auth.js"),
     import(SDK + "firebase-database.js"),
+    import(SDK + "firebase-functions.js"),
   ]);
   const app = initializeApp(config);
   const auth = A.getAuth(app);
   const db = D.getDatabase(app);
+  const fns = F.getFunctions(app, "asia-southeast1");
+  if (config.emulator) {
+    A.connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });
+    D.connectDatabaseEmulator(db, "127.0.0.1", 9000);
+    F.connectFunctionsEmulator(fns, "127.0.0.1", 5001);
+  }
   const r = (path) => D.ref(db, path);
 
-  return {
+  const store = {
     demo: false,
+    serverOffsetS: 0,   // server clock minus this device clock, in seconds (a wrong phone clock must not break link codes)
     onAuth: (cb) => A.onAuthStateChanged(auth, (u) => cb(u ? { uid: u.uid, email: u.email } : null)),
     signIn: (email, pw) => A.signInWithEmailAndPassword(auth, email, pw),
     signUp: (email, pw) => A.createUserWithEmailAndPassword(auth, email, pw),
+    signInWithToken: (token) => A.signInWithCustomToken(auth, token),
     signOut: () => A.signOut(auth),
     listen: (path, cb, onError) => D.onValue(r(path), (s) => cb(s.val()), onError),
     listenLast: (path, n, cb, onError) =>
@@ -30,7 +39,10 @@ export async function firebaseStore(config) {
     set: (path, value) => D.set(r(path), value),
     update: (path, obj) => D.update(r(path), obj),
     push: (path, value) => D.push(r(path), value),
+    call: async (name, data) => (await F.httpsCallable(fns, name)(data)).data,
   };
+  D.onValue(r(".info/serverTimeOffset"), (s) => { store.serverOffsetS = Math.round((s.val() || 0) / 1000); });
+  return store;
 }
 
 // ---------------------------------------------------------------- demo
@@ -99,9 +111,11 @@ export function demoStore(seed) {
   const user = { uid: "demo-user", email: "demo@airraikordee.example" };
   const store = {
     demo: true,
+    serverOffsetS: 0,
     onAuth: (cb) => setTimeout(() => cb(user), 0),
     signIn: async () => user,
     signUp: async () => user,
+    signInWithToken: async () => user,
     signOut: async () => alert("โหมดตัวอย่าง: ไม่มีการออกจากระบบจริง"),
     listen: (path, cb) => add(path, cb, 0),
     listenLast: (path, n, cb) => add(path, cb, n),
@@ -119,6 +133,16 @@ export function demoStore(seed) {
       writePath(tree, path + "/" + key, clone(value));
       changed(path);
       return { key };
+    },
+    call: async (name, data) => {
+      if (name !== "claimDevice") throw new Error("demo: " + name);
+      const c = readPath(tree, "claims/" + data.code);
+      if (!c || !c.deviceId) throw new Error("ไม่พบรหัสนี้");
+      if (c.used) throw new Error("รหัสนี้ถูกใช้ไปแล้ว");
+      writePath(tree, "users/" + user.uid + "/devices/" + c.deviceId, { code: data.code });
+      writePath(tree, "claims/" + data.code + "/used", true);
+      changed("users/" + user.uid);
+      return { deviceId: c.deviceId };
     },
     // used by demo.js to stream fake telemetry
     _write: (path, value) => {

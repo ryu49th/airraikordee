@@ -7,30 +7,19 @@
       ".indexOn": ["linkcode"],   // the LINE bot finds a user by the code shown in the dashboard
       "$uid": {
         "linkcode": {
-          ".read": "auth != null && auth.uid === $uid",
-          ".write": "auth != null && auth.uid === $uid",
-          ".validate": "newData.isString() && newData.val().length <= 64"
+          ".read": "auth != null && auth.uid === $uid && (auth.token.firebase.sign_in_provider != 'password' || auth.token.email_verified === true) && (auth.token.line_sub == null || auth.uid === 'line:' + auth.token.line_sub || root.child('lineLinks').child(auth.token.line_sub).child('uid').val() === auth.uid) && (auth.token.line_sub != null || auth.token.firebase.sign_in_provider != 'custom' || !root.child('session_cutoff').child(auth.uid).exists() || auth.token.auth_time > root.child('session_cutoff').child(auth.uid).val())",
+          ".write": "auth != null && auth.uid === $uid && (auth.token.firebase.sign_in_provider != 'password' || auth.token.email_verified === true) && (auth.token.line_sub == null || auth.uid === 'line:' + auth.token.line_sub || root.child('lineLinks').child(auth.token.line_sub).child('uid').val() === auth.uid) && (auth.token.line_sub != null || auth.token.firebase.sign_in_provider != 'custom' || !root.child('session_cutoff').child(auth.uid).exists() || auth.token.auth_time > root.child('session_cutoff').child(auth.uid).val())",
+          ".validate": "newData.isString() && newData.val().matches(/^[2-9A-HJ-NP-Z]{8}$/)"
         },
+        "linkcode_ts": {
+          ".read": "auth != null && auth.uid === $uid && (auth.token.firebase.sign_in_provider != 'password' || auth.token.email_verified === true) && (auth.token.line_sub == null || auth.uid === 'line:' + auth.token.line_sub || root.child('lineLinks').child(auth.token.line_sub).child('uid').val() === auth.uid) && (auth.token.line_sub != null || auth.token.firebase.sign_in_provider != 'custom' || !root.child('session_cutoff').child(auth.uid).exists() || auth.token.auth_time > root.child('session_cutoff').child(auth.uid).val())",
+          ".write": "auth != null && auth.uid === $uid && (auth.token.firebase.sign_in_provider != 'password' || auth.token.email_verified === true) && (auth.token.line_sub == null || auth.uid === 'line:' + auth.token.line_sub || root.child('lineLinks').child(auth.token.line_sub).child('uid').val() === auth.uid) && (auth.token.line_sub != null || auth.token.firebase.sign_in_provider != 'custom' || !root.child('session_cutoff').child(auth.uid).exists() || auth.token.auth_time > root.child('session_cutoff').child(auth.uid).val())",
+          ".validate": "newData.isNumber() && newData.val() <= now / 1000 + 60"
+        },
+        "line": { ".read": "auth != null && auth.uid === $uid && (auth.token.firebase.sign_in_provider != 'password' || auth.token.email_verified === true) && (auth.token.line_sub == null || auth.uid === 'line:' + auth.token.line_sub || root.child('lineLinks').child(auth.token.line_sub).child('uid').val() === auth.uid) && (auth.token.line_sub != null || auth.token.firebase.sign_in_provider != 'custom' || !root.child('session_cutoff').child(auth.uid).exists() || auth.token.auth_time > root.child('session_cutoff').child(auth.uid).val())" },   // {userId, ts}: the owner may see that the account is linked; only the bot writes it
         "devices": {
-          ".read": "auth != null && auth.uid === $uid",
-          "$deviceId": {
-            ".write": "auth != null && auth.uid === $uid && !data.exists() && newData.exists() && root.child('claims').child(newData.child('code').val()).child('deviceId').val() === $deviceId && root.child('claims').child(newData.child('code').val()).child('used').val() === false",
-            ".validate": "newData.hasChildren(['code']) && newData.child('code').isString()",
-            "code": { ".validate": "newData.isString()" },
-            "$other": { ".validate": false }
-          }
+          ".read": "auth != null && auth.uid === $uid && (auth.token.firebase.sign_in_provider != 'password' || auth.token.email_verified === true) && (auth.token.line_sub == null || auth.uid === 'line:' + auth.token.line_sub || root.child('lineLinks').child(auth.token.line_sub).child('uid').val() === auth.uid) && (auth.token.line_sub != null || auth.token.firebase.sign_in_provider != 'custom' || !root.child('session_cutoff').child(auth.uid).exists() || auth.token.auth_time > root.child('session_cutoff').child(auth.uid).val())"
         }
-      }
-    },
-
-    "claims": {
-      "$code": {
-        ".read": "auth != null && !auth.token.email.matches(/^device-.*@devices\\.airraikordee\\.example$/)",
-        ".write": "auth != null && data.exists() && data.child('used').val() === false && newData.child('used').val() === true && newData.child('deviceId').val() === data.child('deviceId').val() && root.child('users').child(auth.uid).child('devices').child(data.child('deviceId').val()).child('code').val() === $code",
-        ".validate": "newData.hasChildren(['deviceId', 'used'])",
-        "deviceId": { ".validate": "newData.isString()" },
-        "used": { ".validate": "newData.isBoolean()" },
-        "$other": { ".validate": false }
       }
     },
 
@@ -38,7 +27,7 @@
       "$deviceId": {
         ".read": "auth != null && auth.token.email === 'device-' + $deviceId + '@devices.airraikordee.example'",
         "$channel": {
-          ".write": "auth != null && root.child('users').child(auth.uid).child('devices').child($deviceId).exists()",
+          ".write": "auth != null && root.child('users').child(auth.uid).child('devices').child($deviceId).exists() && (auth.token.firebase.sign_in_provider != 'password' || auth.token.email_verified === true) && (auth.token.line_sub == null || auth.uid === 'line:' + auth.token.line_sub || root.child('lineLinks').child(auth.token.line_sub).child('uid').val() === auth.uid) && (auth.token.line_sub != null || auth.token.firebase.sign_in_provider != 'custom' || !root.child('session_cutoff').child(auth.uid).exists() || auth.token.auth_time > root.child('session_cutoff').child(auth.uid).val())",
           ".validate": "!newData.exists() || (newData.isString() && newData.val().length <= 300 && newData.val().beginsWith('https://discord.com/api/webhooks/'))"
         }
       }
@@ -46,7 +35,7 @@
 
     "devices": {
       "$deviceId": {
-        ".read": "auth != null && (root.child('users').child(auth.uid).child('devices').child($deviceId).exists() || auth.token.email === 'device-' + $deviceId + '@devices.airraikordee.example')",
+        ".read": "auth != null && ((root.child('users').child(auth.uid).child('devices').child($deviceId).exists() && (auth.token.firebase.sign_in_provider != 'password' || auth.token.email_verified === true) && (auth.token.line_sub == null || auth.uid === 'line:' + auth.token.line_sub || root.child('lineLinks').child(auth.token.line_sub).child('uid').val() === auth.uid) && (auth.token.line_sub != null || auth.token.firebase.sign_in_provider != 'custom' || !root.child('session_cutoff').child(auth.uid).exists() || auth.token.auth_time > root.child('session_cutoff').child(auth.uid).val())) || auth.token.email === 'device-' + $deviceId + '@devices.airraikordee.example')",
 
         "telemetry": {
           "$node": {
@@ -173,7 +162,7 @@
         },
 
         "config": {
-          ".write": "auth != null && root.child('users').child(auth.uid).child('devices').child($deviceId).exists()",
+          ".write": "auth != null && root.child('users').child(auth.uid).child('devices').child($deviceId).exists() && (auth.token.firebase.sign_in_provider != 'password' || auth.token.email_verified === true) && (auth.token.line_sub == null || auth.uid === 'line:' + auth.token.line_sub || root.child('lineLinks').child(auth.token.line_sub).child('uid').val() === auth.uid) && (auth.token.line_sub != null || auth.token.firebase.sign_in_provider != 'custom' || !root.child('session_cutoff').child(auth.uid).exists() || auth.token.auth_time > root.child('session_cutoff').child(auth.uid).val())",
           "pm_alert": { ".validate": "newData.isNumber() && newData.val() >= 5 && newData.val() <= 500 && newData.val() % 1 == 0" },
           "pm_alert_min": { ".validate": "newData.isNumber() && newData.val() >= 1" },
           "alert_cooldown_min": { ".validate": "newData.isNumber() && newData.val() >= 0" },
@@ -192,6 +181,7 @@
             "$channel": {
               "enabled": { ".validate": "newData.isBoolean()" },
               "set_ts": { ".validate": "newData.isNumber()" },
+              "snooze_until": { ".validate": "newData.isNumber()" },
               "hint": { ".validate": "newData.isString() && newData.val().length <= 4" },
               "$other": { ".validate": false }
             }
@@ -201,7 +191,7 @@
 
         "feedback": {
           "$push": {
-            ".write": "auth != null && !data.exists() && newData.exists() && root.child('users').child(auth.uid).child('devices').child($deviceId).exists()",
+            ".write": "auth != null && !data.exists() && newData.exists() && root.child('users').child(auth.uid).child('devices').child($deviceId).exists() && (auth.token.firebase.sign_in_provider != 'password' || auth.token.email_verified === true) && (auth.token.line_sub == null || auth.uid === 'line:' + auth.token.line_sub || root.child('lineLinks').child(auth.token.line_sub).child('uid').val() === auth.uid) && (auth.token.line_sub != null || auth.token.firebase.sign_in_provider != 'custom' || !root.child('session_cutoff').child(auth.uid).exists() || auth.token.auth_time > root.child('session_cutoff').child(auth.uid).val())",
             ".validate": "newData.hasChildren(['cause_ts', 'correct'])",
             "ts": { ".validate": "newData.isNumber()" },
             "by": { ".validate": "newData.val() === auth.uid" },
@@ -215,7 +205,7 @@
 
         "ui_cmd": {
           "$push": {
-            ".write": "auth != null && ((!data.exists() && newData.exists() && root.child('users').child(auth.uid).child('devices').child($deviceId).exists()) || (data.exists() && !newData.exists() && auth.token.email === 'device-' + $deviceId + '@devices.airraikordee.example'))",
+            ".write": "auth != null && ((!data.exists() && newData.exists() && root.child('users').child(auth.uid).child('devices').child($deviceId).exists() && (auth.token.firebase.sign_in_provider != 'password' || auth.token.email_verified === true) && (auth.token.line_sub == null || auth.uid === 'line:' + auth.token.line_sub || root.child('lineLinks').child(auth.token.line_sub).child('uid').val() === auth.uid) && (auth.token.line_sub != null || auth.token.firebase.sign_in_provider != 'custom' || !root.child('session_cutoff').child(auth.uid).exists() || auth.token.auth_time > root.child('session_cutoff').child(auth.uid).val())) || (data.exists() && !newData.exists() && auth.token.email === 'device-' + $deviceId + '@devices.airraikordee.example'))",
             ".validate": "newData.hasChildren(['ts', 'by', 'cmd'])",
             "ts": { ".validate": "newData.isNumber()" },
             "by": { ".validate": "newData.val() === auth.uid" },

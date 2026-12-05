@@ -149,6 +149,39 @@ def test_no_ack_after_retries_raises_alert(make_bridge):
     assert alert["type"] == "uart_fail" and alert["severity"] == "warn" and "stop" in alert["msg"]
 
 
+def test_uart_failure_rearms_after_quiet_and_ack(tmp_path):
+    from conftest import FakeMqtt
+
+    now = [0]
+    mqtt = FakeMqtt()
+    cfg = {"node1": {"ack_timeout_s": 0, "retries": 1}}
+    path = str(tmp_path / "uart_fail.active")
+    bridge = UartBridge(cfg, mqtt, alert_path=path, clock=lambda: now[0])
+    bridge.connected.set()
+    bridge._write = lambda msg: True
+    assert not bridge.deliver({"cmd": "stop"})
+    assert bridge.stats["resends"] == 1
+
+    bridge = UartBridge(cfg, mqtt, alert_path=path, clock=lambda: now[0])
+    bridge.connected.set()
+    bridge._write = lambda msg: True
+    now[0] = 120
+    assert not bridge.deliver({"cmd": "fan"})
+    assert len(mqtt.on(TOPIC_GW_ALERT)) == 1
+
+    def ack(msg):
+        bridge.handle_line(json.dumps({"ack": msg["seq"]}).encode("utf-8"))
+        return True
+
+    bridge._write = ack
+    now[0] = 180
+    assert bridge.deliver({"cmd": "fan"})
+    assert not (tmp_path / "uart_fail.active").exists()
+    bridge._write = lambda msg: True
+    assert not bridge.deliver({"cmd": "stop"})
+    assert len(mqtt.on(TOPIC_GW_ALERT)) == 2
+
+
 def test_heartbeat_is_sent(make_bridge):
     ser = FakeSerial()
     bridge, mqtt = make_bridge([ser])

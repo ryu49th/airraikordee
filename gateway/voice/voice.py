@@ -91,7 +91,7 @@ DEFAULTS = {
     "cause_wait_s": 20,          # otherwise wait this long for cause_rules
     "llm": "gemini",             # LLM for sentences without a keyword: "gemini" or "claude"
     "claude_model": "claude-opus-5-5",
-    "gemini_model": "gemini-2.5-flash",
+    "gemini_model": "gemini-3.5-flash-lite",
     "player": "aplay -q",        # + " -D plughw:<card>" for the USB speaker, see README
     "volume": 1.0,
     "wake_sound": "",            # WAV played on the wake word instead of the chime (e.g. a greeting)
@@ -576,7 +576,7 @@ def build_gemini_request(text):
     return {
         "contents": [{"role": "user", "parts": [{"text": LLM_PROMPT % text.replace('"', "'")}]}],
         "generationConfig": {"responseMimeType": "application/json", "responseSchema": GEMINI_SCHEMA,
-                             "maxOutputTokens": 1024},
+                             "maxOutputTokens": 1024, "thinkingConfig": {"thinkingLevel": "minimal"}},
     }
 
 
