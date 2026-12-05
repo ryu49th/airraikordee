@@ -25,7 +25,7 @@ export type Account = {
 export type Usage = { used: number; max: number }
 export type UserLimit = 'ai' | 'claim' | 'leave'
 export type BudgetName = 'ai' | 'line'
-export type Budget = { period: string; count: number; enabled: boolean; cap: number | null; configured: boolean }
+export type Budget = { period: string; count: number; enabled: boolean; cap: number | null; configured: boolean; daily?: { period: string; count: number; cap: number } }
 
 export type Claim = {
   code: string
@@ -51,7 +51,8 @@ type Action =
   | { action: 'account'; uid: string; disabled: boolean; confirmation: string }
   | { action: 'resetUserLimit'; uid: string; limit: UserLimit }
   | { action: 'resetBudget'; budget: BudgetName; confirmation: string }
-  | { action: 'setBudget'; budget: BudgetName; enabled: boolean; cap: number; confirmation: string }
+  | { action: 'setBudget'; budget: BudgetName; cap: number; dailyCap?: number }
+  | { action: 'toggleBudget'; budget: BudgetName; enabled: boolean }
   | { action: 'deviceReset'; deviceId: string; confirmation: string; acknowledged: boolean }
   | { action: 'deviceAuth'; deviceId: string; disabled: boolean; confirmation: string; acknowledged: boolean }
 

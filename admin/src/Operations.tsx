@@ -83,8 +83,7 @@ export function OperationDialog({ operation, close, mutate, scope, offline, comp
     : operation.type === 'unlink' ? unlinkPhrase(operation.device)
     : disabling || deviceSecret ? device!.id
     : operation.type === 'account' && !operation.account.disabled ? accountPhrase(operation.account)
-    : operation.type === 'resetBudget' ? 'reset ' + operation.name
-    : operation.type === 'setBudget' ? 'set ' + operation.name : null
+    : operation.type === 'resetBudget' ? 'reset ' + operation.name : null
   const destructive = disabling || deviceSecret || unlinking || type === 'revokeClaim' || type === 'resetBudget' ||
     (type === 'account' && !operation.account.disabled)
   const warning = deviceSecret ? 'เครื่องจริงจะเชื่อมต่อระบบไม่ได้เมื่อเซสชันหมดอายุ จนกว่าจะใส่รหัสผ่านใหม่'
@@ -109,8 +108,8 @@ export function OperationDialog({ operation, close, mutate, scope, offline, comp
         case 'unlinkAll': input = { action: operation.type, deviceId: operation.device.id, confirmation: typed, acknowledged }; break
         case 'resetLimit': input = { action: 'resetUserLimit', uid: operation.account.uid, limit: operation.limit }; break
         case 'resetBudget': input = { action: operation.type, budget: operation.name, confirmation: typed }; break
-        case 'setBudget': input = { action: operation.type, budget: operation.name, confirmation: typed,
-          cap: Number(fields.get('cap')), enabled: fields.get('enabled') === 'on' }; break
+        case 'setBudget': input = { action: operation.type, budget: operation.name,
+          cap: Number(fields.get('cap')), ...(fields.has('dailyCap') && { dailyCap: Number(fields.get('dailyCap')) }) }; break
         case 'revokeClaim': input = { action: operation.type, deviceId: operation.claim.deviceId, code: operation.claim.code }; break
         case 'account': input = { action: operation.type, uid: operation.account.uid, disabled: !operation.account.disabled, confirmation: typed }; break
         case 'deviceAuth': input = { action: operation.type, deviceId: operation.device.id, disabled: !operation.device.disabled,
@@ -156,8 +155,9 @@ export function OperationDialog({ operation, close, mutate, scope, offline, comp
         {(operation.type === 'resetBudget' || operation.type === 'setBudget') && <p>{budgetNames[operation.name]} · ตอนนี้ {operation.budget.count}</p>}
         {type === 'resetBudget' && <p className="muted">ล้างเฉพาะตัวนับของระบบนี้ ไม่ได้เพิ่มโควตาจาก Google หรือ LINE</p>}
         {operation.type === 'setBudget' && <>
-          <label>เพดาน<input name="cap" type="number" min="0" max="1000000" defaultValue={operation.budget.cap ?? ''} required /></label>
-          <label className="checkbox"><input type="checkbox" name="enabled" defaultChecked={operation.budget.enabled} /> เปิดใช้งาน</label>
+          <label>{operation.name === 'line' ? 'เพดานรายเดือน' : 'เพดานรายวัน'}<input name="cap" type="number" min="0" max="1000000" defaultValue={operation.budget.cap ?? ''} required /></label>
+          {operation.budget.daily && <label>เพดานรายวัน<input name="dailyCap" type="number" min="0" max="1000000"
+            defaultValue={operation.budget.daily.cap} required /></label>}
         </>}
         {risk && <div className="risk">
           <p>{warning}</p>

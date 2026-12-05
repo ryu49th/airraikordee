@@ -99,6 +99,6 @@ export function lockedFor(failures: number[], now: number) {
 export const auditActions: Record<string, string> = {
   provision: 'ออกเครื่องใหม่', createClaim: 'สร้างรหัสผูกเครื่อง', revokeClaim: 'ยกเลิกรหัส', expireClaim: 'รหัสหมดอายุ',
   cap: 'ตั้งจำนวนผู้ใช้', unlink: 'ปลดบัญชี', unlinkAll: 'ปลดทุกบัญชี', account: 'ระงับ/เปิดใช้บัญชี', deviceAuth: 'ระงับ/เปิดใช้เครื่อง',
-  resetUserLimit: 'รีเซ็ตโควตาผู้ใช้', resetBudget: 'รีเซ็ตตัวนับ', setBudget: 'ตั้งเพดาน',
+  resetUserLimit: 'รีเซ็ตโควตาผู้ใช้', resetBudget: 'รีเซ็ตตัวนับ', setBudget: 'ตั้งเพดาน', toggleBudget: 'เปิด/ปิดการทำงาน',
   deviceReset: 'ออกรหัสผ่านเครื่องใหม่',
 }

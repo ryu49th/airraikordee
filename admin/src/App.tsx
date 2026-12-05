@@ -38,6 +38,8 @@ export function App({ snapshot, demo, offline, warning, scope, refresh, logout, 
   const [tab, setTab] = useState<DetailTab>('members')
   const [operation, setOperation] = useState<Operation | null>(null)
   const [notice, setNotice] = useState('')
+  const [toggling, setToggling] = useState<BudgetName | null>(null)
+  const [toggleError, setToggleError] = useState('')
   const detailRef = useRef<HTMLElement>(null)
   const detailTrigger = useRef<HTMLElement | null>(null)
   // Status and ages are judged at load time, since the list is not refreshed continuously.
@@ -84,6 +86,20 @@ export function App({ snapshot, demo, offline, warning, scope, refresh, logout, 
     if (item.type === 'createClaim') setTab('claims')
   }
 
+  async function toggleBudget(name: BudgetName, enabled: boolean) {
+    setToggling(name)
+    setToggleError('')
+    setNotice('')
+    try {
+      await mutate({ action: 'toggleBudget', budget: name, enabled })
+      setNotice('บันทึกแล้ว')
+    } catch (error) {
+      setToggleError(error instanceof Error ? error.message : 'บันทึกไม่สำเร็จ')
+    } finally {
+      setToggling(null)
+    }
+  }
+
   return (
     <div className="app">
       <aside className="rail">
@@ -116,7 +132,7 @@ export function App({ snapshot, demo, offline, warning, scope, refresh, logout, 
               <strong>{filterDevices(snapshot.devices, '', id, now).length}</strong>
             </button>)}
           </section>}
-          {page === 'quota' && <Quota budgets={snapshot.budgets} open={setOperation} offline={offline} />}
+          {page === 'quota' && <Quota budgets={snapshot.budgets} open={setOperation} offline={offline} toggle={toggleBudget} toggling={toggling} error={toggleError} />}
           {page === 'audit' && <AuditList entries={snapshot.audit} />}
           {page !== 'quota' && page !== 'audit' && <div className="workspace">
             <section className="inventory surface" aria-label={page === 'devices' ? 'รายการเครื่อง' : 'รายการผู้ใช้'}>
@@ -294,19 +310,36 @@ function Limits({ account, open, offline }: { account: Account; open: OpenOperat
   </section>
 }
 
-function Quota({ budgets, open, offline }: { budgets: Snapshot['budgets']; open: OpenOperation; offline: boolean }) {
+function Quota({ budgets, open, offline, toggle, toggling, error }: {
+  budgets: Snapshot['budgets']; open: OpenOperation; offline: boolean
+  toggle: (name: BudgetName, enabled: boolean) => Promise<void>; toggling: BudgetName | null; error: string
+}) {
   return <>
+    {error && <p className="error" role="alert">{error}</p>}
     <div className="quota">
       {(Object.keys(budgetNames) as BudgetName[]).map((name) => {
         const budget = budgets[name]
         return <section className="surface detail-body" key={name} aria-label={budgetNames[name]}>
-          <div className="subhead"><h2>{budgetNames[name]}</h2><span className="pill">{budget.enabled ? 'เปิด' : 'ปิด'}</span></div>
+          <div className="subhead">
+            <h2>{budgetNames[name]}</h2>
+            <button type="button" role="switch" className="quota-switch" aria-checked={budget.enabled}
+              aria-label={'เปิดหรือปิด ' + budgetNames[name]} aria-describedby={name === 'line' ? 'line-switch-help' : undefined}
+              disabled={offline || toggling !== null} onClick={() => void toggle(name, !budget.enabled)}>
+              <span className="switch-track" aria-hidden="true" />
+              {toggling === name ? 'กำลังบันทึก…' : budget.enabled ? 'เปิด' : 'ปิด'}
+            </button>
+          </div>
+          {name === 'line' && <small id="line-switch-help">ปิดแล้วแอปยังแสดงแจ้งเตือนตามปกติ</small>}
+          {budget.daily && <div>
+            <small>วันนี้ · {budget.daily.period}</small>
+            <p><strong className="quota-count">{budget.daily.count}</strong> / {budget.daily.cap}</p>
+          </div>}
+          <small>{name === 'line' ? 'เดือนนี้' : 'วันนี้'} · {budget.period}{budget.configured ? '' : ' · ยังไม่มีข้อมูลจากระบบ'}</small>
           <p><strong className="quota-count">{budget.count}</strong> / {budget.cap ?? 'ยังไม่ตั้งเพดาน'}</p>
-          <small>รอบ {budget.period}{budget.configured ? '' : ' · ยังไม่มีข้อมูลจากระบบ'}</small>
           {name === 'line' && <small>การส่งครั้งถัดไปจะนับตามยอดจริงของ LINE อีกครั้ง</small>}
           <div className="action-row">
-            <button type="button" className="secondary" disabled={offline} onClick={() => open({ type: 'setBudget', name, budget })}>ตั้งเพดานและเปิดปิด</button>
-            <button type="button" className="danger" disabled={offline || !budget.count} onClick={() => open({ type: 'resetBudget', name, budget })}>รีเซ็ตตัวนับ</button>
+            <button type="button" className="secondary" disabled={offline} onClick={() => open({ type: 'setBudget', name, budget })}>ตั้งเพดาน</button>
+            <button type="button" className="danger" disabled={offline || !budget.count} onClick={() => open({ type: 'resetBudget', name, budget })}>{name === 'line' ? 'รีเซ็ตตัวนับรายเดือน' : 'รีเซ็ตตัวนับ'}</button>
           </div>
         </section>
       })}
