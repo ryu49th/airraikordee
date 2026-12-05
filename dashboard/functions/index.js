@@ -1,0 +1,287 @@
+// Secrets: LINE_CHANNEL_SECRET, LINE_CHANNEL_TOKEN, GEMINI_API_KEY (firebase functions:secrets:set).
+const { onCall, onRequest } = require("firebase-functions/v2/https");
+const { onValueCreated, onValueDeleted } = require("firebase-functions/v2/database");
+const { defineSecret, defineString } = require("firebase-functions/params");
+const { initializeApp } = require("firebase-admin/app");
+const { getDatabase } = require("firebase-admin/database");
+const { getAuth } = require("firebase-admin/auth");
+const { getStorage } = require("firebase-admin/storage");
+const { alertPhotoUrl } = require("./alert-photo");
+const line = require("./line");
+const { activeDeviceOf, sendAlertToMembers } = require("./devices");
+const accounts = require("./device-accounts");
+const C = require("./copy");
+
+initializeApp();
+const REGION = "asia-southeast1";   // same region as the database
+// a database trigger must be in the database's region; the local emulator database counts as us-central1
+const DB_REGION = process.env.FUNCTIONS_EMULATOR ? "us-central1" : REGION;
+const SECRET = defineSecret("LINE_CHANNEL_SECRET");
+const TOKEN = defineSecret("LINE_CHANNEL_TOKEN");
+const GEMINI_KEY = defineSecret("GEMINI_API_KEY");
+const LIFF_ID = defineString("LIFF_ID");
+const RICHMENU_AFTER = defineString("RICHMENU_AFTER", { default: "none" });
+const menuAfter = () => { const v = RICHMENU_AFTER.value(); return v && v !== "none" ? v : null; };   // "none" = not set yet (a deploy needs some value)   // id printed by richmenu.mjs: the menu for users who have a device
+const LOGIN_CHANNEL_ID = defineString("LINE_LOGIN_CHANNEL_ID");
+const LLM_MODEL = defineString("LLM_MODEL", { default: "gemini-2.5-flash" });          // pinned: an alias like "-latest" can change mid-semester
+const AI_PER_DAY = 15;                                                  // per LINE user, keeps the free quota
+const AI_TIMEOUT_MS = 8000;                                             // LINE expects a fast webhook answer
+const LINK_CODE_TTL_S = 10 * 60;                                        // a dashboard link code works for 10 minutes
+// overridden only inside the local emulator test, which stands in for LINE and Gemini; never in production
+const LINE_API = () => line.apiBase(process.env, "LINE_API_BASE", "https://api.line.me");
+const LLM_API = () => line.apiBase(process.env, "LLM_API_BASE", "https://generativelanguage.googleapis.com");
+
+const db = () => getDatabase();
+const val = async (path) => (await db().ref(path).get()).val();
+const nowS = () => Math.floor(Date.now() / 1000);
+
+async function lineApi(path, body, method = "POST") {
+  try {
+    const r = await fetch(LINE_API() + "/v2/bot/" + path, {
+      method,
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + TOKEN.value() },
+      body: method === "DELETE" ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!r.ok) console.error("line api", path, r.status);
+    return r.ok;
+  } catch (e) {
+    console.error("line api", path, e.message);   // network error or timeout: the caller goes on
+    return false;
+  }
+}
+const showLoading = (chatId) => lineApi("chat/loading/start", { chatId, loadingSeconds: 10 });
+const asMessages = (x) => (typeof x === "string" ? [{ type: "text", text: x }] : Array.isArray(x) ? x : [x]);
+const reply = (replyToken, m) => lineApi("message/reply", { replyToken, messages: asMessages(m) });
+const push = (to, m) => lineApi("message/push", { to, messages: asMessages(m) });
+
+async function link(lineUserId, code) {
+  const bad = C.T.codeBad;
+  const found = (await db().ref("users").orderByChild("linkcode").equalTo(code).get()).val();
+  const uids = Object.keys(found || {});
+  if (uids.length !== 1) return bad;
+  const uid = uids[0];
+  const madeAt = await val("users/" + uid + "/linkcode_ts");
+  if (!line.codeFresh(madeAt, nowS(), LINK_CODE_TTL_S)) {
+    return C.T.codeExpired;
+  }
+  let used = false;
+  const res = await db().ref("users/" + uid + "/linkcode").transaction((c) => {
+    used = c === code;
+    if (c === null || used) return null;   // null on the first local run: the server value is checked on retry
+  });
+  if (!res.committed || !used) return bad;
+
+  const [before, old] = await Promise.all([val("lineLinks/" + lineUserId), val("users/" + uid + "/line")]);
+  const ts = nowS();
+  const up = { ["lineLinks/" + lineUserId]: { uid, ts }, ["users/" + uid + "/line"]: { userId: lineUserId, ts } };
+  if (before && before.uid !== uid) up["users/" + before.uid + "/line"] = null;
+  if (old && old.userId !== lineUserId) up["lineLinks/" + old.userId] = null;
+  up["users/" + uid + "/linkcode_ts"] = null;
+  const id = await activeDeviceOf(uid, val);
+  // The switch belongs to the device, so linking must preserve an existing setting.
+  if (id && !(await val("devices/" + id + "/config/notify/line"))) {
+    up["devices/" + id + "/config/notify/line"] = { enabled: true, set_ts: ts };
+  }
+  try {
+    await db().ref().update(up);
+  } catch (e) {
+    console.error("link failed", e.message);
+    await db().ref().update({ ["users/" + uid + "/linkcode"]: code, ["users/" + uid + "/linkcode_ts"]: ts }).catch(() => {});   // give the code back
+    return C.T.linkFailed;
+  }
+  if (old && old.userId !== lineUserId) await push(old.userId, C.T.linkedElsewhere);
+  if (id && menuAfter()) await lineApi("user/" + lineUserId + "/richmenu/" + menuAfter(), {});
+  return id
+    ? C.T.linkedWithDevice
+    : C.T.linkedNoDevice;
+}
+
+async function status(deviceId) {
+  const g = (p) => val("devices/" + deviceId + "/" + p);
+  const [n1, n2, env, state] = await Promise.all([g("telemetry/node1/latest"), g("telemetry/node2/latest"), g("env/latest"), g("state")]);
+  const snap = { n1, n2, env, state };
+  return line.flexStatus(snap, Date.now() / 1000, "https://liff.line.me/" + LIFF_ID.value()) || line.formatStatus(snap, Date.now() / 1000);
+}
+
+async function ask(lineUserId, deviceId, question) {
+  const day = new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10);   // Bangkok date
+  // one node per user holding only today's count, so old days do not pile up
+  const used = await db().ref("aiUse/" + lineUserId).transaction((cur) => ({ [day]: ((cur && cur[day]) || 0) + 1 }));
+  if (used.snapshot.val()[day] > AI_PER_DAY) return C.T.quota(AI_PER_DAY);
+  const fallback = C.T.aiDown;
+  const [snapshot, cause] = await Promise.all([status(deviceId), val("devices/" + deviceId + "/cause/latest")]);
+  const context = (typeof snapshot === "string" ? snapshot : snapshot.altText) + "\n" + line.formatCause(cause, Date.now() / 1000);
+  showLoading(lineUserId);   // not awaited: the answer must not wait for it (lineApi never throws)
+  try {
+    const r = await fetch(LLM_API() + "/v1beta/models/" + LLM_MODEL.value() + ":generateContent", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_KEY.value() },
+      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: line.buildPrompt(question, context) }] }], generationConfig: { maxOutputTokens: 1024, temperature: 0.3, thinkingConfig: { thinkingBudget: 0 } } }),
+      signal: AbortSignal.timeout(AI_TIMEOUT_MS),
+    });
+    if (!r.ok) { console.error("llm", r.status); return fallback; }
+    const body = await r.json();
+    const text = line.extractAnswer(body);
+    if (!text) console.error("llm empty answer", line.finishReason(body));
+    return text || C.T.aiUnsure;
+  } catch (e) {
+    console.error("llm", e.message);
+    return fallback;
+  }
+}
+
+async function unlink(lineUserId, uid) {
+  await db().ref().update({ ["lineLinks/" + lineUserId]: null, ["users/" + uid + "/line"]: null });
+  return C.T.unlinked;
+}
+
+async function answer(lineUserId, c) {
+  if (c.cmd === "link") return link(lineUserId, c.arg);
+  if (c.cmd === "bad_code") return C.T.codeFormat;
+  if (c.cmd === "dashboard") return C.T.openApp("https://liff.line.me/" + LIFF_ID.value());
+  const linked = await val("lineLinks/" + lineUserId);
+  if (!linked) return [line.flexWelcome("https://liff.line.me/" + LIFF_ID.value() + "/register"), { type: "text", text: line.HOW_TO_LINK }];   // typed code stays as the fallback
+  if (c.cmd === "signup") return C.T.alreadyLinked + "\n\n" + line.HELP;
+  if (c.cmd === "help") return line.HELP;
+  if (c.cmd === "ask_prompt") return line.ASK_PROMPT;
+  if (c.cmd === "unlink") return line.confirmUnlink();
+  if (c.cmd === "bad_fan") return C.T.fanRange;
+  const id = await activeDeviceOf(linked.uid, val);
+  if (!id) return C.T.noDevice;
+  if (c.cmd === "status") { showLoading(lineUserId); return status(id); }
+  if (c.cmd === "cause") return line.formatCause(await val("devices/" + id + "/cause/latest"), Date.now() / 1000);
+  if (c.cmd === "fan") {
+    await db().ref("devices/" + id + "/config").update(line.fanConfig(c.arg, linked.uid, Date.now() / 1000));
+    return c.arg === "auto" ? C.T.fanAuto : C.T.fanSet(c.arg);
+  }
+  return ask(lineUserId, id, c.arg);
+}
+
+async function dropOldEvents(now) {
+  try {
+    const keys = Object.keys((await db().ref("lineEvents").orderByKey().endAt(line.dayKey(now - 2 * 86400)).get()).val() || {});
+    if (keys.length) await db().ref("lineEvents").update(Object.fromEntries(line.oldDays(keys, now).map((k) => [k, null])));
+  } catch (e) { console.error("lineEvents cleanup", e.message); }
+}
+
+// LINE may send the same event again (slow answer, redelivery): handle each webhookEventId once
+async function firstDelivery(ev) {
+  if (!ev.webhookEventId) return true;
+  // keyed by the event's own day (a redelivery has the same timestamp, so it cannot cross midnight); yesterday is looked up too
+  const now = nowS();
+  if (await val("lineEvents/" + line.dayKey(now - 86400) + "/" + ev.webhookEventId)) return false;
+  const r = await db().ref("lineEvents/" + line.eventDay(ev, now) + "/" + ev.webhookEventId).transaction((c) => (c ? undefined : now));
+  if (r.committed) dropOldEvents(now);
+  return r.committed;
+}
+
+async function handlePostback(ev) {
+  const pb = line.parsePostback(ev.postback && ev.postback.data);
+  if (!pb || !(await firstDelivery(ev))) return;
+  if (pb.cmd === "unlink") {
+    if (!pb.yes) return reply(ev.replyToken, line.withQuickReplies(C.T.unlinkKeep));
+    const who = await val("lineLinks/" + ev.source.userId);
+    return reply(ev.replyToken, who ? await unlink(ev.source.userId, who.uid) : line.HOW_TO_LINK);
+  }
+  const linked = await val("lineLinks/" + ev.source.userId);
+  const id = linked && await activeDeviceOf(linked.uid, val);
+  if (!id) return reply(ev.replyToken, line.HOW_TO_LINK);
+  const until = nowS() + pb.seconds;
+  await db().ref("devices/" + id + "/config/notify/line").update({ snooze_until: until });
+  const t = new Date((until + 7 * 3600) * 1000).toISOString().slice(11, 16);
+  return reply(ev.replyToken, line.withQuickReplies(C.T.muted(t)));
+}
+
+async function handleEvent(ev) {
+  if (ev.type === "follow") return reply(ev.replyToken, line.flexWelcome("https://liff.line.me/" + LIFF_ID.value() + "/register"));
+  // one-to-one chats only: in a group, anyone could read the unit or change the fan
+  if (ev.source.type !== "user") return;
+  if (ev.type === "postback") return handlePostback(ev);
+  if (ev.type !== "message") return;
+  if (!(await firstDelivery(ev))) return;
+  if (ev.message.type !== "text") {
+    return reply(ev.replyToken, (await val("lineLinks/" + ev.source.userId)) ? line.HELP : line.HOW_TO_LINK);
+  }
+  let text;
+  try {
+    const cmd = line.parseCommand(ev.message.text);
+    text = await answer(ev.source.userId, cmd);
+    if (typeof text === "string") text = line.withQuickReplies(text, cmd.cmd === "fan" ? C.FAN_QUICK : C.MENU_QUICK);
+  } catch (e) {
+    console.error("event failed", e.message);
+    text = C.T.error;
+  }
+  return reply(ev.replyToken, text);
+}
+
+exports.lineWebhook = onRequest({ secrets: [SECRET, TOKEN, GEMINI_KEY], region: REGION, maxInstances: 5 }, async (req, res) => {
+  if (req.method !== "POST" || !line.verifySignature(req.rawBody, req.get("x-line-signature"), SECRET.value())) return void res.status(401).send("bad signature");
+  try { await Promise.all((req.body.events || []).map(handleEvent)); } catch (e) { console.error("reply failed", e.message); }
+  res.status(200).send("ok");
+});
+
+exports.lineAlert = onValueCreated({ ref: "/devices/{deviceId}/alerts/{key}", secrets: [TOKEN], region: DB_REGION }, async (event) => {
+  const a = event.data.val();
+  const { deviceId } = event.params;
+  if (!a || typeof a.title !== "string" || !line.isFresh(a, Date.now() / 1000)) return;
+  if ((await val("devices/" + deviceId + "/config/notify/line/enabled")) === false) return;
+  if (a.level !== "crit" && line.snoozed(await val("devices/" + deviceId + "/config/notify/line/snooze_until"), nowS())) return;
+  // reads every link: fine for a handful of users; add a device -> users index if that grows
+  const [cause, photoUrl] = await Promise.all([
+    a.type === "pm_high" ? val("devices/" + deviceId + "/cause/latest") : null,
+    alertPhotoUrl(() => getStorage().bucket(), deviceId, a),
+  ]);
+  const message = line.flexAlert(a, "https://liff.line.me/" + LIFF_ID.value(), { cause, photoUrl });
+  await sendAlertToMembers(val, push, deviceId, message);
+});
+
+// first sign-in from LINE creates the account and the link in one step; an account linked earlier by code is kept
+async function accountFor(sub, name) {
+  const linked = await val("lineLinks/" + sub);
+  if (linked) return linked.uid;
+  const a = line.lineAccount(sub);
+  try {
+    await getAuth().createUser({ uid: a.uid, email: a.email, displayName: typeof name === "string" ? name.slice(0, 60) : undefined });
+  } catch (e) {
+    if (e.code !== "auth/uid-already-exists") throw e;
+  }
+  const ts = nowS();
+  const made = await db().ref("lineLinks/" + sub).transaction((c) => c || { uid: a.uid, ts });
+  const uid = made.snapshot.val().uid;
+  await db().ref("users/" + uid + "/line").set({ userId: sub, ts });
+  return uid;
+}
+
+async function syncMenu(uid) {
+  const link = await val("users/" + uid + "/line");
+  if (!link || !link.userId) return;
+  const has = Object.keys((await val("users/" + uid + "/devices")) || {}).length > 0;
+  if (has && menuAfter()) await lineApi("user/" + link.userId + "/richmenu/" + menuAfter(), {});
+  else if (!has) await lineApi("user/" + link.userId + "/richmenu", {}, "DELETE");
+}
+exports.lineMenuOn = onValueCreated({ ref: "/users/{uid}/devices/{deviceId}", secrets: [TOKEN], region: DB_REGION }, (event) => syncMenu(event.params.uid));
+exports.lineMenuOff = onValueDeleted({ ref: "/users/{uid}/devices/{deviceId}", secrets: [TOKEN], region: DB_REGION }, (event) => syncMenu(event.params.uid));
+
+exports.lineLogin = onRequest({ cors: line.LOGIN_ORIGINS, region: REGION, maxInstances: 5 }, async (req, res) => {
+  try {
+    const idToken = req.method === "POST" && req.body && req.body.idToken;
+    if (typeof idToken !== "string") return void res.status(400).send("idToken required");
+    const r = await fetch(LINE_API() + "/oauth2/v2.1/verify", {
+      method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ id_token: idToken, client_id: LOGIN_CHANNEL_ID.value() }),
+    });
+    if (!r.ok) return void res.status(401).send("invalid token");
+    const { sub, name } = await r.json();
+    if (typeof sub !== "string" || !sub) return void res.status(401).send("invalid token");
+    const uid = await accountFor(sub, name);
+    const deviceId = await activeDeviceOf(uid, val);
+    res.json({ token: await getAuth().createCustomToken(uid), deviceId });
+  } catch (e) {
+    console.error("lineLogin", e.message);
+    res.status(502).send("sign-in unavailable");
+  }
+});
+
+exports.claimDevice = onCall({ region: REGION }, (request) => accounts.claimDevice(db().ref(), request));
+exports.leaveDevice = onCall({ region: REGION }, (request) => accounts.leaveDevice(db().ref(), request));

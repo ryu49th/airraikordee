@@ -9,8 +9,14 @@
         "linkcode": {
           ".read": "auth != null && auth.uid === $uid",
           ".write": "auth != null && auth.uid === $uid",
-          ".validate": "newData.isString() && newData.val().length <= 64"
+          ".validate": "newData.isString() && newData.val().matches(/^[2-9A-HJ-NP-Z]{8}$/)"
         },
+        "linkcode_ts": {
+          ".read": "auth != null && auth.uid === $uid",
+          ".write": "auth != null && auth.uid === $uid",
+          ".validate": "newData.isNumber() && newData.val() <= now / 1000 + 60"
+        },
+        "line": { ".read": "auth != null && auth.uid === $uid" },   // {userId, ts}: the owner may see that the account is linked; only the bot writes it
         "devices": {
           ".read": "auth != null && auth.uid === $uid",
           "$deviceId": {
@@ -192,6 +198,7 @@
             "$channel": {
               "enabled": { ".validate": "newData.isBoolean()" },
               "set_ts": { ".validate": "newData.isNumber()" },
+              "snooze_until": { ".validate": "newData.isNumber()" },
               "hint": { ".validate": "newData.isString() && newData.val().length <= 4" },
               "$other": { ".validate": false }
             }

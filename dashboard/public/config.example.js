@@ -15,3 +15,4 @@ export const firebaseConfig = {
 // (one that has already claimed a unit), so the page opens straight to the data.
 // Use a throwaway test account, never your real password. config.js is git-ignored; keep it that way.
 // export const devLogin = { email: "test-owner@example.com", password: "..." };
+

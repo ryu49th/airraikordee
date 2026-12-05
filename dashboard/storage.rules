@@ -1,0 +1,12 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /alert_photos/{deviceId}/{file} {
+      allow create, update: if request.auth != null
+        && request.auth.token.email == 'device-' + deviceId + '@devices.airraikordee.example'
+        && request.resource.contentType == 'image/jpeg'
+        && request.resource.size < 1024 * 1024;
+    }
+  }
+}

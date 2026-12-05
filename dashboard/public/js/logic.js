@@ -2,7 +2,9 @@
 // Field names follow the Firebase data contract (Farn, 13 Nov 2026).
 
 export const STALE_S = 90;            // the unit counts as offline when its data is older than this
-export const HISTORY_LIMITS = { "1h": 60, "24h": 1440, "7d": 10080 };   // rows of history/node1 (1 per minute)
+export const HISTORY_LIMITS = { "1h": 60, "24h": 1440, "7d": 672 };
+export const HISTORY_SERIES = { "1h": "node1", "24h": "node1", "7d": "node1_m15" };
+export const HISTORY_FALLBACK = { series: "node1", limit: 10080 };   // while a unit has no 15-minute rows yet
 export const MAX_CHART_POINTS = 600;
 
 // Thai PM2.5 bands (Pollution Control Department, µg/m³).
@@ -217,4 +219,26 @@ export function uiCmdRecord(cmd, uid, nowS, channel) {
   const rec = { ts: nowS, by: uid, cmd };
   if (cmd === "test_notify") rec.channel = channel || "discord";
   return rec;
+}
+
+export const LINK_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";   // 32 characters, so byte % 32 is unbiased
+export function newLinkCode(random = (n) => crypto.getRandomValues(new Uint8Array(n))) {
+  return Array.from(random(8), (b) => LINK_ALPHABET[b % 32]).join("");
+}
+
+export const DISK_WARN_PCT = 85;
+export const FILTER_CLOGGED_RATIO = 0.7;   // fan_rpm_ratio below this = the filter is clogging
+
+export function onlineText(flag, lastSeen, nowS) {
+  if (flag === true) return "● ออนไลน์";
+  if (flag !== false) return "–";
+  const age = ageSeconds(lastSeen, nowS);
+  if (age === null) return "● ออฟไลน์";
+  return "● ออฟไลน์มา " + (age < 60 ? Math.floor(age) + " วินาที" : age < 3600 ? Math.floor(age / 60) + " นาที" : Math.floor(age / 3600) + " ชั่วโมง");
+}
+
+export function filterState(ratio) {
+  if (!isNum(ratio)) return { text: "–", state: "" };
+  const pct = Math.round(ratio * 100) + "% ของไส้ใหม่";
+  return ratio < FILTER_CLOGGED_RATIO ? { text: "เริ่มตัน · " + pct, state: "bad" } : { text: "ปกติ · " + pct, state: "ok" };
 }

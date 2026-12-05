@@ -79,3 +79,13 @@ test("ui_cmd records match the contract", () => {
   assert.deepEqual(L.uiCmdRecord("test_notify", "u1", 5), { ts: 5, by: "u1", cmd: "test_notify", channel: "discord" });
   assert.throws(() => L.uiCmdRecord("format_disk", "u1", 5));
 });
+
+test("health: offline for N, filter state", () => {
+  assert.equal(L.onlineText(true, 0, 100), "● ออนไลน์");
+  assert.equal(L.onlineText(false, 1000, 1000 + 185), "● ออฟไลน์มา 3 นาที");
+  assert.equal(L.onlineText(false, null, 5), "● ออฟไลน์");
+  assert.equal(L.onlineText(undefined, null, 5), "–");
+  assert.equal(L.filterState(0.69).state, "bad");
+  assert.equal(L.filterState(0.7).state, "ok");
+  assert.equal(L.filterState(null).text, "–");
+});

@@ -185,8 +185,10 @@ Outside `devices/`:
 | `users/(uid)/devices/(deviceId)` | owner | `UserDevice`, proof the owner claimed the unit |
 | `claims/(code)` | admin, then owner sets `used` | `Claim`, one-time claim code |
 | `deviceSecrets/(deviceId)/(channel)` | owner (write only) | one secret string per notification channel, e.g. `discord`; read by the unit's own device account only |
-| `users/(uid)/linkcode` | owner | one-time code the owner shows in the dashboard so the LINE bot can link the account (string, up to 64 characters); the owner reads and writes only their own |
-| `users/(uid)/line`, `lineLinks/(LINE userId)` | LINE bot (admin) | LINE account links; clients cannot read or write them |
+| `users/(uid)/linkcode`, `users/(uid)/linkcode_ts` | owner | one-time code the owner shows in the dashboard so the LINE bot can link the account (8 characters from `23456789ABCDEFGHJKLMNPQRSTUVWXYZ`), and the unix second it was made; the bot refuses a code older than 10 minutes; the owner reads and writes only their own; the bot never deletes an expired code, so the dashboard shows a countdown and decides "linked" from `users/(uid)/line` only |
+| `users/(uid)/line`, `lineLinks/(LINE userId)` | LINE bot (admin) | LINE account links: `users/(uid)/line = {userId, ts}`, `lineLinks/(LINE userId) = {uid, ts}`; only the bot writes them; the owner may read their own `users/(uid)/line` (to show "linked since"), nobody reads `lineLinks` |
+| `lineEvents/(yyyy-mm-dd)/(webhookEventId)` | LINE bot (admin) | unix second a LINE webhook event was handled, so a redelivered event is answered once; days older than 2 are removed; clients cannot read or write it |
+| `aiUse/(LINE userId)/(yyyy-mm-dd)` | LINE bot (admin) | count of AI questions that day (Bangkok date); clients cannot read or write it |
 
 ```ts
 interface UserDevice { code: string }
@@ -424,7 +426,7 @@ interface HistoryRow {
   }
 }
 ```
-Charts read: 1 h = `limitToLast(60)` of `history/node1`, 24 h = `limitToLast(1440)`, 7 d = `limitToLast(10080)` of `history/node1`. After an outage there are gaps, so a chart that must end exactly at "now − window" uses `orderByKey().startAt(String(fromSec))` instead. The uploader deletes keys older than the retention (48 h for 1 min, 30 days for 15 min) once a day, and a 1-minute row older than 48 h survives only inside its 15-minute average.
+Charts read: 1 h = `limitToLast(60)` of `history/node1`, 24 h = `limitToLast(1440)`, 7 d = `limitToLast(672)` of `history/node1_m15` (or `limitToLast(10080)` of `history/node1` while a unit has no 15-minute rows). After an outage there are gaps, so a chart that must end exactly at "now − window" uses `orderByKey().startAt(String(fromSec))` instead. The uploader deletes keys older than the retention (48 h for 1 min, 30 days for 15 min) once a day, and a 1-minute row older than 48 h survives only inside its 15-minute average.
 
 **`config`** (written by the owner). `config_listener.py` reads these fields and republishes them on `ab/gw/config`; a missing or invalid field falls back to `config.yaml`:
 ```ts
@@ -501,6 +503,11 @@ interface NotifyChannel {
 Owner flow on the dashboard (Settings, notifications): paste the webhook URL, Save (writes `deviceSecrets/(deviceId)/discord`, then `config.notify.discord` with `enabled`, `set_ts`, `hint`), Send test (`ui_cmd` `test_notify`), Remove (deletes the secret, sets `enabled: false`). The dashboard never shows the full URL after saving.
 
 `deviceSecrets/(deviceId)/discord` is a string that starts with `https://discord.com/api/webhooks/`. The uploader falls back to `DISCORD_WEBHOOK_URL` in the Jetson `.env` when no secret exists (bench and development).
+
+The `line` channel keeps `config.notify.line.snooze_until` (unix seconds, written by the bot when the owner taps "เงียบ 1 ชม." on an alert card): until then warn and info alerts are not sent to LINE, critical ones always are.
+The `line` channel has no secret under `deviceSecrets`: the owner links their LINE account with `users/(uid)/linkcode`,
+the bot deletes the code when it is used (it works for 10 minutes), and `config.notify.line.enabled` turns its alerts on or off. The switch belongs to the unit, not to a person: with two owners of one unit, either can turn LINE alerts off for both; linking a LINE account switches it on only when the field is absent. LINE alerts are
+sent by a Cloud Function when a new `alerts/{key}` appears, so they do not depend on the gateway's own notifier.
 
 **`ui_cmd/{push_id}`**: the uploader handles it, then **deletes** it (an unknown `cmd` is deleted without effect). The dashboard treats "gone" as "received".
 ```ts
