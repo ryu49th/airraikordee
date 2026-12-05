@@ -101,7 +101,7 @@ async function status(deviceId) {
   const g = (p) => val("devices/" + deviceId + "/" + p);
   const [n1, n2, env, state] = await Promise.all([g("telemetry/node1/latest"), g("telemetry/node2/latest"), g("env/latest"), g("state")]);
   const snap = { n1, n2, env, state };
-  return line.flexStatus(snap, Date.now() / 1000, "https://liff.line.me/" + LIFF_ID.value()) || line.formatStatus(snap, Date.now() / 1000);   // Flex card, or text when offline / no PM2.5
+  return line.flexStatus(snap, Date.now() / 1000, "https://liff.line.me/" + LIFF_ID.value()) || line.formatStatus(snap, Date.now() / 1000);
 }
 
 async function ask(lineUserId, deviceId, question) {
