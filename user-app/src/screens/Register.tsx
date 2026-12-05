@@ -4,15 +4,17 @@ import type { Backend, House } from "../lib/backend";
 import { BackendError } from "../lib/backend";
 import { normalizeClaimCode } from "../lib/logic.js";
 import { Avatar } from "../ui/kit";
+import { codeFromQr, codeOf, getScanner } from "../lib/scan";
 
 type Step = "login" | "code" | "name" | "join";
 const field = "min-h-12 w-full rounded-xl border border-glass-line bg-black/25 px-4 text-[18px] tracking-wider";
 const primary = "min-h-12 w-full rounded-full bg-white text-[16px] font-semibold text-[#12222e] disabled:opacity-60";
 
 export function Register({ be, onDone, initial = "login", onCancel }: { be: Backend; onDone: (h: House) => void; initial?: "login" | "code"; onCancel?: () => void }) {
-  const [step, setStep] = useState<Step>(initial);
+  const urlCode = useState(() => codeOf(location))[0];
+  const [step, setStep] = useState<Step>(urlCode ? "name" : initial);
   const [mode, setMode] = useState<"scan" | "type">(be.demoCode ? "scan" : "type");
-  const [code, setCode] = useState("");
+  const [code, setCode] = useState(urlCode ?? "");
   const [room, setRoom] = useState("ห้องนั่งเล่น");
   const [invite, setInvite] = useState("");
   const [err, setErr] = useState<string | null>(null);
@@ -23,6 +25,14 @@ export function Register({ be, onDone, initial = "login", onCancel }: { be: Back
   const back = step === "code" ? "login" : step === "name" ? "code" : step === "join" ? "login" : null;
 
   const claim = async () => { setBusy(true); setErr(null); try { onDone(await be.claimDevice(normalizeClaimCode(code) || code, room)); } catch (e) { fail(e); if (e instanceof BackendError && (e.code === "bad_code" || e.code === "code_used")) { setMode("type"); setStep("code"); } } finally { setBusy(false); } };
+  const scan = async () => {
+    setErr(null);
+    try {
+      const c = codeFromQr((await getScanner()!()) ?? "");
+      if (!c) return setErr("QR นี้ไม่ใช่รหัสเครื่อง ลองสแกนใหม่หรือพิมพ์รหัสเอง");
+      setCode(c); setStep("name");
+    } catch { setErr("เปิดกล้องสแกนไม่ได้ พิมพ์รหัสเองได้เลย"); }
+  };
   const join = async () => { setBusy(true); setErr(null); try { onDone(await be.joinHouse(invite)); } catch (e) { fail(e); } finally { setBusy(false); } };
 
   return (
@@ -64,6 +74,7 @@ export function Register({ be, onDone, initial = "login", onCancel }: { be: Back
               </div>
             ) : (
               <div className="mt-5 flex flex-1 flex-col">
+                {getScanner() && <button type="button" onClick={scan} className="mb-4 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-full border border-glass-line text-[16px] font-semibold"><ScanLine size={18} aria-hidden /> สแกน QR บนตัวเครื่อง</button>}
                 <label htmlFor={uid + "code"} className="text-[14px] text-ink-dim">รหัส 8 ตัว เช่น AB12-CD34</label>
                 <input id={uid + "code"} className={field + " mt-1 text-center uppercase"} value={code} maxLength={9} autoCapitalize="characters" autoComplete="off" onChange={(e) => { setErr(null); setCode(e.target.value); }} />
                 {err && <p role="alert" className="mt-2 text-[14px] text-danger">{err}</p>}

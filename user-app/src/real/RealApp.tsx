@@ -9,6 +9,7 @@ import { FirebaseBackend } from "../lib/firebaseBackend";
 import { lineToken, type LiffSdk } from "../lib/lineSignIn";
 import { LINK_ALPHABET } from "../lib/logic.js";
 import { routeOf } from "../lib/route";
+import { setScanner } from "../lib/scan";
 
 const SDK = "https://static.line-scdn.net/liff/edge/2/sdk.js";
 const page = "entry-card mx-auto flex h-full w-full flex-col justify-center gap-3 px-6 text-ink";
@@ -49,7 +50,7 @@ export default function RealApp() {
       const auth = getAuth(app), db = getDatabase(app);
       let sdk: LiffSdk | null = null;
       if (c.liff) {
-        try { sdk = await loadLiff(); await sdk.init({ liffId: c.liff.id }); setLiff(sdk); } catch { sdk = null; }
+        try { sdk = await loadLiff(); await sdk.init({ liffId: c.liff.id }); setLiff(sdk); if (sdk.isInClient() && sdk.isApiAvailable?.("scanCodeV2")) setScanner(async () => (await sdk!.scanCodeV2!()).value); } catch { sdk = null; }
       }
       off = onAuthStateChanged(auth, (u) => {
         if (!u) return setState({ step: "signin" });

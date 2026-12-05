@@ -4,6 +4,8 @@ export interface LiffSdk {
   isLoggedIn(): boolean;
   login(o?: { redirectUri?: string }): void;
   getIDToken(): string | null;
+  isApiAvailable?(name: string): boolean;
+  scanCodeV2?(): Promise<{ value: string | null }>;
 }
 
 /** Custom token for the account of the LINE user. null = LINE is redirecting to its login page. */
