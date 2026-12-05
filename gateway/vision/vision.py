@@ -87,9 +87,12 @@ class JetsonCamera(object):
 
     def open(self):
         c = self.c
-        self.source = self._ju.videoSource(c["device"], argv=["--input-width=%d" % c["width"],
-                                                              "--input-height=%d" % c["height"],
-                                                              "--input-rate=%d" % c["fps"]])
+        # A /dev/v4l/by-id link keeps working when the camera re-enumerates as video1, video2, ...
+        device = os.path.realpath(c["device"]) if c["device"].startswith("/dev/") else c["device"]
+        argv = ["--input-width=%d" % c["width"], "--input-height=%d" % c["height"], "--input-rate=%d" % c["fps"]]
+        if c.get("codec"):
+            argv.append("--input-codec=%s" % c["codec"])   # mjpeg: less USB bandwidth than raw yuyv
+        self.source = self._ju.videoSource(device, argv=argv)
 
     def read(self):
         """Returns (frame, boxes) or (None, []) on a capture timeout."""

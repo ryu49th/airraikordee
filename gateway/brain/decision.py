@@ -4,7 +4,10 @@ Once a second it looks at the latest messages and decides:
 
 PM and fan (AIR-13)
   pm25_corrected = pm25 / (1 + k * max(0, rh - 60) / 40)   (rh from ab/gw/env; without it, no correction)
-  fan % from `fan_table` on pm25_corrected, at most `night_fan_max` at night. Sent as ab/node1/cmd fan when the
+  fan % from `fan_table` on pm25_corrected, at most `night_fan_max` at night.
+  AI loop: while ai/llm_fan.py's advice (ab/gw/ai/fan) is younger than `llm_fan_valid_s`, its fan % is used instead
+  (also when PM is unknown), but never more than `llm_fan_max_below` points under the table, and the night cap
+  still applies. Old or missing advice -> the table again. ab/gw/state says which one drove the fan (fan_source). Sent as ab/node1/cmd fan when the
   value changes and again every `fan_resend_s`. With fan_mode "manual" on the dashboard, config_listener sends the
   fan and this module only reports it. Nothing is sent while the stop button is held.
 
@@ -39,7 +42,7 @@ import logging
 import threading
 import time
 
-from common.protocol import (TOPIC_GW_CONFIG, TOPIC_GW_ENV, TOPIC_GW_HEALTH, TOPIC_GW_STATE, TOPIC_GW_UI_CMD,
+from common.protocol import (TOPIC_GW_AI_FAN, TOPIC_GW_CONFIG, TOPIC_GW_ENV, TOPIC_GW_HEALTH, TOPIC_GW_STATE, TOPIC_GW_UI_CMD,
                              TOPIC_GW_VISION, TOPIC_NODE1_CMD, TOPIC_NODE1_EVENT, TOPIC_NODE1_TELEMETRY,
                              TOPIC_NODE2_CMD, TOPIC_NODE2_TELEMETRY, SeqCounter, now_ts)
 
@@ -69,6 +72,9 @@ DEFAULTS = {
     "clogged_ratio": 0.7,
     "clogged_for_s": 600,
     "battery_low_pct": 25,
+    "llm_fan": True,             # use ai/llm_fan.py's advice while it is fresh
+    "llm_fan_valid_s": 90,       # advice older than this is ignored (Gemini down, Wi-Fi lost) -> fan_table
+    "llm_fan_max_below": 20,     # the LLM may go at most this many points under the fan_table value
 }
 PAN_LIMIT = 178.0                # firmware soft limit; the switch is the hard stop at 180
 TILT_LIMIT = 30.0
@@ -132,12 +138,15 @@ class Brain(object):
         self.env = None
         self.vision = None
         self.health = None
+        self.ai_fan = None               # (time received, ab/gw/ai/fan message)
         self.settings = {}
         self.person_seen_at = None       # camera
         self.present_confirmed_at = None  # "I am here" from the dashboard / voice
         # decisions
         self.mode = "idle"
         self.fan_pct = None
+        self.fan_source = None           # "llm", "rules" or "manual"
+        self.fan_reason = None
         self.target = {"pan_deg": 0.0, "tilt_deg": 0.0}
         self.pm25_corrected = None
         self.charge_allowed = None
@@ -157,7 +166,8 @@ class Brain(object):
         subs = ((TOPIC_NODE1_TELEMETRY, self.on_node1), (TOPIC_NODE1_EVENT, self.on_event),
                 (TOPIC_NODE2_TELEMETRY, self.on_node2), (TOPIC_GW_ENV, self.on_env),
                 (TOPIC_GW_VISION, self.on_vision), (TOPIC_GW_HEALTH, self.on_health),
-                (TOPIC_GW_CONFIG, self.on_config), (TOPIC_GW_UI_CMD, self.on_ui_cmd))
+                (TOPIC_GW_CONFIG, self.on_config), (TOPIC_GW_UI_CMD, self.on_ui_cmd),
+                (TOPIC_GW_AI_FAN, self.on_ai_fan))
         for topic, handler in subs:
             self.mqtt.subscribe(topic, handler)
         self._thread = threading.Thread(target=self._loop, name="decision", daemon=True)
@@ -202,6 +212,11 @@ class Brain(object):
     def on_health(self, topic, msg):
         with self._lock:
             self.health = (self.clock(), msg)
+
+    def on_ai_fan(self, topic, msg):
+        if isinstance(msg.get("fan_pct"), (int, float)) and not isinstance(msg.get("fan_pct"), bool):
+            with self._lock:
+                self.ai_fan = (self.clock(), msg)
 
     def on_config(self, topic, msg):
         keep = ("pm_alert", "night_start", "night_end", "fan_mode", "manual_fan_pct")
@@ -295,7 +310,8 @@ class Brain(object):
         self._decide_charge(now, node1, node2, seen)
         self._update_alerts(now, node1, node2, health, button)
 
-        state = {"ts": int(now), "mode": self.mode, "fan_pct": self.fan_pct,
+        state = {"ts": int(now), "mode": self.mode, "fan_pct": self.fan_pct, "fan_source": self.fan_source,
+                 "fan_reason": self.fan_reason,
                  "target": {"pan_deg": round(self.target["pan_deg"], 1), "tilt_deg": round(self.target["tilt_deg"], 1)},
                  "pm25_corrected": self.pm25_corrected, "alerts": sorted(self.active.values(), key=lambda a: a["since"])}
         self.mqtt.publish(TOPIC_GW_STATE, state, qos=0)
@@ -310,18 +326,30 @@ class Brain(object):
     def _decide_fan(self, now, night):
         if self.settings.get("fan_mode") == "manual" and self.settings.get("manual_fan_pct") is not None:
             self.fan_pct = int(self.settings["manual_fan_pct"])  # config_listener sends it
+            self.fan_source, self.fan_reason = "manual", None
             self._fan_sent = (None, 0.0)
             return
-        if self.pm25_corrected is None:
-            return  # no fresh PM: leave the fan as it is
-        pct = fan_from_table(self.pm25_corrected, self.c["fan_table"])
+        with self._lock:
+            advice = self._fresh(self.ai_fan, now, self.c["llm_fan_valid_s"]) if self.c["llm_fan"] else None
+        rule = None if self.pm25_corrected is None else fan_from_table(self.pm25_corrected, self.c["fan_table"])
+        if advice is not None:
+            pct = int(clamp(int(advice["fan_pct"]), 0, 100))
+            if rule is not None:
+                pct = max(pct, rule - int(self.c["llm_fan_max_below"]))  # cannot starve a dusty room
+            source, reason = "llm", advice.get("reason")
+        elif rule is not None:
+            pct, source, reason = rule, "rules", None
+        else:
+            return  # no fresh PM and no LLM advice: leave the fan as it is
         if night:
             pct = min(pct, int(self.c["night_fan_max"]))
         self.fan_pct = pct
+        self.fan_source, self.fan_reason = source, reason
         last, at = self._fan_sent
         if pct != last or now - at >= self.c["fan_resend_s"]:
             if pct != last:
-                log.info("fan %s%% (PM2.5 %.1f%s)", pct, self.pm25_corrected, ", night cap" if night else "")
+                log.info("fan %s%% from %s (PM2.5 %s%s)%s", pct, source, self.pm25_corrected,
+                         ", night cap" if night else "", ": " + reason if reason else "")
             self._cmd1({"cmd": "fan", "pct": pct})
             self._fan_sent = (pct, now)
             self.stats["fan_cmds"] += 1

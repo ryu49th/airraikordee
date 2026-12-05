@@ -148,3 +148,36 @@ def test_real_haar_blur_changes_face_pixels_only():
     image = np.full((200, 200, 3), 128, dtype=np.uint8)
     out, faces = blurrer.blur(image.copy())
     assert faces == 0 and (out == image).all()      # nothing to blur in a plain image
+
+
+def test_gemini_gets_the_photos_and_its_answer_is_checked():
+    import json as _json
+    from ai.cause_cloud import CauseCloud, build_gemini_request, parse_gemini_response
+
+    body = build_gemini_request(["AAA", "BBB"], {"cause": "unknown", "confidence": 0.3, "features": {"pm25": 60}})
+    parts = body["contents"][0]["parts"]
+    assert [p["inlineData"]["mimeType"] for p in parts[:2]] == ["image/jpeg", "image/jpeg"]
+    assert "60" in parts[2]["text"] and body["generationConfig"]["responseMimeType"] == "application/json"
+
+    def reply(obj):
+        return {"candidates": [{"content": {"parts": [{"text": _json.dumps(obj)}]}}]}
+    assert parse_gemini_response(reply({"cause": "cooking", "confidence": 1.4, "advice": "เปิดพัดลมดูดควัน"})) == \
+        {"cause": "cooking", "confidence": 1.0, "advice": "เปิดพัดลมดูดควัน"}
+    assert parse_gemini_response(reply({"cause": "volcano", "confidence": 0.9, "advice": ""})) is None
+
+    class Resp(object):
+        status_code = 200
+
+        def json(self):
+            return dict(reply({"cause": "window_open", "confidence": 0.7, "advice": "ปิดหน้าต่าง"}),
+                        usageMetadata={"totalTokenCount": 900})
+
+    class Session(object):
+        def post(self, url, json=None, headers=None, timeout=None):
+            assert "gemini" in url and headers["x-goog-api-key"] == "g"
+            return Resp()
+
+    cloud = CauseCloud({"cause": {"cloud_llm": "gemini"}}, None, "g", None, session=Session())
+    answer, usage = cloud.call(["AAA"], {"cause": "unknown", "confidence": 0.2})
+    assert answer["cause"] == "window_open" and usage == {"totalTokenCount": 900}
+    assert cloud.should_ask({"confidence": 0.9}) == "rules are confident"

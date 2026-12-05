@@ -58,8 +58,16 @@ health:
   save_every_s: 60
   state_file: health_state.json     # inside data_dir: filter/PMS hours and the RPM baseline
 
+# --- ai/llm_fan.py: sensors -> Gemini -> fan advice (decision.py uses it while fresh) ---
+llm_fan:
+  period_s: 30
+  gemini_model: gemini-3.5-flash-lite
+
 # --- brain/decision.py (spec section 4) ---
 decision:
+  llm_fan: true                     # follow ai/llm_fan.py's advice while younger than llm_fan_valid_s
+  llm_fan_valid_s: 90
+  llm_fan_max_below: 20             # LLM may go at most 20 points under fan_table (never starves a dusty room)
   pm_alert: 35                      # µg/m³; default until the dashboard sets config.pm_alert
   humidity_k: 0.5                   # pm25_corrected = pm25 / (1 + k * max(0, rh - 60) / 40); calibrate later
   fan_table:                        # [pm25_corrected upper bound, fan %]
@@ -85,7 +93,8 @@ decision:
 
 # --- vision/vision.py ---
 vision:
-  device: /dev/video0
+  device: /dev/v4l/by-id/usb-Jieli_Technology_USB_Composite_Device-video-index0   # stable name (video0/1 changes)
+  codec: mjpeg
   width: 640
   height: 480
   fps: 10
@@ -113,6 +122,8 @@ cause:
   outdoor_pm_url: ""                # JSON API for outdoor PM2.5 (empty = not used)
   outdoor_pm_key: pm25              # dotted path to the number in that JSON, e.g. data.iaqi.pm25.v
   cloud_min_confidence: 0.8
+  cloud_llm: gemini                 # photos to: gemini (GEMINI_API_KEY) or claude (AI_API_KEY)
+  gemini_model: gemini-3.5-flash-lite
   cloud_min_interval_s: 600
   cloud_timeout_s: 30               # the model thinks before answering; 10 s was too short
   snapshot_max_age_s: 900

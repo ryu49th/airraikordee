@@ -300,3 +300,42 @@ def test_dashboard_buttons():
     nobody(b)
     b.on_ui_cmd(TOPIC_GW_UI_CMD, {"cmd": "aim_person"})
     assert len(cmds(mqtt, "aim")) == 1
+
+
+def test_llm_fan_advice_drives_the_fan_while_fresh():
+    from common.protocol import TOPIC_GW_AI_FAN
+    b, mqtt, clock = make({"fan_table": TABLE})
+    node1(b, pm25=10)                                   # table: 25 %
+    b.on_ai_fan(TOPIC_GW_AI_FAN, {"fan_pct": 35, "reason": "person in room"})
+    state = b.step()
+    assert state["fan_pct"] == 35 and state["fan_source"] == "llm" and cmds(mqtt, "fan")[-1]["pct"] == 35
+
+    clock.t += 91                                       # advice went stale -> back to the table
+    node1(b, pm25=10)
+    state = b.step()
+    assert state["fan_pct"] == 25 and state["fan_source"] == "rules"
+
+
+def test_llm_cannot_starve_a_dusty_room_and_night_cap_wins():
+    from common.protocol import TOPIC_GW_AI_FAN
+    b, mqtt, clock = make({"fan_table": TABLE})
+    node1(b, pm25=80)                                   # table: 100 %
+    b.on_ai_fan(TOPIC_GW_AI_FAN, {"fan_pct": 20, "reason": "quiet please"})
+    assert b.step()["fan_pct"] == 80                    # at most 20 points under the table
+
+    clock.minute = 23 * 60                              # night: cap 35 % still applies
+    b.on_ai_fan(TOPIC_GW_AI_FAN, {"fan_pct": 90, "reason": "dusty"})
+    node1(b, pm25=80)
+    assert b.step()["fan_pct"] == 35
+
+
+def test_llm_advice_works_without_pm_and_manual_mode_wins():
+    from common.protocol import TOPIC_GW_AI_FAN
+    b, mqtt, clock = make({"fan_table": TABLE})
+    node1(b, pm25=None)                                 # PMS5003 not reporting
+    b.on_ai_fan(TOPIC_GW_AI_FAN, {"fan_pct": 45, "reason": "PM unknown"})
+    assert b.step()["fan_pct"] == 45
+
+    b.on_config(TOPIC_GW_CONFIG, {"fan_mode": "manual", "manual_fan_pct": 70})
+    state = b.step()
+    assert state["fan_pct"] == 70 and state["fan_source"] == "manual"
