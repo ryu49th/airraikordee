@@ -297,9 +297,11 @@ test("claim callable refuses expiry and cap, and scheduled expiry preserves rede
   assert.equal((await db.list()).accounts.find((item) => item.uid === "a").links[0].claimedAt, NOW);
 });
 
+const HOUSE_NAMES = { name: "คอนโด", room: "ห้องนอน" };
+
 function linked() {
   return fixture({
-    devices: { [DEVICE]: { owner_uid: "a", members: { a: true }, telemetry: { ts: NOW } } },
+    devices: { [DEVICE]: { owner_uid: "a", members: { a: true }, telemetry: { ts: NOW }, meta: HOUSE_NAMES } },
     users: { a: { devices: { [DEVICE]: { code: "ABCD-EFGH" } }, selected_device: DEVICE }, b: { devices: { [DEVICE]: true } } },
   });
 }
@@ -326,6 +328,7 @@ test("transfer verifies the successor and atomically removes both links and audi
 test("the last link needs the exact release phrase and preserves telemetry", async () => {
   const db = linked();
   await db.operation({ action: "unlink", deviceId: DEVICE, uid: "b", confirmation: DEVICE, acknowledged: true });
+  assert.deepEqual(db.read().devices[DEVICE].meta, HOUSE_NAMES);
   const input = { action: "unlink", deviceId: DEVICE, uid: "a", acknowledged: true };
   await assert.rejects(db.operation({ ...input, confirmation: "Release Device" }), { code: "failed-precondition" });
   assert.equal(db.read().devices[DEVICE].owner_uid, "a");
