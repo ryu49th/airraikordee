@@ -275,8 +275,8 @@ class Vision(object):
 
     def start_survey(self, reason):
         """Run a survey in the background. Returns False if one is running or it is night."""
-        if self._mode == "night":
-            log.info("survey (%s) skipped: night mode", reason)
+        if self._mode in ("night", "off"):
+            log.info("survey (%s) skipped: %s mode", reason, self._mode)
             return False
         if self.surveying.is_set():
             return False

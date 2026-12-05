@@ -494,3 +494,21 @@ def test_follow_person_off_keeps_the_head_still_but_the_button_still_aims():
     assert b.step()["mode"] == "aim_person" and cmds(mqtt, "aim") == []
     b.on_ui_cmd(TOPIC_GW_UI_CMD, {"cmd": "aim_person"})
     assert len(cmds(mqtt, "aim")) == 1
+
+
+def test_remote_power_off_stops_commands_and_power_on_resends_the_fan():
+    from common.protocol import TOPIC_NODE1_EVENT
+    b, mqtt, clock = make({"fan_table": TABLE})
+    node1(b, pm25=80)
+    assert b.step()["fan_pct"] == 100
+    sent, aims = len(cmds(mqtt, "fan")), len(cmds(mqtt, "aim"))
+    clock.t += 1
+    node1(b, pm25=80, power=False)                     # "*" on the remote
+    person(b, pan_err=30.0)
+    state = b.step()
+    assert state["mode"] == "off" and state["fan_pct"] == 0 and len(cmds(mqtt, "fan")) == sent
+    assert len(cmds(mqtt, "aim")) == aims
+    b.on_event(TOPIC_NODE1_EVENT, {"type": "power_on"})
+    clock.t += 1
+    node1(b, pm25=80, power=True)
+    assert b.step()["fan_pct"] == 100 and len(cmds(mqtt, "fan")) == sent + 1   # sent again at once

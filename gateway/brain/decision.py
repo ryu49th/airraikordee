@@ -225,6 +225,12 @@ class Brain(object):
     def on_event(self, topic, msg):
         if msg.get("type") == "wake":
             self._listen_until = self.clock() + float(self.c["listen_quiet_s"])
+        if msg.get("type") == "power_on":
+            self._fan_sent = (None, 0.0)            # send the fan speed again at once (Node 1 dropped it while off)
+            self._idle_centred = False
+            log.info("switched on with the remote")
+        elif msg.get("type") == "power_off":
+            log.info("switched off with the remote")
         if msg.get("type") == "stop_pressed":
             log.info("stop button pressed")
 
@@ -349,12 +355,16 @@ class Brain(object):
                           minutes_of_day(self._setting("night_end")))
         surveying = bool(vision and vision.get("surveying"))
         recent_person = camera_seen is not None and now - camera_seen < self.c["idle_after_s"]
-        mode = "night" if night else "survey" if surveying else "aim_person" if recent_person else "idle"
+        powered_off = bool(node1) and node1.get("power") is False      # "*" on the IR remote switched it off
+        mode = ("off" if powered_off else "night" if night else "survey" if surveying
+                else "aim_person" if recent_person else "idle")
         if mode != self.mode:
             log.info("mode %s -> %s", self.mode, mode)
             self.mode = mode
 
-        if not button:
+        if powered_off:
+            self.fan_pct, self.fan_source, self.fan_reason = 0, "off", "switched off with the remote"
+        elif not button:
             self._decide_fan(now, night)
             self._decide_aim(now, mode, vision, node1)
         self._decide_charge(now, node1, node2, seen)

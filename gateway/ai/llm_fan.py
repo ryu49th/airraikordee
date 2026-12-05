@@ -197,7 +197,7 @@ class LlmFan(object):
         """Ask (if something changed) or republish the last advice. Returns the published message or None.
         Never raises."""
         node1 = self._get("node1", float(self.c["stale_s"]))
-        if node1 is None or node1.get("button"):
+        if node1 is None or node1.get("button") or node1.get("power") is False:
             self.stats["skipped"] += 1
             return None
         inputs = build_inputs(node1, self._get("env", 300), self._get("state", 30), self._get("vision", 60),
