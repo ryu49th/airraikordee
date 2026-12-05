@@ -7,6 +7,7 @@ import {
 import { deviceCallableError, type DeviceCallables } from "./deviceCallables";
 import { FAN_TARGET_PCT } from "./fan";
 import { readHouseMembers } from "./members";
+import { outdoorPm25 } from "./outdoorPm25";
 import { causeLabel, normalizeClaimCode, pmShown, alertList, feedbackRecord, uiCmdRecord } from "./logic.js";
 
 type J = Record<string, any> | null;
@@ -85,7 +86,7 @@ export class FirebaseBackend implements Backend {
     const n1 = d.telemetry?.node1?.latest ?? null, n2 = d.telemetry?.node2?.latest ?? null;
     const env = d.env?.latest ?? null, cfg: J = d.config ?? null, health: J = d.health ?? null;
     const last = num(n1?.ts) ?? 0;
-    const reading: Reading = { ts: last, pm25: pmShown(n1), outdoorPm25: null, tempC: num(env?.temp_c), rh: num(env?.rh) };
+    const reading: Reading = { ts: last, pm25: pmShown(n1), outdoorPm25: outdoorPm25.get(), tempC: num(env?.temp_c), rh: num(env?.rh) };
     const now = Math.floor(Date.now() / 1000) + 0;
     const online = health?.node1_online !== false && now - last < 90;
     const ratio = num(health?.fan_rpm_ratio);
@@ -127,6 +128,12 @@ export class FirebaseBackend implements Backend {
       ["activity", () => query(ref(this.db, `devices/${id}/activity`), orderByKey(), limitToLast(30))],
     ];
     let ready = 0, failed = false;
+    let house: House | undefined;
+    const stopOutdoor = outdoorPm25.subscribe((value) => {
+      if (!house || failed || house.reading.outdoorPm25 === value) return;
+      house = { ...house, reading: { ...house.reading, outdoorPm25: value } };
+      cb(house);
+    });
     const seen = new Set<string>();
     const put = (path: string, v: unknown) => {
       let n = tree; const ks = path.split("/");
@@ -135,12 +142,18 @@ export class FirebaseBackend implements Backend {
     };
     const subs = branches.map(([path, mk]) => onValue(mk() as any, (s) => {
       put(path, s.val()); if (!seen.has(path)) { seen.add(path); ready++; }
-      if (ready === branches.length && !failed) cb(this.assemble(id, structuredClone(tree)));
+      if (ready === branches.length && !failed) {
+        house = this.assemble(id, structuredClone(tree));
+        cb(house);
+      }
     }, () => {
       // permission denied = no longer a member (or the unit was removed): tell the app once
       if (!failed) { failed = true; onError?.(new BackendError("denied", "ไม่ได้อยู่ในบ้านนี้แล้ว")); }
     }));
-    return () => subs.forEach((u) => u());
+    return () => {
+      stopOutdoor();
+      subs.forEach((u) => u());
+    };
   }
 
   async history(id: string, range: Range): Promise<HistoryPoint[]> {

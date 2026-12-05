@@ -9,6 +9,7 @@ End-user app for normal home users: one air-quality status and the fan on the fi
 
 ## Production and demo builds
 - `npm run build` is the real app: Firebase on the current database rules (one person per unit; members, invites, room names and activity are hidden), email or LINE sign-in. It reads `/config.js` (public values, written at deploy time, not committed).
+- The real app reads indoor measurements from Firebase and requests an outdoor PM2.5 estimate directly from the [Open-Meteo Air Quality API](https://open-meteo.com/) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). The request uses a fixed central Bangkok point (13.75, 100.50) and requires no API key or user location. The app tries at most once every 30 minutes and hides the estimate three hours after the last successful reading if it cannot refresh it.
 - `VITE_DEV_MODE=true npm run build` is the demo with pretend data; none of it is in the real build.
 - Adapter check on the deployed rules: see the header of `src/lib/rules.emulator.test.ts`.
 
@@ -30,7 +31,7 @@ End-user app for normal home users: one air-quality status and the fan on the fi
 - `src/AppRoot.tsx` is what a LIFF page opens; `src/line/LineChat.tsx` is the pretend LINE (rich menu, Flex alert, chat answers, LIFF sheet).
 
 ## Multi-person houses: protocol additions (not in protocol.md yet)
-A house is a device. Missing numbers stay null in the app (never 0 or invented): the adapter shows "–" or hides the row. New paths: `devices/(id)/members/(uid)`, `invites/(code)`, `devices/(id)/activity/(push)` `{ts, uid, name, text}`, plus `meta` (house and room name). Database rules must allow: a member reads the unit and writes `config`; an owner creates invites and removes members; a joiner reads one invite code and links the unit under `users/(uid)/devices`. This needs a rules change and emulator tests (`dashboard/rules-test`) before any real use, and Lee's agreement. Also open: `night_enabled`, `night_fan_max_pct` (listed in protocol.md, ignored by `decision.py`), filter life (the adapter assumes 2,000 h), outdoor PM2.5 (the app shows it in the mock only).
+A house is a device. Missing numbers stay null in the app (never 0 or invented): the adapter shows "–" or hides the row. New paths: `devices/(id)/members/(uid)`, `invites/(code)`, `devices/(id)/activity/(push)` `{ts, uid, name, text}`, plus `meta` (house and room name). Database rules must allow: a member reads the unit and writes `config`; an owner creates invites and removes members; a joiner reads one invite code and links the unit under `users/(uid)/devices`. This needs a rules change and emulator tests (`dashboard/rules-test`) before any real use, and Lee's agreement. Also open: `night_enabled`, `night_fan_max_pct` (listed in protocol.md, ignored by `decision.py`), and filter life (the adapter assumes 2,000 h).
 
 ## Database rules the real adapter needs before any use (blocker, not written yet)
 Client checks (owner-only invite/remove/transfer, last owner cannot leave) exist in the adapter but are NOT security: the rules must enforce all of these, with emulator tests for each (`dashboard/rules-test`), and Lee must agree because `protocol.md` is the team's contract:

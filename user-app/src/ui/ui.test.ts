@@ -23,6 +23,11 @@ describe("hintFor", () => {
     expect(hintFor(bandStyle(5), 5, 5)).toBe("");
     expect(hintFor(bandStyle(100), 100, null)).not.toBe("");
   });
+  it("compares the Bangkok estimate with the indoor reading without advising on windows", () => {
+    expect(hintFor(good, 10, 40, true)).toBe("ค่าประมาณฝุ่นในกรุงเทพฯ สูงกว่าค่าในห้อง");
+    expect(hintFor(good, 10, 5, true)).toBe("ค่าประมาณฝุ่นในกรุงเทพฯ ต่ำกว่าค่าในห้อง");
+    expect(hintFor(good, 10, null, true)).toBe("");
+  });
 });
 describe("labelFor", () => {
   const P = (id: string, name: string) => ({ id, name, color: 0 });

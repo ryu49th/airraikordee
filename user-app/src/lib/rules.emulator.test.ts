@@ -1,11 +1,13 @@
 // Runs the real adapter against a database emulator that has the deployed rules loaded.
 // RTDB_EMULATOR=127.0.0.1:19000 RULES_FILE=../dashboard/database.rules.json npx vitest run src/lib/rules.emulator.test.ts
 import { readFileSync } from "node:fs";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { deleteApp, initializeApp } from "firebase/app";
 import { connectDatabaseEmulator, getDatabase, goOffline, ref, set } from "firebase/database";
 import { activeDeviceOf } from "./activeDevice";
 import { FirebaseBackend } from "./firebaseBackend";
+
+vi.mock("./outdoorPm25", () => ({ outdoorPm25: { get: () => null, subscribe: () => () => {} } }));
 
 const host = process.env.RTDB_EMULATOR;
 const D = "airraikordee-01";

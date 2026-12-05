@@ -96,6 +96,30 @@ it("unlocks fan controls when a write of the current mode finishes", async () =>
   await act(async () => {});
 });
 
+it("hides missing outdoor values and credits the Bangkok estimate in both layouts", () => {
+  const { demo, firebase, house } = fixture();
+  const render = (be: typeof firebase | typeof demo, outdoorPm25: number | null) => act(() => root.render(h(Home, {
+    be, house: { ...house, reading: { ...house.reading, outdoorPm25 } }, paused: true, panel: null, onDetails: vi.fn(), onMembers: vi.fn(),
+  })));
+
+  render(firebase, null);
+  expect(host.querySelectorAll(".live-metrics > div")).toHaveLength(2);
+  expect(host.textContent).not.toContain("ฝุ่นข้างนอก");
+
+  render(firebase, 46.3);
+  for (const selector of [".live-mobile-metrics", ".live-outdoor-metric"]) {
+    const metric = host.querySelector(selector);
+    expect(metric?.textContent).toContain("ฝุ่นข้างนอก: ค่าประมาณ กรุงเทพฯ จาก Open-Meteo");
+    expect(metric?.textContent).toContain("46 µg/m³");
+    expect(metric?.querySelector("a")?.getAttribute("href")).toBe("https://open-meteo.com/");
+  }
+
+  render(demo, 38);
+  expect(host.querySelector(".live-mobile-metrics")?.textContent).toContain("ฝุ่นข้างนอก 38 · ");
+  expect(host.querySelector(".live-outdoor-metric dt")?.textContent).toBe("ฝุ่นข้างนอก");
+  expect(host.textContent).not.toContain("Open-Meteo");
+});
+
 it.each([["quiet", 20], ["strong", 100]] as const)("waits for newer telemetry reporting the exact %s speed", async (mode, target) => {
   const { firebase, house } = fixture();
   const sentTs = house.device.lastSeenTs;

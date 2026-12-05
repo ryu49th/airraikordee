@@ -36,8 +36,10 @@ export function Home({ be, house, paused, panel, onDetails, onMembers }: {
   const ppl = house.members.map((m) => house.people[m.personId]).filter(Boolean);
   const ringSize = Math.round(Math.min(236, Math.max(150, (typeof innerHeight === "number" ? innerHeight : 800) * 0.3)));
   const { outdoorPm25, tempC, rh } = house.reading;
+  const outdoorLabel = be.mock ? "ฝุ่นข้างนอก" : <>
+    ฝุ่นข้างนอก: ค่าประมาณ กรุงเทพฯ จาก <a href="https://open-meteo.com/" target="_blank" rel="noreferrer" className="underline">Open-Meteo</a>
+  </>;
   const metrics = [
-    { label: "ฝุ่นข้างนอก", value: outdoorPm25, unit: "µg/m³" },
     { label: "อุณหภูมิ", value: tempC, unit: "°C" },
     { label: "ความชื้น", value: rh, unit: "%" },
   ];
@@ -80,7 +82,7 @@ export function Home({ be, house, paused, panel, onDetails, onMembers }: {
   const showAct = last && last.personId !== me.id && now - last.ts < 12;
   const who = last ? house.people[last.personId] : undefined;
 
-  const hint = online ? hintFor(band, house.reading.pm25, house.reading.outdoorPm25) : "ตรวจปลั๊กและ Wi-Fi ของเครื่อง";
+  const hint = online ? hintFor(band, house.reading.pm25, outdoorPm25, !be.mock) : "ตรวจปลั๊กและ Wi-Fi ของเครื่อง";
   return (
     <section className="live-home relative flex h-full flex-col overflow-hidden" style={{ background: online ? band.bg : OFFLINE_BG, transition: "background 1s" }} aria-label="หน้าหลัก">
       <Airflow speed={online ? d.fanPct ?? 0 : 0} color={band.color} paused={paused} />
@@ -103,14 +105,23 @@ export function Home({ be, house, paused, panel, onDetails, onMembers }: {
         </div>
       )}
 
-      <div className="live-reading relative min-h-0 flex-1 overflow-hidden pt-7">
+      <div className={`live-reading relative min-h-0 flex-1 pt-7 ${!be.mock && outdoorPm25 != null ? "overflow-y-auto" : "overflow-hidden"}`}>
         <Ring value={house.reading.pm25} color={band.color} dim={!online} size={ringSize} />
         <h2 className="mt-3 text-center text-[24px] font-semibold">{online ? band.word : "ไม่มีสัญญาณ"}</h2>
         {hint && <p className="mx-8 mt-1 text-center text-[16px] text-ink-dim">{hint}</p>}
-        <p className="live-mobile-metrics mt-2 text-center text-[13px] text-ink-dim">{house.reading.outdoorPm25 != null ? `ฝุ่นข้างนอก ${Math.round(house.reading.outdoorPm25)} · ` : ""}{house.reading.tempC != null ? house.reading.tempC.toFixed(0) : "–"}° · ชื้น {house.reading.rh == null ? "–" : Math.round(house.reading.rh)}%</p>
+        <div className="live-mobile-metrics mt-2 px-4 text-center text-[13px] text-ink-dim">
+          <p>{be.mock && outdoorPm25 != null ? `ฝุ่นข้างนอก ${Math.round(outdoorPm25)} · ` : ""}{tempC != null ? tempC.toFixed(0) : "–"}° · ชื้น {rh == null ? "–" : Math.round(rh)}%</p>
+          {!be.mock && outdoorPm25 != null && <p className="mt-1">{outdoorLabel} <span className="whitespace-nowrap tabular-nums">{Math.round(outdoorPm25)} µg/m³</span></p>}
+        </div>
       </div>
 
       <dl className="live-metrics relative mx-5 hidden gap-2">
+        {outdoorPm25 != null && (
+          <div className="live-outdoor-metric min-w-0 rounded-xl border border-glass-line bg-black/15 px-3 py-2">
+            <dt className="text-[13px] text-ink-dim">{outdoorLabel}</dt>
+            <dd className="text-[20px] font-semibold tabular-nums">{Math.round(outdoorPm25)} <span className="text-[12px] font-normal text-ink-dim">µg/m³</span></dd>
+          </div>
+        )}
         {metrics.map(({ label, value, unit }) => (
           <div key={label} className="min-w-0 rounded-xl border border-glass-line bg-black/15 px-3 py-2">
             <dt className="text-[13px] text-ink-dim">{label}</dt>

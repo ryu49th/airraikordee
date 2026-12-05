@@ -10,9 +10,13 @@ const S: Record<string, Omit<BandStyle, "key" | "label">> = {
 };
 const UNKNOWN: BandStyle = { key: "unknown", n: 1, label: "ไม่มีข้อมูล", word: "ยังไม่มีข้อมูล", hint: "รอสัญญาณจากเครื่อง", color: "#9aa8b5", bg: "linear-gradient(170deg,#2a3440,#1a222b 60%,#12171d)" };
 
-export function hintFor(b: BandStyle, indoor: number | null, outdoor: number | null): string {
-  const known = indoor != null && outdoor != null;
-  if (b.n <= 2) return known && outdoor! > indoor! + 5 ? "ปิดหน้าต่างไว้ ข้างนอกฝุ่นมากกว่า" : known && outdoor! < indoor! ? "เปิดหน้าต่างได้ ข้างนอกฝุ่นน้อยกว่า" : "";
+export function hintFor(b: BandStyle, indoor: number | null, outdoor: number | null, outdoorIsEstimate = false): string {
+  if (b.n <= 2) {
+    if (indoor == null || outdoor == null) return "";
+    if (outdoor > indoor + 5) return outdoorIsEstimate ? "ค่าประมาณฝุ่นในกรุงเทพฯ สูงกว่าค่าในห้อง" : "ปิดหน้าต่างไว้ ข้างนอกฝุ่นมากกว่า";
+    if (outdoor < indoor) return outdoorIsEstimate ? "ค่าประมาณฝุ่นในกรุงเทพฯ ต่ำกว่าค่าในห้อง" : "เปิดหน้าต่างได้ ข้างนอกฝุ่นน้อยกว่า";
+    return "";
+  }
   if (b.n === 3) return "คนแพ้ง่ายอยู่ในห้องที่เปิดเครื่องไว้";
   return b.hint;
 }

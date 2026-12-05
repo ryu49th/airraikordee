@@ -147,7 +147,8 @@ body { background: #0b1118; color: var(--color-ink); font-family: var(--font-san
 
   .dashboard .pm-ring { width: min(80%, clamp(8.5rem, 27vh, 17rem)); }
   .dashboard .live-mobile-metrics, .dashboard .live-chevron-up { display: none; }
-  .dashboard .live-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .dashboard .live-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dashboard .live-metrics:has(.live-outdoor-metric) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .dashboard .live-metrics dd span { display: block; }
   .dashboard .live-offline, .dashboard .live-activity { margin-block: 0; }
   .dashboard .live-details {
