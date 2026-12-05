@@ -149,6 +149,7 @@ tr.selected .unit-icon { color: var(--green); background: #1b3c38; border-color:
   .rail nav button svg { width: 15px; }
   .brand { padding: 0; gap: 7px; }
   .brand-mark { width: 33px; height: 33px; }
+  .rail .brand > div { display: none; }
   .brand strong { font-size: 13px; }
   .brand small { font-size: 10px; }
   .content { padding: 17px 12px 22px; }
@@ -197,14 +198,14 @@ tr.selected .unit-icon { color: var(--green); background: #1b3c38; border-color:
 .danger:hover:enabled { background: #573537; }
 
 .gate { min-height: 100svh; padding: 24px; display: grid; place-items: center; }
-.gate-panel { width: min(100%, 400px); padding: 26px; display: grid; gap: 14px; }
+.gate-panel { width: min(100%, 460px); padding: 26px; display: grid; gap: 14px; }
 .gate-panel h1 { font-size: 27px; }
 .gate-panel .brand { padding: 0; }
 .gate-form { display: grid; gap: 12px; }
 .gate-form input, .operation input:not([type=checkbox]), .operation select {
   display: block;
   width: 100%;
-  min-height: 39px;
+  min-height: 44px;
   margin-top: 4px;
   border: 1px solid var(--control);
   border-radius: 6px;
@@ -236,3 +237,12 @@ tr.selected .unit-icon { color: var(--green); background: #1b3c38; border-color:
   .sticker { margin: 0; border-radius: 0; print-color-adjust: exact; }
   .operation::backdrop { display: none; }
 }
+
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chips button { min-height: 44px; min-width: 72px; }
+.chips button[aria-pressed=true] { border-color: var(--green); color: var(--green); background: #193331; }
+.audit ul { list-style: none; margin: 0; padding: 0 15px; }
+.audit .entry { min-height: 56px; }
+.audit .entry small { display: block; }
+@media (min-width: 900px) { .gate-panel { width: min(100%, 560px); padding: 36px; } }
+.gate-form button { min-height: 44px; }

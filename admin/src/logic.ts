@@ -79,3 +79,26 @@ export function download(name: string, data: Blob) {
   link.click()
   window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
+
+export const teamNames = ['Farn', 'Cho', 'Lee', 'Ryu']
+export const sessionMs = 12 * 3_600_000
+export const lockAfter = 5
+export const lockMs = 60_000
+
+export function cleanName(value: string) {
+  const name = value.normalize('NFC').replace(/\s+/g, ' ').trim()
+  return name && [...name].length <= 40 && !/\p{C}/u.test(name) ? name : null
+}
+
+// After a run of failed sign-ins the form waits; returns the ms still to wait, 0 when it may be tried.
+export function lockedFor(failures: number[], now: number) {
+  const recent = failures.filter((at) => now - at < lockMs)
+  return recent.length >= lockAfter ? Math.max(0, recent[recent.length - lockAfter] + lockMs - now) : 0
+}
+
+export const auditActions: Record<string, string> = {
+  provision: 'ออกเครื่องใหม่', createClaim: 'สร้างรหัสผูกเครื่อง', revokeClaim: 'ยกเลิกรหัส', expireClaim: 'รหัสหมดอายุ',
+  cap: 'ตั้งจำนวนผู้ใช้', unlink: 'ปลดบัญชี', unlinkAll: 'ปลดทุกบัญชี', account: 'ระงับ/เปิดใช้บัญชี', deviceAuth: 'ระงับ/เปิดใช้เครื่อง',
+  resetUserLimit: 'รีเซ็ตโควตาผู้ใช้', resetBudget: 'รีเซ็ตตัวนับ', setBudget: 'ตั้งเพดาน',
+  deviceReset: 'ออกรหัสผ่านเครื่องใหม่',
+}

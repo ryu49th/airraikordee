@@ -47,9 +47,13 @@ if (op === 'database:set') {
 } else process.exitCode = 1;
 `, { mode: 0o700 })
   await writeFile(join(directory, 'gcloud'), `#!/bin/sh\nprintf '${TOKEN}\\n'\n`, { mode: 0o700 })
+  const letters = 'abcdefghijklmnopqrstuvwxyz'
+  const words = []
+  for (let i = 0; i < 5000; i++) words.push('w' + [i, Math.floor(i / 26), Math.floor(i / 676), Math.floor(i / 17576)].map((n) => letters[n % 26]).join(''))
+  await writeFile(join(directory, 'words'), words.join('\n'))
   const run = (args, input) => new Promise((done) => {
     const child = spawn('script', ['-qec', [script, ...args].join(' '), '/dev/null'], {
-      env: { ...process.env, TMPDIR: directory, TEAM_ADMIN_GCLOUD: join(directory, 'gcloud'),
+      env: { ...process.env, TMPDIR: directory, TEAM_ADMIN_GCLOUD: join(directory, 'gcloud'), TEAM_ADMIN_WORDS: join(directory, 'words'),
         TEAM_ADMIN_API_BASE: 'http://127.0.0.1:' + server.address().port, PATH: directory + ':' + process.env.PATH },
     })
     let output = ''

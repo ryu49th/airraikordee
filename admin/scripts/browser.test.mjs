@@ -43,6 +43,23 @@ test('keyboard opens and closes the mobile detail and preserves usable search', 
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 384)
 })
 
+test('the shared session asks who is using it once and the audit page lists names', async (t) => {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
+  t.after(() => page.close())
+  await page.goto(url + '?demo=1&who=1')
+  await page.getByRole('heading', { name: 'ใครกำลังใช้' }).waitFor()
+  const start = page.getByRole('button', { name: 'เริ่มใช้งาน' })
+  assert.equal(await start.isDisabled(), true)
+  await page.getByRole('button', { name: 'Lee' }).click()
+  await start.click()
+  await page.getByRole('heading', { name: 'เครื่องทั้งหมด', level: 1 }).waitFor()
+  await page.getByRole('navigation').getByRole('button', { name: /ประวัติ/ }).click()
+  await page.getByText('สร้างรหัสผูกเครื่อง').waitFor()
+  assert.match(await page.getByRole('region', { name: 'ประวัติการใช้งาน' }).innerText(), /Cho/)
+  await page.reload()
+  await page.getByRole('heading', { name: 'เครื่องทั้งหมด', level: 1 }).waitFor()
+})
+
 test('provision shows and downloads transient Jetson data and a printable QR', async (t) => {
   const page = await demo(t)
   await page.getByRole('button', { name: 'ออกเครื่องใหม่' }).click()

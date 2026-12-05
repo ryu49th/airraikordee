@@ -1,16 +1,16 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
-  Activity, ArrowRight, Boxes, Check, ChevronRight, CircleOff, Download, Fan, Gauge, KeyRound, LockKeyhole,
+  Activity, ArrowRight, ClipboardList, Boxes, Check, ChevronRight, CircleOff, Download, Fan, Gauge, KeyRound, LockKeyhole,
   LogOut, Plus, QrCode, Radio, RefreshCw, Search, Settings2, Shield, Unlink, Users, X,
 } from 'lucide-react'
-import { age, budgetNames, date, claimCsv, claimStatus, download, filterAccounts, filterDevices, limitNames, status, statusLabels, type Filter } from './logic'
+import { age, auditActions, budgetNames, date, claimCsv, claimStatus, download, filterAccounts, filterDevices, limitNames, status, statusLabels, type Filter } from './logic'
 import { OperationDialog, type Operation } from './Operations'
 import type { Account, BudgetName, Claim, Device, Mutation, MutationResult, Snapshot, UserLimit } from './types'
 
-type Page = 'devices' | 'accounts' | 'quota'
+type Page = 'devices' | 'accounts' | 'quota' | 'audit'
 type DetailTab = 'members' | 'claims' | 'settings'
-const headings = { devices: 'เครื่องทั้งหมด', accounts: 'บัญชีผู้ใช้', quota: 'โควตาของระบบ' }
-const summaries = { devices: 'ติดตามสถานะ จัดการรหัสและผู้ใช้ของแต่ละเครื่อง', accounts: 'ค้นหาบัญชีและดูเครื่องที่ผูกไว้', quota: 'ตัวนับและเพดานที่ระบบนี้ตั้งเอง' }
+const headings = { devices: 'เครื่องทั้งหมด', accounts: 'บัญชีผู้ใช้', quota: 'โควตาของระบบ', audit: 'ประวัติการใช้งาน' }
+const summaries = { devices: 'ติดตามสถานะ จัดการรหัสและผู้ใช้ของแต่ละเครื่อง', accounts: 'ค้นหาบัญชีและดูเครื่องที่ผูกไว้', quota: 'ตัวนับและเพดานที่ระบบนี้ตั้งเอง', audit: 'ใคร ทำอะไร เมื่อไร (รายการล่าสุด)' }
 const providerNames: Record<string, string> = { password: 'อีเมลและรหัสผ่าน', 'google.com': 'Google' }
 const filters: { id: Filter; label: string; icon: typeof Boxes }[] = [
   { id: 'all', label: 'เครื่องทั้งหมด', icon: Boxes },
@@ -92,6 +92,7 @@ export function App({ snapshot, demo, offline, warning, scope, refresh, logout, 
           <button type="button" aria-current={page === 'devices' ? 'page' : undefined} onClick={() => navigate('devices')}><Boxes size={18} /> เครื่อง <ChevronRight size={15} /></button>
           <button type="button" aria-current={page === 'accounts' ? 'page' : undefined} onClick={() => navigate('accounts')}><Users size={18} /> ผู้ใช้ <ChevronRight size={15} /></button>
           <button type="button" aria-current={page === 'quota' ? 'page' : undefined} onClick={() => navigate('quota')}><Gauge size={18} /> โควตา <ChevronRight size={15} /></button>
+          <button type="button" aria-current={page === 'audit' ? 'page' : undefined} onClick={() => navigate('audit')}><ClipboardList size={18} /> ประวัติ <ChevronRight size={15} /></button>
         </nav>
       </aside>
 
@@ -116,7 +117,8 @@ export function App({ snapshot, demo, offline, warning, scope, refresh, logout, 
             </button>)}
           </section>}
           {page === 'quota' && <Quota budgets={snapshot.budgets} open={setOperation} offline={offline} />}
-          {page !== 'quota' && <div className="workspace">
+          {page === 'audit' && <AuditList entries={snapshot.audit} />}
+          {page !== 'quota' && page !== 'audit' && <div className="workspace">
             <section className="inventory surface" aria-label={page === 'devices' ? 'รายการเครื่อง' : 'รายการผู้ใช้'}>
               <div className="inventory-head">
                 <div><h2>{page === 'devices' ? 'รายการเครื่อง' : 'รายการผู้ใช้'}</h2><small>{page === 'devices' ? devices.length + ' เครื่อง' : accounts.length + ' บัญชี'}</small></div>
@@ -176,6 +178,18 @@ export function App({ snapshot, demo, offline, warning, scope, refresh, logout, 
       {operation && <OperationDialog operation={operation} scope={scope} offline={offline} close={() => setOperation(null)} mutate={mutate} completed={completed} />}
     </div>
   )
+}
+
+function AuditList({ entries }: { entries: Snapshot['audit'] }) {
+  if (!entries.length) return <div className="empty surface"><ClipboardList size={24} /><p>ยังไม่มีรายการ</p></div>
+  return <section className="surface audit" aria-label="ประวัติการใช้งาน"><ul>{entries.map((entry) => <li key={entry.id} className="entry">
+    <div>
+      <strong>{auditActions[entry.action] ?? entry.action}{entry.status === 'failed' && ' (ไม่สำเร็จ)'}</strong>
+      <small className="mono">{entry.target}</small>
+      <small>{entry.by ? <b>{entry.by}</b> : null}{entry.by ? ' · ' : ''}{entry.who ?? entry.uid}</small>
+    </div>
+    <time className="muted" dateTime={entry.ts ? new Date(entry.ts).toISOString() : undefined}>{date(entry.ts)}</time>
+  </li>)}</ul></section>
 }
 
 export function Status({ device, now }: { device: Device; now: number }) {

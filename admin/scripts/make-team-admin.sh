@@ -118,7 +118,11 @@ def call(path, body):
 
 
 def passphrase():
-    pool = sorted({w for w in open("/usr/share/dict/american-english", encoding="utf-8").read().split()
+    listing = next((n for n in (os.environ.get("TEAM_ADMIN_WORDS"), "/usr/share/dict/american-english", "/usr/share/dict/words")
+                    if n and os.path.isfile(n)), None)
+    if not listing:
+        sys.exit("No word list found (install a dictionary package or set TEAM_ADMIN_WORDS to a file).")
+    pool = sorted({w for w in open(listing, encoding="utf-8").read().split()
                    if re.fullmatch(r"[a-z]{4,8}", w)})
     if len(pool) < 4096:
         sys.exit("The word list is too small.")

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { demoBackend, demoSnapshot } from './demo'
-import { age, claimCsv, claimStatus, filterAccounts, filterDevices, onlineWindow, registrationUrl, status } from './logic'
+import { cleanName, lockedFor, age, claimCsv, claimStatus, filterAccounts, filterDevices, onlineWindow, registrationUrl, status } from './logic'
 import type { Claim, Device } from './types'
 
 const now = Date.UTC(2026, 11, 5)
@@ -90,5 +90,20 @@ describe('registration', () => {
     expect(state.claims.some((item) => item.code === response.code)).toBe(false)
     expect(state.devices[0]).toMatchObject({ cap: 12, ownerUid: 'demo-01-2', memberUids: ['demo-01-2', 'demo-01-3'] })
     expect(state.accounts[0]).toMatchObject({ disabled: true, links: [] })
+  })
+})
+
+describe('team sign-in', () => {
+  it('accepts a short plain name and refuses empty or control text', () => {
+    expect(cleanName('  Cho  ')).toBe('Cho')
+    expect(cleanName('   ')).toBeNull()
+    expect(cleanName('a\u0000b')).toBeNull()
+    expect(cleanName('x'.repeat(41))).toBeNull()
+  })
+  it('locks the form for a minute after five failures and then frees it', () => {
+    const at = 1_000_000
+    expect(lockedFor([at, at, at, at], at + 1)).toBe(0)
+    expect(lockedFor([at, at, at, at, at], at + 10_000)).toBe(50_000)
+    expect(lockedFor([at, at, at, at, at], at + 60_000)).toBe(0)
   })
 })

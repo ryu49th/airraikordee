@@ -9,7 +9,7 @@ import { createRoot } from 'react-dom/client'
 import { App } from './App'
 import { connect, explain } from './backend'
 import { demoBackend } from './demo'
-import { staleAfter } from './logic'
+import { cleanName, lockedFor, lockMs, sessionMs, staleAfter, teamNames } from './logic'
 import type { Mutation, MutationResult, Snapshot } from './types'
 import './styles.css'
 
@@ -27,11 +27,23 @@ function Gate({ title, children }: { title: string; children: ReactNode }) {
 function SignIn({ store }: { store: Connection }) {
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
+  const [failures, setFailures] = useState<number[]>([])
+  const [, tick] = useState(0)
+  const wait = lockedFor(failures, Date.now())
+  useEffect(() => {
+    if (!wait) return
+    const timer = window.setTimeout(() => tick((value) => value + 1), wait + 50)
+    return () => window.clearTimeout(timer)
+  }, [wait])
   async function authenticate(action: () => Promise<unknown>) {
+    if (lockedFor(failures, Date.now())) return
     setPending(true)
     setError('')
     try { await action() }
-    catch (failure) { setError(explain(failure)) }
+    catch (failure) {
+      setFailures((list) => [...list.filter((at) => Date.now() - at < lockMs), Date.now()])
+      setError(explain(failure))
+    }
     finally { setPending(false) }
   }
   function login(event: FormEvent<HTMLFormElement>) {
@@ -43,14 +55,38 @@ function SignIn({ store }: { store: Connection }) {
     <form className="gate-form" onSubmit={login}>
       <label>อีเมล<input type="email" name="email" autoComplete="username" required /></label>
       <label>รหัสผ่าน<input type="password" name="password" autoComplete="current-password" required /></label>
-      {error && <p role="alert" className="error">{error}</p>}
-      <button className="primary" disabled={pending}>{pending ? 'กำลังเข้าสู่ระบบ…' : 'เข้าสู่ระบบ'}</button>
-      <button type="button" className="secondary" disabled={pending} onClick={() => void authenticate(store.loginGoogle)}>เข้าสู่ระบบด้วย Google</button>
+      {wait > 0 && <p role="alert" className="error">ใส่ผิดหลายครั้ง รออีก {Math.ceil(wait / 1000)} วินาที</p>}
+      {error && !wait && <p role="alert" className="error">{error}</p>}
+      <button className="primary" disabled={pending || wait > 0}>{pending ? 'กำลังเข้าสู่ระบบ…' : 'เข้าสู่ระบบ'}</button>
+      <button type="button" className="secondary" disabled={pending || wait > 0} onClick={() => void authenticate(store.loginGoogle)}>เข้าสู่ระบบด้วย Google</button>
     </form>
   </Gate>
 }
 
-function Workspace({ store, scope, demo, logout }: { store: Store; scope: string; demo?: boolean; logout?: () => void }) {
+const whoKey = 'airraikordee-admin-who'
+function Who({ done }: { done: (name: string) => void }) {
+  const [choice, setChoice] = useState('')
+  const [other, setOther] = useState('')
+  const name = cleanName(choice === '' ? other : choice)
+  return <Gate title="ใครกำลังใช้">
+    <p className="muted">ชื่อนี้จะถูกบันทึกไว้กับทุกการกระทำในรอบนี้</p>
+    <form className="gate-form" onSubmit={(event) => { event.preventDefault(); if (name) done(name) }}>
+      <div className="chips" role="group" aria-label="เลือกชื่อ">
+        {teamNames.map((item) => <button type="button" key={item} className="secondary" aria-pressed={choice === item} onClick={() => setChoice(item)}>{item}</button>)}
+      </div>
+      <label>หรือพิมพ์ชื่อ<input value={other} maxLength={40} onChange={(event) => { setOther(event.target.value); setChoice('') }} /></label>
+      <button className="primary" disabled={!name}>เริ่มใช้งาน</button>
+    </form>
+  </Gate>
+}
+
+function Workspace({ store, scope, demo, logout, startedAt }: { store: Store; scope: string; demo?: boolean; logout?: () => void; startedAt?: number }) {
+  const [by, setBy] = useState(() => demo && !location.search.includes('who=1') ? 'demo' : sessionStorage.getItem(whoKey) ?? '')
+  useEffect(() => {
+    if (!logout || !startedAt) return
+    const timer = window.setTimeout(logout, Math.max(0, startedAt + sessionMs - Date.now()))
+    return () => window.clearTimeout(timer)
+  }, [logout, startedAt])
   const [snapshot, setSnapshot] = useState<Snapshot>()
   const [error, setError] = useState('')
   const [denied, setDenied] = useState(false)
@@ -99,11 +135,12 @@ function Workspace({ store, scope, demo, logout }: { store: Store; scope: string
   }, [refresh])
 
   async function mutate(input: Mutation) {
-    const result = await store.mutate(input)
+    const result = await store.mutate({ ...input, by })
     void refresh()
     return result
   }
 
+  if (!by) return <Who done={(name) => { sessionStorage.setItem(whoKey, name); setBy(name) }} />
   if (!snapshot || denied) return <Gate title={denied ? 'เข้าถึงไม่ได้' : 'ระบบจัดการเครื่อง'}>
     <p role={error ? 'alert' : 'status'} className={error ? 'error' : 'muted'}>{offline ? 'ออฟไลน์' : error || 'กำลังโหลด…'}</p>
     <div className="action-row">
@@ -128,7 +165,7 @@ function Live({ session }: { session: Promise<Connection> }) {
 
   if (!state) return <Gate title="ระบบจัดการเครื่อง"><p role={failure ? 'alert' : 'status'}>{failure || 'กำลังโหลด…'}</p></Gate>
   if (!state.user) return <SignIn store={state.store} />
-  return <Workspace key={state.user.uid} scope={state.user.uid} store={state.store} logout={() => void state.store.logout()} />
+  return <Workspace key={state.user.uid} startedAt={Date.parse(state.user.metadata.lastSignInTime ?? '') || Date.now()} scope={state.user.uid} store={state.store} logout={() => void state.store.logout()} />
 }
 
 const demo = new URLSearchParams(location.search).get('demo') === '1'

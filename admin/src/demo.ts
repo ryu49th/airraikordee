@@ -35,6 +35,11 @@ export function demoSnapshot(): Snapshot {
       ai: { period: '2026-12-05', count: 42, enabled: true, cap: 200, configured: true },
       line: { period: '2026-12', count: 87, enabled: true, cap: 250, configured: true },
     },
+    audit: [
+      { id: 'a2', ts: now - 12 * minute, uid: 'demo-admin', who: 'team-admin@airraikordee.example', by: 'Cho', action: 'createClaim', target: 'airraikordee-01', status: 'done', shared: true },
+      { id: 'a1', ts: now - 3 * day, uid: 'demo-owner', who: 'owner@example.com', by: null, action: 'provision', target: 'airraikordee-09', status: 'done', shared: false },
+    ],
+    me: { shared: true, expiresAt: Date.UTC(2026, 11, 8, 16, 59, 59) },
     claims: [
       { claimId: null, deviceId: 'airraikordee-01', code: '7BRX-2QMW', used: false, note: 'ติดพร้อมเครื่อง', createdAt: now - day, expiresAt: now + 6 * day },
       { claimId: null, deviceId: 'airraikordee-01', code: '6XKP-9H2W', used: true, note: null, createdAt: now - 4 * day, expiresAt: null },

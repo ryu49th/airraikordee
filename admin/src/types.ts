@@ -37,9 +37,11 @@ export type Claim = {
   expiresAt: number | null
 }
 
-export type Snapshot = { at: number; devices: Device[]; accounts: Account[]; claims: Claim[]; budgets: Record<BudgetName, Budget> }
+export type AuditEntry = { id: string; ts: number | null; uid: string; who: string | null; by: string | null; action: string; target: string; status: 'done' | 'failed'; shared: boolean }
+export type Me = { shared: boolean; expiresAt: number | null }
+export type Snapshot = { at: number; devices: Device[]; accounts: Account[]; claims: Claim[]; budgets: Record<BudgetName, Budget>; audit: AuditEntry[]; me: Me }
 export type Provisioned = { deviceId: string; code?: string; password?: string }
-export type Mutation =
+type Action =
   | { action: 'provision'; requestId: string }
   | { action: 'createClaim'; deviceId: string; note: string; days: number | null }
   | { action: 'revokeClaim'; deviceId: string; code: string }
@@ -53,4 +55,5 @@ export type Mutation =
   | { action: 'deviceReset'; deviceId: string; confirmation: string; acknowledged: boolean }
   | { action: 'deviceAuth'; deviceId: string; disabled: boolean; confirmation: string; acknowledged: boolean }
 
+export type Mutation = Action & { by?: string }
 export type MutationResult = { ok: true } | Provisioned | { code: string }
