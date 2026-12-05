@@ -21,3 +21,7 @@ cad/out/
 .vscode/
 # dashboard: each person's Firebase web config (copy config.example.js)
 dashboard/public/config.js
+
+# Firebase CLI state and the deploy record written at deploy time (the record lives on the hub: Embedded data/deployed.json)
+dashboard/.firebase/
+dashboard/public/deployed.json
