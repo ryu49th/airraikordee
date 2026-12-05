@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useId, useRef } from "react";
-import { isSwipeDown } from "../lib/swipe";
+import { applyDrag, settle, sheetCtl, snapsOpen } from "../lib/swipe";
 import * as Dialog from "@radix-ui/react-dialog";
 
 export const SheetHost = createContext<{ el: HTMLElement | null; modal: boolean; inline: boolean; focusOnOpen: boolean }>({
@@ -24,24 +24,35 @@ export function Sheet({ label, onClose, children }: { label: string; onClose: ()
   }
 
   const content = useRef<HTMLDivElement>(null);
-  const startY = useRef<number | null>(null);
-  const drag = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (startY.current === null || !content.current) return;
-    content.current.style.transform = `translateY(${Math.max(0, e.clientY - startY.current)}px)`;
+  const openedByDrag = useRef(sheetCtl.dragging);
+  const grab = useRef<{ y: number; t: number } | null>(null);
+  useEffect(() => {
+    sheetCtl.el = content.current;
+    sheetCtl.close = onClose;
+    if (sheetCtl.dragging) applyDrag(sheetCtl.dy);
+    return () => { sheetCtl.el = null; sheetCtl.close = null; };
+  });
+  const near = (e: React.PointerEvent<HTMLDivElement>) => !!content.current && e.clientY - content.current.getBoundingClientRect().top < 96;
+  const onDown = (e: React.PointerEvent<HTMLDivElement>) => { if (near(e)) grab.current = { y: e.clientY, t: performance.now() }; };
+  const onMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const g = grab.current; if (!g || !content.current) return;
+    const dy = Math.max(0, e.clientY - g.y);
+    content.current.style.transition = "none";
+    content.current.style.transform = `translateY(${dy}px)`;
   };
-  const drop = (e: React.PointerEvent<HTMLDivElement>) => {
-    const from = startY.current; startY.current = null;
-    if (from === null || !content.current) return;
-    if (isSwipeDown(from, e.clientY)) return onClose();
-    content.current.style.transition = "transform .18s ease-out"; content.current.style.transform = "";
-    window.setTimeout(() => { if (content.current) content.current.style.transition = ""; }, 200);
+  const onUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const g = grab.current; grab.current = null;
+    if (!g || !content.current) return;
+    const dy = Math.max(0, e.clientY - g.y), v = dy / Math.max(1, performance.now() - g.t);
+    sheetCtl.el = content.current; sheetCtl.close = onClose;
+    settle(!snapsOpen(dy, content.current.offsetHeight, v));
   };
 
   return (
     <Dialog.Root open modal={modal} onOpenChange={(o) => !o && onClose()}>
       <Dialog.Portal container={el ?? undefined}>
-        <Dialog.Content ref={content} aria-describedby={undefined} onInteractOutside={(e) => e.preventDefault()} onCloseAutoFocus={(e) => e.preventDefault()} className="sheet-up absolute inset-0 z-20 flex flex-col bg-[#101a24] outline-none">
-          <div aria-hidden onPointerDown={(e) => { startY.current = e.clientY; e.currentTarget.setPointerCapture(e.pointerId); }} onPointerMove={drag} onPointerUp={drop} onPointerCancel={drop} className="absolute inset-x-0 top-0 z-30 mx-auto h-8 w-32 touch-none"><span className="mx-auto mt-2 block h-1 w-10 rounded-full bg-white/30" /></div>
+        <Dialog.Content ref={content} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} style={openedByDrag.current ? { transform: "translateY(100%)" } : undefined} aria-describedby={undefined} onInteractOutside={(e) => e.preventDefault()} onCloseAutoFocus={(e) => e.preventDefault()} className={"absolute inset-0 z-20 flex flex-col bg-[#101a24] outline-none" + (openedByDrag.current ? "" : " sheet-up")}>
+          <span aria-hidden className="pointer-events-none absolute inset-x-0 top-2 z-30 mx-auto block h-1 w-10 rounded-full bg-white/30" />
           <Dialog.Title className="sr-only">{label}</Dialog.Title>
           {children}
         </Dialog.Content>

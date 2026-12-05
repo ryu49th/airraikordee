@@ -225,9 +225,9 @@ function Settings({ be, house }: { be: Backend; house: House }) {
         </Slider.Root>
       </Card>
       <Card>
-        <div className="flex min-h-11 items-center justify-between">
-          <label htmlFor={uid + "night"} className="text-[16px] font-semibold">โหมดกลางคืน (ลดเสียงและพัดลม {d.nightStart}-{d.nightEnd})</label>
-          <Switch.Root id={uid + "night"} checked={d.nightEnabled} onCheckedChange={(v) => save(be.setNight(house.id, { enabled: v }))} className="relative h-11 w-[76px] rounded-full bg-white/20 data-[state=checked]:bg-[#5fd4a0]">
+        <div className="flex min-h-11 items-center justify-between gap-3">
+          <label htmlFor={uid + "night"} className="min-w-0 text-[16px] font-semibold">โหมดกลางคืน (ลดเสียงและพัดลม {d.nightStart}-{d.nightEnd})</label>
+          <Switch.Root id={uid + "night"} checked={d.nightEnabled} onCheckedChange={(v) => save(be.setNight(house.id, { enabled: v }))} className="relative h-11 w-[76px] shrink-0 rounded-full bg-white/20 data-[state=checked]:bg-[#5fd4a0]">
             <Switch.Thumb className="block size-9 translate-x-1 rounded-full bg-white transition-transform data-[state=checked]:translate-x-[36px]" />
           </Switch.Root>
         </div>
