@@ -5,7 +5,7 @@ import {
   Backend, BackendError, Device, FanMode, House, HistoryPoint, LeaveChoice, LeaveResult, Person, Range, Reading, Unsub, AlertRow,
 } from "./backend";
 import { deviceCallableError, type DeviceCallables } from "./deviceCallables";
-import { FULL_MESSAGE, isFull, readHouseMembers } from "./members";
+import { readHouseMembers } from "./members";
 import { causeLabel, normalizeClaimCode, pmShown, alertList, feedbackRecord, uiCmdRecord } from "./logic.js";
 
 type J = Record<string, any> | null;
@@ -21,19 +21,19 @@ function fanModeOf(cfg: J, state: J): FanMode {
   return p >= 70 ? "strong" : "quiet";          // other manual values (set on Lee's dashboard) show as the nearest of the two
 }
 
+const householdUnavailable = () => new BackendError("denied", "ยังจัดการบ้านไม่ได้");
+
 export class FirebaseBackend implements Backend {
   readonly mock = false;
+  readonly householdEditing = false;
   lineLinkCode?: () => Promise<string>;
   constructor(
     private db: Database,
     private uid: string,
     private profile: { name: string; color: number },
     private callables: DeviceCallables,
-    readonly multi = true,
     readonly signOut?: () => Promise<void>,
   ) {}
-
-  private actEntry(text: string) { return { ts: Math.floor(Date.now() / 1000), uid: this.uid, name: this.profile.name, text }; }
 
   me(): Person { return { id: this.uid, name: this.profile.name, color: this.profile.color }; }
 
@@ -68,33 +68,7 @@ export class FirebaseBackend implements Backend {
     }
   }
 
-  async joinHouse(inviteCode: string): Promise<House> {
-    if (!this.multi) throw new BackendError("denied", "ยังเชิญคนในบ้านไม่ได้");
-    const code = inviteCode.trim().toUpperCase();
-    const inv = await val(this.db, `invites/${code}`);
-    if (!inv) throw new BackendError("bad_code", "ไม่พบรหัสเชิญนี้");
-    if (num(inv.expiresTs)! < Date.now() / 1000) throw new BackendError("bad_code", "รหัสเชิญหมดอายุแล้ว");
-    // client-side check for a clear message; the database rules enforce the same cap (not security by itself)
-    const members = (await val(this.db, `devices/${inv.deviceId}/members`)) ?? {};
-    if (!members[this.uid] && isFull(Object.keys(members).length)) throw new BackendError("house_full", FULL_MESSAGE);
-    const me = this.me();
-    await update(ref(this.db), {
-      [`users/${this.uid}/devices/${inv.deviceId}`]: { code: "invite:" + code },
-      [`devices/${inv.deviceId}/members/${this.uid}`]: { role: "member", name: me.name, color: me.color, joinedTs: Math.floor(Date.now() / 1000) },
-      [`devices/${inv.deviceId}/activity/${push(ref(this.db, `devices/${inv.deviceId}/activity`)).key}`]: this.actEntry("เข้าร่วมบ้าน"),
-    });
-    return this.read(inv.deviceId);
-  }
-
-  private async read(id: string): Promise<House> {
-    const [meta, members, owner_uid, linkedRoom] = await Promise.all([
-      val(this.db, `devices/${id}/meta`),
-      val(this.db, `devices/${id}/members`),
-      val(this.db, `devices/${id}/owner_uid`),
-      val(this.db, `users/${this.uid}/devices/${id}/room`),
-    ]);
-    return this.assemble(id, { meta, members, owner_uid, linkedRoom });
-  }
+  async joinHouse(): Promise<House> { throw householdUnavailable(); }
 
   private assemble(id: string, d: Record<string, any>): House {
     const n1 = d.telemetry?.node1?.latest ?? null, n2 = d.telemetry?.node2?.latest ?? null;
@@ -176,20 +150,10 @@ export class FirebaseBackend implements Backend {
     }));
   }
 
-  private async write(id: string, paths: Record<string, unknown>, text: string | null) {
-    const o: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(paths)) o[`devices/${id}/${k}`] = v;
-    if (!text || !this.multi) return update(ref(this.db), o);
-
-    const key = push(ref(this.db, `devices/${id}/activity`)).key;
-    try {
-      await update(ref(this.db), { ...o, [`devices/${id}/activity/${key}`]: this.actEntry(text) });
-    } catch (error) {
-      const deviceSettings = Object.keys(paths).every((path) => path.startsWith("config/") || path.startsWith("ui_cmd/"));
-      // The device settings rules can allow the change while denying the activity entry.
-      if (!deviceSettings || !isPermissionDenied(error)) throw error;
-      await update(ref(this.db), o);
-    }
+  private write(id: string, paths: Record<string, unknown>) {
+    return update(ref(this.db), Object.fromEntries(
+      Object.entries(paths).map(([path, value]) => [`devices/${id}/${path}`, value]),
+    ));
   }
 
   private cfgPaths(v: Record<string, unknown>) {
@@ -198,55 +162,28 @@ export class FirebaseBackend implements Backend {
 
   async setFan(id: string, mode: FanMode) {
     const v = mode === "auto" ? { fan_mode: "auto", manual_fan_pct: null } : { fan_mode: "manual", manual_fan_pct: mode === "quiet" ? 20 : 100 };
-    await this.write(id, this.cfgPaths(v), `ปรับพัดลมเป็นโหมด${{ auto: "อัตโนมัติ", quiet: "เงียบ", strong: "แรง" }[mode]}`);
+    await this.write(id, this.cfgPaths(v));
   }
-  async setNight(id: string, v: { enabled?: boolean; start?: string; end?: string; fanMax?: number }) {
-    const o: Record<string, unknown> = {};
-    if (v.enabled !== undefined) o.night_enabled = v.enabled;
-    if (v.start) o.night_start = v.start;
-    if (v.end) o.night_end = v.end;
-    if (v.fanMax !== undefined) o.night_fan_max_pct = v.fanMax;
-    await this.write(id, this.cfgPaths(o), "ตั้งโหมดกลางคืน");
+  async setNight(id: string, v: { start?: string; end?: string }) {
+    const settings: Record<string, string> = {};
+    if (v.start) settings.night_start = v.start;
+    if (v.end) settings.night_end = v.end;
+    if (Object.keys(settings).length) await this.write(id, this.cfgPaths(settings));
   }
-  async setPmAlert(id: string, v: number) { await this.write(id, this.cfgPaths({ pm_alert: v }), `ตั้งแจ้งเตือนฝุ่นที่ ${v}`); }
-  async rename(id: string, v: { house?: string; room?: string }) {
-    const o: Record<string, string> = {};
-    if (v.house) o["meta/name"] = v.house.trim().slice(0, 30);
-    if (v.room) o["meta/room"] = v.room.trim().slice(0, 30);
-    await this.write(id, o, "เปลี่ยนชื่อ");
-  }
+  async setPmAlert(id: string, v: number) { await this.write(id, this.cfgPaths({ pm_alert: v })); }
+  async rename(): Promise<void> { throw householdUnavailable(); }
   async causeFeedback(id: string, causeTs: number, correct: boolean) {
-    if (correct) return;
+    if (correct) return false;
     await push(ref(this.db, `devices/${id}/feedback`), feedbackRecord({ ts: causeTs }, false));
+    return true;
   }
   async resetFilter(id: string) {
-    // the real reset is a unit command: it zeroes filter_hours and records a new fan-speed baseline
     const key = push(ref(this.db, `devices/${id}/ui_cmd`)).key;
-    await this.write(id, { [`ui_cmd/${key}`]: uiCmdRecord("reset_filter", this.uid, Math.floor(Date.now() / 1000)) }, "เปลี่ยนไส้กรองใหม่");
+    await this.write(id, { [`ui_cmd/${key}`]: uiCmdRecord("reset_filter", this.uid, Math.floor(Date.now() / 1000)) });
   }
 
-  async createInvite(id: string) {
-    const chars = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
-    const bytes = crypto.getRandomValues(new Uint8Array(6));
-    const code = Array.from(bytes, (b) => chars[b % 32]).join("");
-    if (isFull(Object.keys((await val(this.db, `devices/${id}/members`)) ?? {}).length)) throw new BackendError("house_full", FULL_MESSAGE);
-    const expiresTs = Math.floor(Date.now() / 1000) + 86400;
-    // the code is stored twice on purpose: invites/(code) lets the joiner look it up without listing, devices/(id)/invite shows it to members
-    await update(ref(this.db), { [`invites/${code}`]: { deviceId: id, expiresTs, by: this.uid }, [`devices/${id}/invite`]: { code, expiresTs } });
-    return { code, expiresTs };
-  }
-  private async requireOwner(id: string) {
-    const m = (await val(this.db, `devices/${id}/members`)) ?? {};
-    if (m[this.uid]?.role !== "owner") throw new BackendError("denied", "เฉพาะเจ้าของทำได้");
-    return m as Record<string, any>;
-  }
-  async removeMember(id: string, pid: string) {
-    const m = await this.requireOwner(id);
-    if (pid === this.uid) throw new BackendError("denied", "เจ้าของลบตัวเองไม่ได้");
-    const akey = push(ref(this.db, `devices/${id}/activity`)).key;
-    await update(ref(this.db), { [`devices/${id}/members/${pid}`]: null, [`users/${pid}/devices/${id}`]: null,
-      [`devices/${id}/activity/${akey}`]: this.actEntry(`เชิญ${m[pid]?.name ?? "สมาชิก"}ออกจากบ้าน`) });   // needs a rule that lets an owner clear a member's link
-  }
+  async createInvite(): Promise<{ code: string; expiresTs: number }> { throw householdUnavailable(); }
+  async removeMember(): Promise<void> { throw householdUnavailable(); }
   async leaveDevice(id: string, choice: LeaveChoice): Promise<LeaveResult> {
     try {
       return await this.callables.leaveDevice({ deviceId: id, ...choice });
@@ -254,9 +191,5 @@ export class FirebaseBackend implements Backend {
       throw deviceCallableError(error);
     }
   }
-  async transferOwner(id: string, pid: string) {
-    const m = await this.requireOwner(id);
-    if (!m[pid]) throw new BackendError("not_found", "ไม่พบสมาชิก");
-    await this.write(id, { [`members/${this.uid}/role`]: "member", [`members/${pid}/role`]: "owner" }, `โอนความเป็นเจ้าของให้${m[pid]?.name ?? "สมาชิก"}`);
-  }
+  async transferOwner(): Promise<void> { throw householdUnavailable(); }
 }

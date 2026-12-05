@@ -46,7 +46,7 @@ export function LineChat({ be, modal = true }: { be: Backend; modal?: boolean })
       const r = house?.reading.pm25;
       if (!house || r == null) return push({ from: "bot", text: "ยังไม่มีเครื่องที่ลงทะเบียน แตะ ลงทะเบียนอุปกรณ์ ที่เมนูได้เลยครับ" });
       const b = bandStyle(r);
-      push({ from: "bot", text: `${house.device.room} ตอนนี้ฝุ่น ${Math.round(r)} µg/m³ (${b.word}) ${b.hint}${house.device.fanPct == null ? "" : ` พัดลมอยู่ที่ ${Math.round(house.device.fanPct)}%`}` });
+      push({ from: "bot", text: `${house.device.room} ตอนนี้ฝุ่น ${Math.round(r)} µg/m³ (${b.word})${b.hint && ` ${b.hint}`}${house.device.fanPct == null ? "" : ` พัดลมอยู่ที่ ${Math.round(house.device.fanPct)}%`}` });
     }, 700);
   };
   const cells = [

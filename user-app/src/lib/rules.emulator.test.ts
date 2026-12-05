@@ -60,16 +60,18 @@ describe.skipIf(!host)("adapter on the current rules", () => {
       expect.objectContaining({ personId: "U2", role: "member" }),
     ]));
     await be.setFan(D, "strong");
-    await be.setNight(D, { enabled: true, start: "22:00", end: "06:00", fanMax: 35 });
+    await be.setNight(D, { start: "22:00", end: "06:00" });
     await be.setPmAlert(D, 40);
     await be.resetFilter(D);
-    await be.causeFeedback(D, 1800000000, false);
+    await expect(be.causeFeedback(D, 1800000000, true)).resolves.toBe(false);
+    await expect(be.causeFeedback(D, 1800000000, false)).resolves.toBe(true);
+    expect(await (await admin(`devices/${D}/activity`, "GET")).json()).toBeNull();
     expect(await be.history(D, "7d")).toEqual([]);
     expect(await be.alerts(D)).toEqual([]);
     const cfg = await (await admin(`devices/${D}/config`, "GET")).json();
     expect(cfg).toMatchObject({ fan_mode: "manual", manual_fan_pct: 100, pm_alert: 40, updated_by: uid });
     await expect(be.claimDevice("AB12-CD34", "x")).rejects.toThrow();
-    const other = new FirebaseBackend(as("U2", "other@example.com"), "U2", { name: "b", color: 1 }, callables, false);
+    const other = new FirebaseBackend(as("U2", "other@example.com"), "U2", { name: "b", color: 1 }, callables);
     expect(await other.houses()).toEqual([]);
     await expect(other.claimDevice("AB12-CD34", "x")).rejects.toThrow();
     await admin("users/U2/devices/old-link", "PUT", JSON.stringify({ code: "stale" }));

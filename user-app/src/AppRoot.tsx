@@ -11,6 +11,7 @@ import { isLinkedAddRoute, type Route } from "./lib/route";
 import { Home } from "./screens/Home";
 import { Members } from "./screens/Members";
 import { SignOutButton } from "./ui/SignOutButton";
+import { createSheetDrag } from "./lib/swipe";
 import { SheetHost } from "./ui/Sheet";
 
 const Details = lazy(() => import("./screens/Details"));
@@ -35,6 +36,7 @@ export function AppRoot({ be, modal = true, phone = false, start = null }: { be:
   const [removed, setRemoved] = useState(false);
   const [selection, setSelection] = useState<Panel | null>();
   const wide = useWideLayout(phone);
+  const [drag] = useState(createSheetDrag);
   const panel = visiblePanel(wide, selection);
   const [host, setHost] = useState<HTMLElement | null>(null);
   const opener = useRef<HTMLButtonElement>(null);
@@ -97,17 +99,17 @@ export function AppRoot({ be, modal = true, phone = false, start = null }: { be:
           : houseId === undefined ? <div className={shell}>กำลังเปิด…</div>
           : missing ? <Notice title="ไม่พบเครื่อง" signOut={be.signOut} text="เครื่องที่ผูกกับบัญชีนี้อาจถูกถอดแล้ว" action="ลองใหม่" onAction={() => setReload((n) => n + 1)} />
           : isLinkedAddRoute(route, houseId) ? (
-            <Notice title={ALREADY_HAS_DEVICE} signOut={be.signOut} text="ใช้เครื่องร่วมกันได้ด้วยรหัสเชิญ" action="ชวนคนในบ้าน" onAction={() => {
+            <Notice title={ALREADY_HAS_DEVICE} signOut={be.signOut} text={be.householdEditing ? "ใช้เครื่องร่วมกันได้ด้วยรหัสเชิญ" : "เปิดเครื่องที่ผูกกับบัญชีนี้"} action={be.householdEditing ? "ชวนคนในบ้าน" : "เปิดเครื่อง"} onAction={() => {
               setRoute(null);
-              setSelection("members");
+              setSelection(be.householdEditing ? "members" : undefined);
             }} />
           )
-          : houseId === null ? (removed ? <Notice title="คุณไม่ได้อยู่ในบ้านนี้แล้ว" text="เจ้าของเชิญคุณออก ถ้าเป็นความผิดพลาด ขอรหัสเชิญใหม่จากเจ้าของ" action="ตกลง" onAction={() => setRemoved(false)} />
+          : houseId === null ? (removed ? <Notice title="คุณไม่ได้อยู่ในบ้านนี้แล้ว" text={be.householdEditing ? "เจ้าของเชิญคุณออก ถ้าเป็นความผิดพลาด ขอรหัสเชิญใหม่จากเจ้าของ" : "บัญชีนี้เข้าใช้เครื่องเดิมไม่ได้แล้ว"} action="ตกลง" onAction={() => setRemoved(false)} />
               : <Register be={be} initial={detached ? "code" : "login"} notice={detached ? DETACHED_NOTICE : undefined}
                   onDone={(h) => { setDetached(false); setHouseId(h.id); }} />)
           : !house ? <div className={shell}>กำลังโหลดข้อมูล…</div>
           : (
-            <SheetHost.Provider value={{ el: host, modal, inline: wide, focusOnOpen: selection != null }}>
+            <SheetHost.Provider value={{ el: host, modal, inline: wide, focusOnOpen: selection != null, drag }}>
               <div ref={setHost} className={wide ? "dashboard" : "relative h-full overflow-hidden"}
                 data-split={wide && panel !== null}>
                 <Home be={be} house={house} paused={!wide && panel !== null} panel={panel}
