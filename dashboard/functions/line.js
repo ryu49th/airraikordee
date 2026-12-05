@@ -224,4 +224,18 @@ function withQuickReplies(text, labels = C.MENU_QUICK) {
   return { type: "text", text, quickReply: { items: labels.map((t) => ({ type: "action", action: { type: "message", label: t, text: t } })) } };
 }
 
-module.exports = { flexRecovered, alertParts, pmOf, confirmUnlink, normalise, C, flexStatus, flexAlert, parsePostback, snoozed, withQuickReplies, SNOOZE_S, buildPrompt, extractAnswer, verifySignature, parseCommand, formatStatus, formatCause, formatAlert, isFresh, fanConfig, pmBand, codeFresh, finishReason, apiBase, eventDay, oldDays, dayKey, STALE_S, LOGIN_ORIGINS, HELP, ASK_PROMPT, HOW_TO_LINK, ADVICE_TH, LINK_RE };
+// the account behind a LINE user who signed in through LIFF: stable uid, and an email because the database rules read auth.token.email
+const lineAccount = (sub) => ({ uid: "line:" + sub, email: sub.toLowerCase() + "@line.airraikordee.example" });
+
+function flexWelcome(registerUri) {
+  const step = (n, text) => ({ type: "box", layout: "baseline", spacing: "sm", contents: [
+    { type: "text", text: String(n), size: "sm", weight: "bold", color: "#0f6f64", flex: 0 }, { type: "text", text, size: "sm", wrap: true, flex: 1 }] });
+  return { type: "flex", altText: C.WELCOME_CARD.alt, contents: { type: "bubble", size: "kilo",
+    header: { type: "box", layout: "vertical", backgroundColor: "#5fd4a0", paddingAll: "4px", contents: [] },
+    body: { type: "box", layout: "vertical", spacing: "md", contents: [
+      { type: "text", text: C.WELCOME_CARD.title, weight: "bold", size: "lg", wrap: true },
+      ...C.WELCOME_CARD.steps.map((t, i) => step(i + 1, t))] },
+    footer: { type: "box", layout: "vertical", contents: [{ type: "button", style: "primary", color: "#0f6f64", action: { type: "uri", label: C.WELCOME_CARD.button, uri: registerUri } }] } } };
+}
+
+module.exports = { lineAccount, flexWelcome, flexRecovered, alertParts, pmOf, confirmUnlink, normalise, C, flexStatus, flexAlert, parsePostback, snoozed, withQuickReplies, SNOOZE_S, buildPrompt, extractAnswer, verifySignature, parseCommand, formatStatus, formatCause, formatAlert, isFresh, fanConfig, pmBand, codeFresh, finishReason, apiBase, eventDay, oldDays, dayKey, STALE_S, LOGIN_ORIGINS, HELP, ASK_PROMPT, HOW_TO_LINK, ADVICE_TH, LINK_RE };

@@ -200,3 +200,14 @@ test("snoozed and quick replies", () => {
   const q = withQuickReplies("ตอบ");
   assert.deepEqual(q.quickReply.items.map((i) => i.action.text), ["ข้อมูล", "สาเหตุ", "พัดลมอัตโนมัติ", "วิธีใช้"]);
 });
+
+test("LINE sign-in account and the welcome card", () => {
+  const { lineAccount, flexWelcome } = createRequire(import.meta.url)("../functions/line.js");
+  const sub = "U0123456789abcdef0123456789abcdef";
+  assert.deepEqual(lineAccount(sub), { uid: "line:" + sub, email: sub.toLowerCase() + "@line.airraikordee.example" });
+  assert.doesNotMatch(lineAccount(sub).email, /^device-/);
+  assert.doesNotMatch(lineAccount(sub).uid, /[.#$\[\]\/]/);
+  const w = flexWelcome("https://liff.line.me/1-a/register");
+  assert.equal(w.contents.footer.contents[0].action.uri, "https://liff.line.me/1-a/register");
+  assert.equal(w.contents.body.contents.length, 4);
+});

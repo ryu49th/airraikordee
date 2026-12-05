@@ -138,7 +138,7 @@ async function answer(lineUserId, c) {
   if (c.cmd === "bad_code") return C.T.codeFormat;
   if (c.cmd === "dashboard") return C.T.openApp("https://liff.line.me/" + LIFF_ID.value());
   const linked = await val("lineLinks/" + lineUserId);
-  if (!linked) return line.HOW_TO_LINK;
+  if (!linked) return [line.flexWelcome("https://liff.line.me/" + LIFF_ID.value() + "/register"), { type: "text", text: line.HOW_TO_LINK }];   // typed code stays as the fallback
   if (c.cmd === "signup") return C.T.alreadyLinked + "\n\n" + line.HELP;
   if (c.cmd === "help") return line.HELP;
   if (c.cmd === "ask_prompt") return line.ASK_PROMPT;
@@ -192,7 +192,7 @@ async function handlePostback(ev) {
 }
 
 async function handleEvent(ev) {
-  if (ev.type === "follow") return reply(ev.replyToken, C.WELCOME);
+  if (ev.type === "follow") return reply(ev.replyToken, line.flexWelcome("https://liff.line.me/" + LIFF_ID.value() + "/register"));
   // one-to-one chats only: in a group, anyone could read the unit or change the fan
   if (ev.source.type !== "user") return;
   if (ev.type === "postback") return handlePostback(ev);
@@ -233,6 +233,23 @@ exports.lineAlert = onValueCreated({ ref: "/devices/{deviceId}/alerts/{key}", se
   }));
 });
 
+// first sign-in from LINE creates the account and the link in one step; an account linked earlier by code is kept
+async function accountFor(sub, name) {
+  const linked = await val("lineLinks/" + sub);
+  if (linked) return linked.uid;
+  const a = line.lineAccount(sub);
+  try {
+    await getAuth().createUser({ uid: a.uid, email: a.email, displayName: typeof name === "string" ? name.slice(0, 60) : undefined });
+  } catch (e) {
+    if (e.code !== "auth/uid-already-exists") throw e;
+  }
+  const ts = nowS();
+  const made = await db().ref("lineLinks/" + sub).transaction((c) => c || { uid: a.uid, ts });
+  const uid = made.snapshot.val().uid;
+  await db().ref("users/" + uid + "/line").set({ userId: sub, ts });
+  return uid;
+}
+
 exports.lineLogin = onRequest({ cors: line.LOGIN_ORIGINS, region: REGION, maxInstances: 5 }, async (req, res) => {
   try {
     const idToken = req.method === "POST" && req.body && req.body.idToken;
@@ -242,11 +259,11 @@ exports.lineLogin = onRequest({ cors: line.LOGIN_ORIGINS, region: REGION, maxIns
       body: new URLSearchParams({ id_token: idToken, client_id: LOGIN_CHANNEL_ID.value() }),
     });
     if (!r.ok) return void res.status(401).send("invalid token");
-    const { sub } = await r.json();
-    const linked = await val("lineLinks/" + sub);
-    if (!linked) return void res.status(403).send("not linked");
-    const devices = await devicesOf(linked.uid);
-    res.json({ token: await getAuth().createCustomToken(linked.uid), deviceId: devices[0] || null });
+    const { sub, name } = await r.json();
+    if (typeof sub !== "string" || !sub) return void res.status(401).send("invalid token");
+    const uid = await accountFor(sub, name);
+    const devices = await devicesOf(uid);
+    res.json({ token: await getAuth().createCustomToken(uid), deviceId: devices[0] || null });
   } catch (e) {
     console.error("lineLogin", e.message);
     res.status(502).send("sign-in unavailable");

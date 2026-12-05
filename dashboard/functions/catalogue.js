@@ -48,6 +48,10 @@ function catalogue() {
   const fr = line.flexRecovered(35, APP, { now: now2 });
   add("flex.recovered.altText", "การ์ดฝุ่นลดแล้ว altText", "alt", fr.altText);
   walk(fr.contents.body, "flex.recovered.text");
+  const w = line.flexWelcome(APP + "/register");
+  add("flex.welcome.altText", "การ์ดต้อนรับ altText", "alt", w.altText);
+  walk(w.contents.body, "flex.welcome.text");
+  add("flex.welcome.btn", "ปุ่มการ์ดต้อนรับ", "label", w.contents.footer.contents[0].action.label);
   const cu = line.confirmUnlink();
   add("confirm.unlink", "ถามยืนยันเลิกเชื่อม", "text", cu.template.text);
   return out;
