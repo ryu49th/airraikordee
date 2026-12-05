@@ -10,6 +10,7 @@ import { SheetHost } from "../ui/Sheet";
 import { preloadDetails } from "./DetailsSheet";
 import { Ring } from "../ui/Ring";
 import { Airflow } from "../ui/Airflow";
+import { Mark } from "../ui/Mark";
 import { Avatar, Seg, Card, timeAgo } from "../ui/kit";
 import { topMembers } from "../lib/members";
 import { bandStyle, hintFor, OFFLINE_BG } from "../ui/theme";
@@ -89,11 +90,14 @@ export function Home({ be, house, desktop = false, paused, panel, onDetails, onM
   return (
     <section className="live-home relative flex h-full flex-col overflow-hidden" style={{ background: online ? band.bg : OFFLINE_BG, transition: "background 1s" }} aria-label="หน้าหลัก">
       <Airflow speed={online ? d.fanPct ?? 0 : 0} color={band.color} paused={paused} />
-      <header className="live-header relative flex items-center justify-between px-5 pt-[max(16px,env(safe-area-inset-top))]">
-        <div className="min-w-0 break-words">
-          <p className="live-product mb-2 hidden text-[14px] text-ink-dim">พัดลมฟอกอากาศ</p>
-          <h1 className="text-[17px] font-semibold leading-tight">{d.room}</h1>
-          <p className="text-[13px] text-ink-dim">{house.name}</p>
+      <header className="live-header relative flex items-center justify-between gap-2 px-5 pt-[max(16px,env(safe-area-inset-top))]">
+        <div className="flex min-w-0 items-center gap-2">
+          <Mark size={32} />
+          <div className="min-w-0 break-words">
+            <p className="live-product mb-2 hidden text-[14px] text-ink-dim">พัดลมฟอกอากาศ</p>
+            <h1 className="text-[17px] font-semibold leading-tight">{d.room}</h1>
+            <p className="text-[13px] text-ink-dim">{house.name}</p>
+          </div>
         </div>
         <button onClick={(e) => onMembers(e.currentTarget)} aria-expanded={panel === "members"} aria-label={`สมาชิกในบ้าน ${house.members.length} คน`} className="panel-trigger flex min-h-11 shrink-0 items-center gap-2 rounded-full bg-glass px-3">
           <span className="flex -space-x-1">{members.shown.map((m) => <Avatar key={m.personId} p={house.people[m.personId]} size={30} ring all={ppl} />)}</span>

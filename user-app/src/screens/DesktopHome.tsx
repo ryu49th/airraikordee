@@ -1,10 +1,12 @@
-import { lazy, Suspense, type CSSProperties, type MouseEvent } from "react";
-import { Bell, Check, ChevronRight, Droplet, Filter, House as HouseIcon, RefreshCw, Thermometer, Users, Wind } from "lucide-react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent } from "react";
+import { Bell, Check, ChevronRight, Droplet, Filter, House as HouseIcon, RefreshCw, Thermometer, Users } from "lucide-react";
 import type { Backend, FanMode, House } from "../lib/backend";
 import type { DetailsTab, Panel } from "../lib/layout";
 import { clockLabel, groupAlerts, useAlertHistory } from "../lib/alerts";
+import { fanRotationDurationMs } from "../lib/fan";
 import { topMembers } from "../lib/members";
 import { Avatar } from "../ui/kit";
+import { Mark } from "../ui/Mark";
 import { ActionToast } from "../ui/states";
 import type { BandStyle } from "../ui/theme";
 import "./desktopHome.css";
@@ -19,13 +21,49 @@ const fanReason: Record<FanMode, string> = {
 };
 
 function FanGauge({ speed }: { speed: number | null }) {
+  const gauge = useRef<HTMLDivElement>(null);
+  const blades = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(false);
+  const duration = fanRotationDurationMs(speed);
+  const previousDuration = useRef<number | null>(null);
   const turn = speed == null ? 0 : Math.min(100, Math.max(0, speed)) * 2.7;
+  useEffect(() => {
+    if (!gauge.current || typeof IntersectionObserver === "undefined") return;
+    let inView = false;
+    const updateVisibility = () => setVisible(inView && !document.hidden);
+    const observer = new IntersectionObserver(([entry]) => {
+      inView = entry.isIntersecting;
+      updateVisibility();
+    });
+    observer.observe(gauge.current);
+    document.addEventListener("visibilitychange", updateVisibility);
+    return () => {
+      observer.disconnect();
+      document.removeEventListener("visibilitychange", updateVisibility);
+    };
+  }, []);
+  useLayoutEffect(() => {
+    const previous = previousDuration.current;
+    previousDuration.current = duration;
+    if (previous == null || duration == null) return;
+    const animation = blades.current?.getAnimations?.()[0];
+    if (animation && typeof animation.currentTime === "number") {
+      // Keep the blade angle when CSS changes the length of a turn.
+      animation.currentTime = animation.currentTime / previous * duration;
+    }
+  }, [duration]);
+
   return (
-    <div className="cc-gauge" aria-hidden="true" style={{ "--cc-speed": `${turn}deg` } as CSSProperties}>
+    <div ref={gauge} className="cc-gauge" aria-hidden="true" style={{
+      "--cc-speed": `${turn}deg`,
+      "--cc-fan-duration": duration == null ? undefined : `${duration}ms`,
+    } as CSSProperties}>
       <div className="cc-gauge-ticks" />
       <div className="cc-gauge-arc" />
       <div className="cc-gauge-cage">
-        <div className="cc-gauge-blades"><i /><i /><i /><i /></div>
+        <div ref={blades} className="cc-gauge-blades" data-spinning={duration != null} data-running={duration != null && visible}>
+          <i /><i /><i /><i />
+        </div>
         <div className="cc-gauge-hub" />
       </div>
     </div>
@@ -96,7 +134,7 @@ export function DesktopHome({ be, house, now, online, band, panel, options, pend
     <section className="control-centre" aria-label="หน้าหลัก">
       <div className="cc-topbar">
         <div className="cc-frame cc-topbar-inner">
-          <p className="cc-brand"><span><Wind size={21} aria-hidden /></span>AirRaiKorDee</p>
+          <p className="cc-brand"><Mark size={32} />AirRaiKorDee</p>
           <button type="button" className="cc-members" aria-expanded={panel === "members"} aria-haspopup="dialog"
             aria-label={`สมาชิกในบ้าน ${house.members.length} คน`} onClick={(e) => onMembers(e.currentTarget)}>
             <span className="cc-avatars">{members.shown.map((member) => <Avatar key={member.personId}
@@ -144,7 +182,7 @@ export function DesktopHome({ be, house, now, online, band, panel, options, pend
             </div>
           </section>
 
-          <section className="cc-card cc-air" aria-labelledby="cc-air-title">
+          <section className="cc-card cc-air" aria-labelledby="cc-air-title" style={online ? { "--cc-band": band.color, "--cc-glow": band.glow } as CSSProperties : undefined}>
             <h2 id="cc-air-title">อากาศในห้อง</h2>
             <p className="cc-muted cc-pm-label">{online ? "PM2.5 ตอนนี้" : "PM2.5 ค่าล่าสุด"}</p>
             <div className="cc-pm-reading">
