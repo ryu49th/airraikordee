@@ -50,7 +50,7 @@ function tidy(text) {
     .replace(PARTICLES, "").replace(BARE_COMMAND, '$1 "$2"').replace(/\s+/g, " ").replace(/ ([.,!?%])/g, "$1").trim();
 }
 
-// fixed reject codes keep the reply text out of the logs
+// rejects carry a short code so the model's text never reaches the logs
 function checkAnswer(raw) {
   const text = tidy(String(raw ?? ""));
   if (!text) return { reject: "empty" };
