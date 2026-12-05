@@ -9,3 +9,7 @@ export function routeOf(url: { pathname: string; search: string; hash: string })
   }
   return null;
 }
+
+export function isLinkedAddRoute(route: Route, houseId: string | null) {
+  return route === "add" && houseId !== null;
+}

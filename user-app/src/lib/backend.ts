@@ -51,13 +51,19 @@ export type Range = "1h" | "24h" | "7d";
 
 export type Unsub = () => void;
 
+export const ALREADY_HAS_DEVICE = "บัญชีนี้ผูกกับเครื่องแล้ว";
+
 export class BackendError extends Error {
-  constructor(public code: "bad_code" | "code_used" | "house_full" | "offline" | "denied" | "not_found", msg: string) { super(msg); }
+  constructor(public code: "bad_code" | "code_used" | "house_full" | "offline" | "denied" | "not_found" | "already_has_device" | "owner_has_members" | "not_member", msg: string) { super(msg); }
 }
+
+export type LeaveChoice =
+  | { action: "leave" | "deleteForAll" }
+  | { action: "transfer"; newOwnerUid: string };
+export type LeaveResult = { ok: boolean; released: boolean };
 
 export interface Backend {
   readonly mock: boolean;
-  /** false on the current database rules: one person per unit, no invites, names or activity. */
   readonly multi: boolean;
   /** demo only: the code the pretend camera "scans" */
   readonly demoCode?: string;
@@ -65,8 +71,9 @@ export interface Backend {
   lineLinkCode?(): Promise<string>;
   signOut?(): Promise<void>;
   me(): Person;
-  houses(): Promise<{ id: string; name: string }[]>;
-  claimDevice(code: string, room: string): Promise<House>;
+  houses(): Promise<{ id: string }[]>;
+  deviceExists(id: string): Promise<boolean>;
+  claimDevice(code: string, room: string): Promise<{ id: string }>;
   joinHouse(inviteCode: string): Promise<House>;
   watchHouse(houseId: string, cb: (h: House) => void, onError?: (e: BackendError) => void): Unsub;
   history(houseId: string, range: Range): Promise<HistoryPoint[]>;
@@ -81,6 +88,6 @@ export interface Backend {
 
   createInvite(houseId: string): Promise<{ code: string; expiresTs: number }>;
   removeMember(houseId: string, personId: string): Promise<void>;
-  leaveHouse(houseId: string): Promise<void>;
+  leaveDevice(houseId: string, choice: LeaveChoice): Promise<LeaveResult>;
   transferOwner(houseId: string, personId: string): Promise<void>;
 }

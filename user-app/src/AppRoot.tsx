@@ -1,30 +1,37 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { MotionConfig } from "framer-motion";
-import type { Backend, House } from "./lib/backend";
+import type { Backend } from "./lib/backend";
+import { ALREADY_HAS_DEVICE, BackendError, type LeaveChoice } from "./lib/backend";
+import { activeDeviceOf } from "./lib/activeDevice";
+import { DETACHED_NOTICE } from "./lib/detachDevice";
 import { useHouse } from "./lib/useHouse";
 import { Register } from "./screens/Register";
 import { useWideLayout, visiblePanel, type Panel } from "./lib/layout";
-import type { Route } from "./lib/route";
+import { isLinkedAddRoute, type Route } from "./lib/route";
 import { Home } from "./screens/Home";
 import { Members } from "./screens/Members";
+import { SignOutButton } from "./ui/SignOutButton";
 import { SheetHost } from "./ui/Sheet";
 
 const Details = lazy(() => import("./screens/Details"));
 const shell = "entry-surface grid h-full place-items-center px-8 text-center bg-[#13222f] text-ink-dim";
 
-function Notice({ title, text, action, onAction }: { title: string; text: string; action: string; onAction: () => void }) {
+function Notice({ title, text, action, onAction, signOut }: { signOut?: () => Promise<void>; title: string; text: string; action: string; onAction: () => void }) {
   return (
     <div className={shell} role="alert">
       <div className="entry-card"><h1 className="text-[22px] font-semibold text-ink">{title}</h1><p className="mt-2 text-[16px]">{text}</p>
-        <button onClick={onAction} className="mt-6 min-h-12 rounded-full bg-white px-8 text-[16px] font-semibold text-[#12222e]">{action}</button></div>
+        <button onClick={onAction} className="mt-6 min-h-12 rounded-full bg-white px-8 text-[16px] font-semibold text-[#12222e]">{action}</button>{signOut && <div className="mx-auto mt-3 max-w-48"><SignOutButton signOut={signOut} /></div>}</div>
     </div>
   );
 }
 
 export function AppRoot({ be, modal = true, phone = false, start = null }: { be: Backend; modal?: boolean; phone?: boolean; start?: Route }) {
-  const [adding, setAdding] = useState(start === "add");
+  const [route, setRoute] = useState(start);
   const [houseId, setHouseId] = useState<string | null | undefined>(undefined);
+  const [missing, setMissing] = useState(false);
+  const [reload, setReload] = useState(0);
   const [loadErr, setLoadErr] = useState(false);
+  const [detached, setDetached] = useState(false);
   const [removed, setRemoved] = useState(false);
   const [selection, setSelection] = useState<Panel | null>();
   const wide = useWideLayout(phone);
@@ -52,20 +59,52 @@ export function AppRoot({ be, modal = true, phone = false, start = null }: { be:
   }, [wide, panel, host, closePanel]);
   const leaving = useRef(false);   // our own leave also makes the listener say "denied": that is not "removed"
   const { house, error } = useHouse(be, houseId ?? null);
-  const load = useCallback(() => { setLoadErr(false); setHouseId(undefined); be.houses().then((l) => setHouseId(l[0]?.id ?? null), () => setLoadErr(true)); }, [be]);
-  useEffect(load, [load]);
+  useEffect(() => {
+    let active = true;
+    setLoadErr(false);
+    setHouseId(undefined);
+    activeDeviceOf(be).then((device) => {
+      if (!active) return;
+      setMissing(device.status === "missing");
+      setHouseId(device.status === "found" ? device.id : null);
+    }, () => { if (active) setLoadErr(true); });
+    return () => { active = false; };
+  }, [be, reload]);
   useEffect(() => { if (error?.code === "denied" && !leaving.current) { setRemoved(true); setSelection(undefined); setHouseId(null); } }, [error]);
   useEffect(() => { leaving.current = false; }, [houseId]);   // cleared only after the old listener is gone
   useEffect(() => { if (!house && houseId) { const t = setTimeout(() => setLoadErr(true), 12000); return () => clearTimeout(t); } }, [house, houseId]);
 
+  const detach = async (choice: LeaveChoice) => {
+    if (!houseId) return;
+    leaving.current = true;
+    try {
+      const result = await be.leaveDevice(houseId, choice);
+      if (!result.ok) throw new BackendError("denied", "ถอดเครื่องไม่สำเร็จ ลองใหม่อีกครั้ง");
+      setDetached(true);
+      setRoute(null);
+      setSelection(undefined);
+      setHouseId(null);
+    } catch (error) {
+      leaving.current = false;
+      throw error;
+    }
+  };
+
   return (
     <MotionConfig reducedMotion="user">
       <div className={wide ? "web-layout h-full" : "mx-auto h-full max-w-[480px]"}>
-        {loadErr || (error && error.code !== "denied") ? <Notice title="เชื่อมต่อไม่ได้" text="ตรวจอินเทอร์เน็ตแล้วลองใหม่อีกครั้ง" action="ลองใหม่" onAction={load} />
+        {loadErr || (error && error.code !== "denied") ? <Notice title="เชื่อมต่อไม่ได้" text="ตรวจอินเทอร์เน็ตแล้วลองใหม่อีกครั้ง" action="ลองใหม่" onAction={() => setReload((n) => n + 1)} />
           : houseId === undefined ? <div className={shell}>กำลังเปิด…</div>
-          : adding ? <Register be={be} initial={houseId ? "code" : "login"} onCancel={houseId ? () => setAdding(false) : undefined} onDone={(h: House) => { setAdding(false); setHouseId(h.id); }} />
+          : missing ? <Notice title="ไม่พบเครื่อง" signOut={be.signOut} text="เครื่องที่ผูกกับบัญชีนี้อาจถูกถอดแล้ว" action="ลองใหม่" onAction={() => setReload((n) => n + 1)} />
+          : isLinkedAddRoute(route, houseId) ? (
+            <Notice title={ALREADY_HAS_DEVICE} signOut={be.signOut} text="ใช้เครื่องร่วมกันได้ด้วยรหัสเชิญ" action="ชวนคนในบ้าน" onAction={() => {
+              setRoute(null);
+              setSelection("members");
+            }} />
+          )
           : houseId === null ? (removed ? <Notice title="คุณไม่ได้อยู่ในบ้านนี้แล้ว" text="เจ้าของเชิญคุณออก ถ้าเป็นความผิดพลาด ขอรหัสเชิญใหม่จากเจ้าของ" action="ตกลง" onAction={() => setRemoved(false)} />
-              : <Register be={be} onDone={(h: House) => setHouseId(h.id)} />)
+              : <Register be={be} initial={detached ? "code" : "login"} notice={detached ? DETACHED_NOTICE : undefined}
+                  onDone={(h) => { setDetached(false); setHouseId(h.id); }} />)
           : !house ? <div className={shell}>กำลังโหลดข้อมูล…</div>
           : (
             <SheetHost.Provider value={{ el: host, modal, inline: wide, focusOnOpen: selection != null }}>
@@ -74,8 +113,8 @@ export function AppRoot({ be, modal = true, phone = false, start = null }: { be:
                 <Home be={be} house={house} paused={!wide && panel !== null} panel={panel}
                   onDetails={(trigger) => panel === "details" && wide ? closePanel() : openPanel("details", trigger)}
                   onMembers={(trigger) => panel === "members" && wide ? closePanel() : openPanel("members", trigger)} />
-                {panel === "details" && <Suspense fallback={wide ? <div className="workspace-panel grid place-items-center" role="status">กำลังโหลด…</div> : null}><Details be={be} house={house} onClose={closePanel} /></Suspense>}
-                {panel === "members" && <Members be={be} house={house} onClose={closePanel} onLeaving={(v) => { leaving.current = v; }} onLeft={() => { setSelection(undefined); setHouseId(null); }} />}
+                {panel === "details" && <Suspense fallback={wide ? <div className="workspace-panel grid place-items-center" role="status">กำลังโหลด…</div> : null}><Details be={be} house={house} onClose={closePanel} onDetach={detach} /></Suspense>}
+                {panel === "members" && <Members be={be} house={house} onClose={closePanel} onDetach={detach} />}
               </div>
             </SheetHost.Provider>
           )}
