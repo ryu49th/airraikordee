@@ -2,6 +2,9 @@
 import { act, createElement as h } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { AppRoot } from "../AppRoot";
+import { CONTROL_CENTRE_QUERY } from "../lib/layout";
+import { pmHistoryWindow } from "./HistoryChart";
 import type { Database } from "firebase/database";
 import { FirebaseBackend } from "../lib/firebaseBackend";
 import { World, DEMO_CODE, PEOPLE, mockBackend } from "../lib/world";
@@ -225,4 +228,107 @@ it("keeps a cause answer locked across tab changes and acknowledges yes without 
   expect(host.textContent).toContain("ขอบคุณสำหรับคำตอบ");
   expect(host.textContent).not.toContain("บันทึกคำตอบแล้ว");
   expect(button("ไม่ใช่")).toBeUndefined();
+});
+
+it("uses the control centre only for wide, tall web viewports and opens the existing panels", async () => {
+  const { demo, house } = fixture();
+  let viewport = { width: 1366, height: 719 };
+  const queries = new Map<string, MediaQueryList>();
+  vi.stubGlobal("matchMedia", (media: string) => {
+    if (!queries.has(media)) {
+      const target = new EventTarget();
+      Object.defineProperties(target, {
+        media: { value: media },
+        matches: { get: () => {
+          const width = Number(media.match(/min-width: (\d+)/)?.[1] ?? 0);
+          const height = Number(media.match(/min-height: (\d+)/)?.[1] ?? 0);
+          return viewport.width >= width && viewport.height >= height;
+        } },
+      });
+      queries.set(media, target as unknown as MediaQueryList);
+    }
+    return queries.get(media);
+  });
+  const history = vi.spyOn(demo, "history").mockResolvedValue([]);
+  const render = (phone: boolean) => act(async () => root.render(h(AppRoot, { be: demo, phone, modal: false })));
+  const resize = (width: number, height: number) => act(async () => {
+    viewport = { width, height };
+    for (const mq of queries.values()) mq.dispatchEvent(new Event("change"));
+  });
+
+  await render(true);
+  expect(host.querySelector(".live-home")).not.toBeNull();
+  expect(history).not.toHaveBeenCalled();
+  await render(false);
+  expect(host.querySelector(".control-centre")).toBeNull();
+  await resize(1023, 768);
+  expect(host.querySelector(".control-centre")).toBeNull();
+  await resize(1024, 720);
+  expect(queries.has(CONTROL_CENTRE_QUERY)).toBe(true);
+  expect(host.querySelector(".live-home")).toBeNull();
+  expect(host.querySelector(".control-centre")).not.toBeNull();
+  expect(host.querySelector('[role="dialog"]')).toBeNull();
+  await act(async () => host.querySelector<HTMLButtonElement>(".cc-summary-heading button")!.click());
+  await vi.waitFor(() => expect(host.querySelector('[role="tab"][data-state="active"]')?.textContent).toBe("เครื่อง"));
+  expect(button("ตั้งค่า")).toBeDefined();
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="ปิดรายละเอียด"]')!.click());
+  await act(async () => host.querySelector<HTMLButtonElement>(".cc-members")!.click());
+  expect(host.querySelector('[role="dialog"]')?.textContent).toContain("สมาชิก");
+  await act(async () => host.querySelector<HTMLButtonElement>('[role="dialog"] [aria-label="ปิด"]')!.click());
+  await vi.waitFor(() => expect(history).toHaveBeenCalledWith(house.id, "24h"));
+  await render(true);
+  expect(host.querySelector(".live-home")).not.toBeNull();
+  expect(host.querySelector(".control-centre")).toBeNull();
+});
+
+it("uses reported desktop readings, real fan targets and the command retry and confirmation flow", async () => {
+  const { firebase, house } = fixture();
+  const seen = house.device.lastSeenTs;
+  const send = vi.spyOn(firebase, "setFan").mockRejectedValueOnce(new Error("unavailable")).mockResolvedValue(undefined);
+  vi.spyOn(firebase, "alerts").mockResolvedValue([{ id: "1", ts: seen, level: "warn", title: "ฝุ่นสูง", text: "" }]);
+  Object.assign(house.device, { fanPct: 42, pmAlert: 55, filterPct: 24, filterClogging: true });
+  Object.assign(house.reading, { pm25: 31 });
+  const render = () => act(async () => root.render(h(Home, {
+    be: firebase, house, desktop: true, paused: false, panel: null, onDetails: vi.fn(), onMembers: vi.fn(),
+  })));
+  await render();
+  const strong = host.querySelector<HTMLButtonElement>('[data-mode="strong"]')!;
+  expect(strong.textContent).toBe("แรง 100%");
+  expect(host.querySelector('.cc-manual [data-mode="auto"]')).toBeNull();
+  expect(host.querySelector(".cc-speed")?.textContent).toBe("42%");
+  expect(host.querySelector(".cc-pm")?.textContent).toBe("31 µg/m³");
+  expect(host.textContent).toContain("อัตโนมัติ: ความแรงตามค่าฝุ่น");
+  expect(host.textContent).toContain("เกณฑ์เตือน 55");
+  expect(host.textContent).toContain("ไส้กรองเริ่มตัน");
+  expect(host.querySelector(".cc-alert-title")?.textContent).toBe("ฝุ่นสูง");
+  expect(host.textContent).not.toContain("ฝุ่นนอกบ้าน");
+
+  await act(async () => strong.click());
+  expect(host.textContent).toContain("ส่งคำสั่งไม่สำเร็จ");
+  await act(async () => button("ลองใหม่")!.click());
+  expect(send.mock.calls).toEqual([[house.id, "strong"], [house.id, "strong"]]);
+  expect(strong.disabled).toBe(true);
+  expect(host.textContent).toContain("รอเครื่องยืนยัน");
+  expect(host.querySelector(".cc-speed")?.textContent).toBe("42%");
+
+  Object.assign(house.device, { fanMode: "strong", lastSeenTs: seen + 1, fanPct: 100 });
+  await render();
+  expect(strong.disabled).toBe(false);
+  expect(host.querySelector(".cc-speed")?.textContent).toBe("100%");
+
+  house.device.lastSeenTs = seen - 95;
+  await render();
+  expect(strong.disabled).toBe(true);
+  expect(host.textContent).toContain("ออฟไลน์");
+  expect(host.textContent).toContain("PM2.5 ค่าล่าสุด");
+  expect(host.textContent).toContain("ไม่ทราบความแรง");
+});
+
+it("uses only 24-hour PM2.5 samples and leaves missing intervals blank", () => {
+  const end = 100000;
+  const point = (ts: number, pm25: number | null) => ({ ts, pm25, tempC: null, rh: null, fanPct: null });
+  const rows = [point(end - 86401, 90), point(end - 300, 0), point(end - 240, 14), point(end - 60, 43), point(end, null), point(end + 1, 40)];
+  expect(pmHistoryWindow(rows, end, 60)).toEqual([
+    rows[1], rows[2], point(end - 180, null), rows[3], rows[4],
+  ]);
 });

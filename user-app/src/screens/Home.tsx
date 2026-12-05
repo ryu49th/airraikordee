@@ -4,7 +4,7 @@ import { useSwipeUp } from "../lib/swipe";
 import { ChevronUp, ChevronRight, WifiOff, Users } from "lucide-react";
 import { useCommand } from "../lib/command";
 import type { Backend, FanMode, House } from "../lib/backend";
-import type { Panel } from "../lib/layout";
+import type { DetailsTab, Panel } from "../lib/layout";
 import { useNow } from "../lib/useHouse";
 import { SheetHost } from "../ui/Sheet";
 import { preloadDetails } from "./DetailsSheet";
@@ -17,13 +17,14 @@ import { ActionToast } from "../ui/states";
 import { commandAck } from "../lib/loading";
 import { FAN_TARGET_PCT } from "../lib/fan";
 import { reportFetch } from "../lib/online";
+import { DesktopHome } from "./DesktopHome";
 
 const FAN: { id: FanMode; label: string }[] = [{ id: "quiet", label: "เงียบ" }, { id: "auto", label: "อัตโนมัติ" }, { id: "strong", label: "แรง" }];
 const FAN_NOTE: Record<FanMode, string> = { auto: "ปรับเองตามฝุ่น", quiet: "ลมเบา เสียงเงียบ", strong: "ลมแรงสุด" };
 
-export function Home({ be, house, paused, panel, onDetails, onMembers }: {
-  be: Backend; house: House; paused: boolean; panel: Panel | null;
-  onDetails: (trigger: HTMLButtonElement) => void; onMembers: (trigger: HTMLButtonElement) => void;
+export function Home({ be, house, desktop = false, paused, panel, onDetails, onMembers }: {
+  be: Backend; house: House; desktop?: boolean; paused: boolean; panel: Panel | null;
+  onDetails: (trigger: HTMLButtonElement, tab?: DetailsTab) => void; onMembers: (trigger: HTMLButtonElement) => void;
 }) {
   const now = useNow();
   const { inline, drag } = useContext(SheetHost);
@@ -35,9 +36,8 @@ export function Home({ be, house, paused, panel, onDetails, onMembers }: {
   const members = topMembers(house);
   const ppl = house.members.map((m) => house.people[m.personId]).filter(Boolean);
   const ringSize = Math.round(Math.min(236, Math.max(150, (typeof innerHeight === "number" ? innerHeight : 800) * 0.3)));
-  const { outdoorPm25, tempC, rh } = house.reading;
+  const { tempC, rh } = house.reading;
   const metrics = [
-    { label: "ฝุ่นข้างนอก", value: outdoorPm25, unit: "µg/m³" },
     { label: "อุณหภูมิ", value: tempC, unit: "°C" },
     { label: "ความชื้น", value: rh, unit: "%" },
   ];
@@ -80,7 +80,12 @@ export function Home({ be, house, paused, panel, onDetails, onMembers }: {
   const showAct = last && last.personId !== me.id && now - last.ts < 12;
   const who = last ? house.people[last.personId] : undefined;
 
-  const hint = online ? hintFor(band, house.reading.pm25, house.reading.outdoorPm25) : "ตรวจปลั๊กและ Wi-Fi ของเครื่อง";
+  if (desktop) return <DesktopHome key={house.id} be={be} house={house} now={now} online={online} band={band} panel={panel}
+    options={FAN} pending={pending} writing={fan.status === "pending"} fanError={fanErr}
+    onFan={setFan} onRetryFan={() => setFan(retryMode)} onHideFanError={() => setFanErr(null)}
+    onDetails={onDetails} onMembers={onMembers} />;
+
+  const hint = online ? hintFor(band, house.reading.pm25, null) : "ตรวจปลั๊กและ Wi-Fi ของเครื่อง";
   return (
     <section className="live-home relative flex h-full flex-col overflow-hidden" style={{ background: online ? band.bg : OFFLINE_BG, transition: "background 1s" }} aria-label="หน้าหลัก">
       <Airflow speed={online ? d.fanPct ?? 0 : 0} color={band.color} paused={paused} />
@@ -107,7 +112,7 @@ export function Home({ be, house, paused, panel, onDetails, onMembers }: {
         <Ring value={house.reading.pm25} color={band.color} dim={!online} size={ringSize} />
         <h2 className="mt-3 text-center text-[24px] font-semibold">{online ? band.word : "ไม่มีสัญญาณ"}</h2>
         {hint && <p className="mx-8 mt-1 text-center text-[16px] text-ink-dim">{hint}</p>}
-        <p className="live-mobile-metrics mt-2 text-center text-[13px] text-ink-dim">{house.reading.outdoorPm25 != null ? `ฝุ่นข้างนอก ${Math.round(house.reading.outdoorPm25)} · ` : ""}{house.reading.tempC != null ? house.reading.tempC.toFixed(0) : "–"}° · ชื้น {house.reading.rh == null ? "–" : Math.round(house.reading.rh)}%</p>
+        <p className="live-mobile-metrics mt-2 text-center text-[13px] text-ink-dim">{house.reading.tempC != null ? house.reading.tempC.toFixed(0) : "–"}° · ชื้น {house.reading.rh == null ? "–" : Math.round(house.reading.rh)}%</p>
       </div>
 
       <dl className="live-metrics relative mx-5 hidden gap-2">

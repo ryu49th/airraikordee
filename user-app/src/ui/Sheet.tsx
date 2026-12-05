@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useId, useRef, useSt
 import { createSettler, createSheetDrag, snapsOpen } from "../lib/swipe";
 import * as Dialog from "@radix-ui/react-dialog";
 
-export const SheetHost = createContext<{ el: HTMLElement | null; modal: boolean; inline: boolean; focusOnOpen: boolean; drag?: ReturnType<typeof createSheetDrag> }>({
+export const SheetHost = createContext<{ el: HTMLElement | null; modal: boolean; inline: boolean; focusOnOpen: boolean; desktop?: boolean; drag?: ReturnType<typeof createSheetDrag> }>({
   el: null, modal: true, inline: false, focusOnOpen: false,
 });
 
@@ -16,7 +16,7 @@ function canPull(target: Element, sheet: Element) {
 }
 
 export function Sheet({ label, onClose, children, swipeToOpen }: { label: string; onClose: () => void; children: React.ReactNode; swipeToOpen?: boolean }) {
-  const { el, modal, inline, focusOnOpen, drag } = useContext(SheetHost);
+  const { el, modal, inline, focusOnOpen, desktop, drag } = useContext(SheetHost);
   const id = useId();
   const pane = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -67,7 +67,7 @@ export function Sheet({ label, onClose, children, swipeToOpen }: { label: string
   const onDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const sheet = e.currentTarget, target = e.target as Element;
     // events from dialogs portalled out of the sheet still bubble here through React
-    if (!e.isPrimary || e.button !== 0 || !sheet.contains(target)) return;
+    if (desktop || !e.isPrimary || e.button !== 0 || !sheet.contains(target)) return;
     const allowed = e.pointerType === "touch" ? canPull(target, sheet) : e.clientY - sheet.getBoundingClientRect().top < 96;
     grab.current = allowed ? { id: e.pointerId, x: e.clientX, y: e.clientY, time: performance.now(), moved: false } : null;
   };
