@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { DEMO_CODE, PEOPLE, World, mockBackend } from "./lib/world";
 import { AppRoot } from "./AppRoot";
 import { LineChat } from "./line/LineChat";
+import { StatesDemo } from "./ui/StatesDemo";
 import { startLiff, type LiffState } from "./lib/liff";
 import { routeOf, type Route } from "./lib/route";
 import type { Backend } from "./lib/backend";
@@ -76,6 +77,7 @@ export default function App() {
       <div className="min-h-0 flex-1"><AppRoot be={mai} /></div>
     </div>
   );
+  if (view === "states") return <StatesDemo />;
   if (view === "line") return <div className="mx-auto h-full max-w-[480px]"><LineChat be={mai} /></div>;
 
   const wide = typeof matchMedia === "function" && matchMedia("(min-width: 900px)").matches;

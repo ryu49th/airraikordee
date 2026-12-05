@@ -8,7 +8,8 @@ import { Avatar, Card, timeAgo } from "../ui/kit";
 import { Sheet, SheetHost } from "../ui/Sheet";
 import { useNow } from "../lib/useHouse";
 import { filterMembers, SEARCH_FROM } from "../lib/members";
-import { ErrorNote } from "../ui/ErrorNote";
+import { ActionToast } from "../ui/states";
+import { reportFetch } from "../lib/online";
 
 type Ask = { kind: "transfer" | "remove"; pid: string };
 
@@ -18,7 +19,7 @@ export function Members({ be, house, onClose, onDetach }: { be: Backend; house: 
   const me = be.me();
   const mine = house.members.find((m) => m.personId === me.id);
   const owner = be.householdEditing && mine?.role === "owner";
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<{ text: string; retry: () => void } | null>(null);
   const [copied, setCopied] = useState<null | boolean>(null);
   const [ask, setAsk] = useState<Ask | null>(null);
   const [menu, setMenu] = useState<string | null>(null);
@@ -33,7 +34,13 @@ export function Members({ be, house, onClose, onDetach }: { be: Backend; house: 
   const [local, setLocal] = useState<{ code: string; expiresTs: number } | null>(null);
   const copyButton = useRef<HTMLButtonElement>(null);
   useEffect(() => { if (local) copyButton.current?.focus(); }, [local]);
-  const run = async (f: () => Promise<unknown>) => { if (busy) return; setBusy(true); setErr(null); try { await f(); setMenu(null); } catch (e) { setErr(e instanceof BackendError ? e.message : "ทำไม่สำเร็จ ลองใหม่"); } finally { setBusy(false); } };
+  const run = async (f: () => Promise<unknown>) => {
+    if (busy) return;
+    setBusy(true); setErr(null);
+    try { await f(); setMenu(null); reportFetch(true); }
+    catch (e) { reportFetch(false); setErr({ text: e instanceof BackendError ? e.message : "ทำไม่สำเร็จ", retry: () => { setErr(null); void run(f); } }); }
+    finally { setBusy(false); }
+  };
   const invite = house.invite ?? local;
   const left = invite ? Math.max(0, invite.expiresTs - now) : 0;
   const inv = invite && left > 0 ? invite : null;
@@ -133,7 +140,7 @@ export function Members({ be, house, onClose, onDetach }: { be: Backend; house: 
             <div key={a.id} className="flex items-center gap-2 py-1.5 text-[14px]">{house.people[a.personId] && <Avatar p={house.people[a.personId]} size={22} all={ppl} />}<span className="flex-1">{nameOf(a.personId) || a.name || ""} {a.text}</span><span className="text-[12px] text-ink-dim">{timeAgo(a.ts, now)}</span></div>
           ))}
         </Card>
-        {err && <ErrorNote text={err} />}
+        {err && <ActionToast text={err.text} onRetry={err.retry} onHide={() => setErr(null)} className="sticky bottom-2 z-10" />}
         <DetachDevice house={house} uid={me.id} onDetach={onDetach} label="ออกจากบ้านนี้" />
       </div>
     </Sheet>

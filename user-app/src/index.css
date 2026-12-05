@@ -211,3 +211,9 @@ body { background: #0b1118; color: var(--color-ink); font-family: var(--font-san
 .mobile-sheet > header { touch-action: none; padding-bottom: 12px; }
 html, body { overscroll-behavior: none; }
 @media (prefers-reduced-motion: reduce) { .sheet-up { animation: none; } }
+
+@keyframes spin { to { transform: rotate(360deg); } }
+.spin { animation: spin 1s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+.has-banner { padding-top: calc(40px + env(safe-area-inset-top)); }
+.has-banner .live-header { padding-top: 16px; }
