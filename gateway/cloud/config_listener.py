@@ -11,7 +11,7 @@ published on ab/gw/ui_cmd and then deleted from Firebase (the dashboard shows "r
 Unknown commands and entries older than ui_cmd_max_age_s are deleted without being published.
 The same process copies the "ใช่ / ไม่ใช่" dust-cause feedback into the accuracy table (ai/feedback.py).
 
-Fields (Farn's data contract): pm_alert, night_enabled, night_start, night_end, manual_fan_pct, fan_mode, filter_reset_ts.
+Fields: pm_alert, night_enabled, night_start, night_end, manual_fan_pct, fan_mode, filter_reset_ts.
 A missing or invalid field falls back to config.yaml. If Firebase cannot be reached the last good settings stay
 in use (and survive a restart through a small cache file), so the unit never stops because the internet is down.
 
