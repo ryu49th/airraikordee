@@ -12,6 +12,7 @@ import { Mark } from "../ui/Mark";
 type Step = "login" | "code" | "name" | "join";
 
 export const DEFAULT_ROOM = "ห้องนั่งเล่น";
+export const DEFAULT_HOUSE = "บ้านของเรา";
 const field = "min-h-12 w-full rounded-xl border border-glass-line bg-black/25 px-4 text-[18px] tracking-wider";
 const primary = "min-h-12 w-full rounded-full bg-white text-[16px] font-semibold text-[#12222e] disabled:opacity-60";
 
@@ -20,9 +21,10 @@ export function Register({ be, onDone, initial = "login", notice, onCancel }: { 
   const [step, setStep] = useState<Step>(initial);
   const [mode, setMode] = useState<"scan" | "type">(be.demoCode ? "scan" : "type");
   const [code, setCode] = useState(urlCode ?? "");
+  const [house, setHouse] = useState(DEFAULT_HOUSE);
   const [room, setRoom] = useState(DEFAULT_ROOM);
   const [confirm, setConfirm] = useState<string | null>(urlCode);
-  const [claimed, setClaimed] = useState<{ id: string } | null>(null);
+  const [claimed, setClaimed] = useState<{ id: string; code: string } | null>(null);
   const [invite, setInvite] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -31,21 +33,25 @@ export function Register({ be, onDone, initial = "login", notice, onCancel }: { 
   const fail = (e: unknown) => setErr(e instanceof BackendError ? e.message : "ทำไม่สำเร็จ ลองใหม่อีกครั้ง");
   const back = step === "code" ? "login" : step === "join" ? "login" : null;
 
-  // claim first so a room name error doesn't undo the registration
+  // claim first so a naming error doesn't undo the registration
   const claim = async (value = code) => {
     setBusy(true); setErr(null); setConfirm(null);
     try {
       const h = await be.claimDevice(normalizeClaimCode(value) || value, DEFAULT_ROOM);
-      if (be.householdEditing) { setClaimed(h); setStep("name"); } else onDone(h);
+      if (h.canName === false) return onDone(h);
+      setClaimed({ id: h.id, code: normalizeClaimCode(value) || value }); setStep("name");
     } catch (e) {
       fail(e); setCode(value); setMode("type"); setStep("code");
     } finally { setBusy(false); }
   };
-  const saveRoom = async () => {
+  const saveNames = async () => {
     if (!claimed) return;
+    const names = { house: house.trim() || DEFAULT_HOUSE, room: room.trim() || DEFAULT_ROOM };
     setBusy(true); setErr(null);
-    try { if (room.trim() !== DEFAULT_ROOM) await be.rename(claimed.id, { room: room.trim() }); onDone(claimed); }
-    catch (e) { fail(e); } finally { setBusy(false); }
+    try {
+      await be.nameDevice(claimed.id, claimed.code, names);
+      onDone({ id: claimed.id });
+    } catch (e) { fail(e); } finally { setBusy(false); }
   };
   const scan = async () => {
     setErr(null);
@@ -67,7 +73,7 @@ export function Register({ be, onDone, initial = "login", notice, onCancel }: { 
         {step === "login" && (
           <div className="flex flex-1 flex-col">
             <Mark size={56} className="mt-4" />
-            <div className="mt-3 text-[13px] text-ink-dim">ขั้นที่ 1 จาก 2</div>
+            <div className="mt-3 text-[13px] text-ink-dim">ขั้นที่ 1 จาก 3</div>
             <h1 className="mt-1 text-[28px] font-semibold leading-tight">ลงทะเบียน<br />พัดลมฟอกอากาศ</h1>
             <p className="mt-3 text-[16px] text-ink-dim">ผูกเครื่องกับบัญชีนี้ด้วยรหัสบนสติกเกอร์</p>
             <div className="mt-8 flex items-center gap-3 rounded-2xl border border-glass-line bg-glass p-3"><Avatar p={me} size={44} /><div><div className="text-[13px] text-ink-dim">เข้าสู่ระบบในชื่อ</div><div className="text-[17px] font-semibold">{me.name}</div></div></div>
@@ -81,7 +87,7 @@ export function Register({ be, onDone, initial = "login", notice, onCancel }: { 
         {step === "code" && (
           <div className="flex flex-1 flex-col">
             {notice && <p role="status" className="text-[14px] text-ink-dim">{notice}</p>}
-            <div className="mt-2 text-[13px] text-ink-dim">ขั้นที่ 2 จาก 2</div>
+            <div className="mt-2 text-[13px] text-ink-dim">ขั้นที่ 2 จาก 3</div>
             <h1 className="mt-1 text-[26px] font-semibold">รหัสบนตัวเครื่อง</h1>
             {be.demoCode && <div role="radiogroup" aria-label="วิธีใส่รหัส" className="mt-4 flex rounded-full bg-black/25 p-1">
               {([["scan", "สแกน QR", ScanLine], ["type", "พิมพ์รหัส", Keyboard]] as const).map(([id, l, I]) => (
@@ -101,7 +107,7 @@ export function Register({ be, onDone, initial = "login", notice, onCancel }: { 
               </div>
             ) : (
               <div className="mt-5 flex flex-1 flex-col">
-                {getScanner() && <button type="button" onClick={scan} className="mb-4 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-full border border-glass-line text-[16px] font-semibold"><ScanLine size={18} aria-hidden /> สแกน QR บนตัวเครื่อง</button>}
+                {getScanner() && <button type="button" onClick={scan} disabled={busy} className="mb-4 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-full border border-glass-line text-[16px] font-semibold"><ScanLine size={18} aria-hidden /> สแกน QR บนตัวเครื่อง</button>}
                 <label htmlFor={uid + "code"} className="text-[14px] text-ink-dim">รหัส 8 ตัว เช่น AB12-CD34</label>
                 <input id={uid + "code"} {...invalidProps(uid + "err", !!err)} className={field + " mt-1 text-center uppercase"} value={code} maxLength={9} autoCapitalize="characters" autoComplete="off" onChange={(e) => { setErr(null); setCode(e.target.value); }} />
                 {err && <ErrorNote id={uid + "err"} text={err} className="mt-2" />}
@@ -115,14 +121,17 @@ export function Register({ be, onDone, initial = "login", notice, onCancel }: { 
         {step === "name" && (
           <div className="flex flex-1 flex-col">
             <p role="status" className="mt-2 flex items-center gap-2 text-[14px] text-ink-dim"><Check size={16} aria-hidden /> ลงทะเบียนเครื่องแล้ว</p>
-            <h1 className="mt-1 text-[26px] font-semibold">ตั้งชื่อห้อง</h1>
-            <label htmlFor={uid + "room"} className="mt-5 text-[14px] text-ink-dim">ชื่อห้อง (ไม่ตั้งตอนนี้ก็ได้)</label>
-            <input id={uid + "room"} {...invalidProps(uid + "err", !!err)} className={field + " mt-1"} value={room} maxLength={30} onChange={(e) => { setErr(null); setRoom(e.target.value); }} />
+            <div className="mt-3 text-[13px] text-ink-dim">ขั้นที่ 3 จาก 3</div>
+            <h1 className="mt-1 text-[26px] font-semibold">ตั้งชื่อสถานที่และห้อง</h1>
+            <label htmlFor={uid + "house"} className="mt-5 text-[14px] text-ink-dim">ชื่อสถานที่</label>
+            <input id={uid + "house"} className={field + " mt-1"} value={house} maxLength={30} onFocus={(e) => e.target.select()} onChange={(e) => { setErr(null); setHouse(e.target.value); }} />
+            <label htmlFor={uid + "room"} className="mt-4 text-[14px] text-ink-dim">ชื่อห้อง</label>
+            <input id={uid + "room"} {...invalidProps(uid + "err", !!err)} className={field + " mt-1"} value={room} maxLength={30} onFocus={(e) => e.target.select()} onChange={(e) => { setErr(null); setRoom(e.target.value); }} />
             <div className="mt-3 flex flex-wrap gap-2">{["ห้องนั่งเล่น", "ห้องนอน", "ห้องทำงาน"].map((r) => <button key={r} onClick={() => setRoom(r)} className="min-h-11 rounded-full border border-glass-line px-4 text-[15px]">{r}</button>)}</div>
             {err && <ErrorNote id={uid + "err"} text={err} className="mt-3" />}
             <div className="register-spacer flex-1" />
-            <button className={primary} disabled={!room.trim() || busy} onClick={saveRoom}>{busy ? "กำลังบันทึก…" : "บันทึก"}</button>
-            <button className="mt-2 min-h-12 w-full text-[15px] text-ink-dim" disabled={busy} onClick={() => claimed && onDone(claimed)}>ข้าม</button>
+            <button className={primary} disabled={busy} onClick={saveNames}>{busy ? "กำลังบันทึก…" : "บันทึก"}</button>
+            <button className="mt-2 min-h-12 w-full text-[15px] text-ink-dim" disabled={busy} onClick={() => claimed && onDone({ id: claimed.id })}>ข้าม ใช้ชื่อเริ่มต้น</button>
           </div>
         )}
 

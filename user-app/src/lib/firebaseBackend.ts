@@ -57,12 +57,22 @@ export class FirebaseBackend implements Backend {
     }
   }
 
-  async claimDevice(code: string, room: string): Promise<{ id: string }> {
+  async claimDevice(code: string, room: string): Promise<{ id: string; canName?: boolean }> {
     const key = normalizeClaimCode(code);
     if (!key) throw new BackendError("bad_code", "รหัสไม่ถูกต้อง");
     try {
-      const { deviceId } = await this.callables.claimDevice({ code: key, room: room.trim().slice(0, 30) });
-      return { id: deviceId };
+      const { deviceId, canName } = await this.callables.claimDevice({ code: key, room: room.trim().slice(0, 30) });
+      return canName === false ? { id: deviceId, canName } : { id: deviceId };
+    } catch (error) {
+      throw deviceCallableError(error);
+    }
+  }
+
+  async nameDevice(_id: string, code: string, v: { house: string; room: string }): Promise<void> {
+    const key = normalizeClaimCode(code);
+    if (!key) throw new BackendError("bad_code", "รหัสไม่ถูกต้อง");
+    try {
+      await this.callables.claimDevice({ code: key, house: v.house.trim().slice(0, 30), room: v.room.trim().slice(0, 30) });
     } catch (error) {
       throw deviceCallableError(error);
     }

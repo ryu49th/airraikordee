@@ -1,8 +1,8 @@
 import { httpsCallable, type Functions } from "firebase/functions";
 import { ALREADY_HAS_DEVICE, BackendError, type LeaveChoice, type LeaveResult } from "./backend";
 
-export type ClaimRequest = { code: string; room: string };
-export type ClaimResult = { deviceId: string };
+export type ClaimRequest = { code: string; room: string; house?: string };
+export type ClaimResult = { deviceId: string; canName?: boolean };
 export type LeaveRequest = { deviceId: string } & LeaveChoice;
 
 const messages = {

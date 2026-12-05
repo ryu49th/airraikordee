@@ -261,6 +261,7 @@ export function mockBackend(world: World, personId: string): Backend {
       if (v.fanMax !== undefined) d.nightFanMax = v.fanMax;
     }),
     setPmAlert: async (id, v) => world.mutate(id, personId, `ตั้งแจ้งเตือนฝุ่นที่ ${v}`, (h) => { h.device.pmAlert = v; }),
+    nameDevice: async (id, _code, v) => world.mutate(id, personId, "เปลี่ยนชื่อ", (h) => { h.name = v.house; h.device.room = v.room; }),
     rename: async (id, v) => world.mutate(id, personId, "เปลี่ยนชื่อ", (h) => {
       if (v.house) h.name = v.house.trim().slice(0, 30);
       if (v.room) h.device.room = v.room.trim().slice(0, 30);

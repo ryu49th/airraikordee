@@ -53,7 +53,7 @@ export function LineChat({ be, modal = true }: { be: Backend; modal?: boolean })
     { label: hid ? "เปิดแอป" : "ลงทะเบียนอุปกรณ์", do: () => setLiff(true) },
     hid ? { label: "ฝุ่นตอนนี้", do: () => ask("ฝุ่นตอนนี้") } : { label: "เปิดแอป", do: () => setLiff(true) },
     { label: "ถามผู้ช่วย", do: () => { setMenu(false); } },
-    { label: "วิธีใช้", do: () => { push({ from: "me", text: "วิธีใช้" }); push({ from: "bot", text: "1) แตะ ลงทะเบียนอุปกรณ์ 2) สแกน QR ใต้เครื่อง 3) ตั้งชื่อห้อง แล้วใช้งานได้เลย เชิญคนในบ้านได้ที่หน้า สมาชิก" }); } },
+    { label: "วิธีใช้", do: () => { push({ from: "me", text: "วิธีใช้" }); push({ from: "bot", text: "1) แตะ ลงทะเบียนอุปกรณ์ 2) สแกน QR ใต้เครื่อง 3) ตั้งชื่อสถานที่และห้อง หรือข้าม แล้วใช้งานได้เลย เชิญคนในบ้านได้ที่หน้า สมาชิก" }); } },
   ];
   return (
     <div className="relative flex h-full flex-col bg-[#8c9bb0]" aria-label="แชต LINE (จำลอง)">

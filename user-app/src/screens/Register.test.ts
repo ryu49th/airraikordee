@@ -39,17 +39,17 @@ function setup(over: Partial<Backend>, editing = false) {
   return { be, onDone };
 }
 
-it("claims at the code step with the default room and goes straight home", async () => {
+it("claims at the code step with the default room, then asks for names", async () => {
   const claimDevice = vi.fn(async () => ({ id: "fan-1" }));
   const { onDone } = setup({ claimDevice });
   expect(button("ต่อไป")).toBeUndefined();
-  expect(host.textContent).toContain("ขั้นที่ 2 จาก 2");
+  expect(host.textContent).toContain("ขั้นที่ 2 จาก 3");
   type(input(), "ab12cd34");
   act(() => button("ลงทะเบียน")!.click());
   await flush();
   expect(claimDevice).toHaveBeenCalledWith("AB12-CD34", "ห้องนั่งเล่น");
-  expect(onDone).toHaveBeenCalledWith({ id: "fan-1" });
-  expect(host.textContent).not.toContain("ตั้งชื่อห้อง");
+  expect(onDone).not.toHaveBeenCalled();
+  expect(host.textContent).toContain("ขั้นที่ 3 จาก 3");
 });
 
 it("shows busy while claiming and ignores a second tap", async () => {
@@ -80,40 +80,45 @@ it("keeps a rejected code and shows the reason under the field", async () => {
   }
 });
 
-it("skips the room step when the room cannot be saved", async () => {
-  const rename = vi.fn();
-  setup({ claimDevice: vi.fn(async () => ({ id: "a" })), rename }, false);
+const names = () => [...host.querySelectorAll<HTMLInputElement>("input")];
+async function claimed(over: Partial<Backend>) {
+  const r = setup({ claimDevice: vi.fn(async () => ({ id: "a" })), ...over });
   type(input(), "AB12CD34");
   act(() => button("ลงทะเบียน")!.click());
   await flush();
-  expect(host.textContent).not.toContain("ชื่อห้อง");
-  expect(rename).not.toHaveBeenCalled();
-});
+  return r;
+}
 
-it("offers an optional room name when multi-user rules are live, and a skip", async () => {
-  const rename = vi.fn(async () => {});
-  const { onDone } = setup({ claimDevice: vi.fn(async () => ({ id: "a" })), rename }, true);
-  type(input(), "AB12CD34");
-  act(() => button("ลงทะเบียน")!.click());
-  await flush();
-  expect(onDone).not.toHaveBeenCalled();
-  expect(host.textContent).toContain("ตั้งชื่อห้อง");
-  type(input(), "ห้องนอน");
+it("saves the place and room names", async () => {
+  const nameDevice = vi.fn(async () => {});
+  const { onDone } = await claimed({ nameDevice });
+  type(names()[0], "คอนโด");
+  type(names()[1], "ห้องนอน");
   act(() => button("บันทึก")!.click());
   await flush();
-  expect(rename).toHaveBeenCalledWith("a", { room: "ห้องนอน" });
+  expect(nameDevice).toHaveBeenCalledWith("a", "AB12-CD34", { house: "คอนโด", room: "ห้องนอน" });
   expect(onDone).toHaveBeenCalledWith({ id: "a" });
 });
 
-it("leaves the device registered when the room step is skipped", async () => {
-  const rename = vi.fn();
-  const { onDone } = setup({ claimDevice: vi.fn(async () => ({ id: "a" })), rename }, true);
-  type(input(), "AB12CD34");
-  act(() => button("ลงทะเบียน")!.click());
+it("keeps the default names when skipped or left blank", async () => {
+  const nameDevice = vi.fn();
+  const skipped = await claimed({ nameDevice });
+  act(() => button("ข้าม ใช้ชื่อเริ่มต้น")!.click());
+  expect(skipped.onDone).toHaveBeenCalledWith({ id: "a" });
+  expect(nameDevice).not.toHaveBeenCalled();
+  act(() => root.unmount()); root = createRoot(host);
+  const blank = await claimed({ nameDevice });
+  type(names()[0], ""); type(names()[1], " ");
+  act(() => button("บันทึก")!.click());
   await flush();
-  act(() => button("ข้าม")!.click());
-  expect(rename).not.toHaveBeenCalled();
-  expect(onDone).toHaveBeenCalledWith({ id: "a" });
+  expect(blank.onDone).toHaveBeenCalled();
+  expect(nameDevice).toHaveBeenCalledWith("a", "AB12-CD34", { house: "บ้านของเรา", room: "ห้องนั่งเล่น" });
+});
+
+it("goes straight home when someone else owns the device", async () => {
+  const { onDone } = await claimed({ claimDevice: vi.fn(async () => ({ id: "a", canName: false })) });
+  expect(onDone).toHaveBeenCalled();
+  expect(host.textContent).not.toContain("ขั้นที่ 3 จาก 3");
 });
 
 it("asks to confirm a code from the address, then claims at once", async () => {
@@ -125,5 +130,6 @@ it("asks to confirm a code from the address, then claims at once", async () => {
   act(() => host.querySelector<HTMLButtonElement>('[role="dialog"] button')!.click());
   await flush();
   expect(claimDevice).toHaveBeenCalledWith("V2LM-5EN8", "ห้องนั่งเล่น");
-  expect(onDone).toHaveBeenCalled();
+  expect(onDone).not.toHaveBeenCalled();
+  expect(host.textContent).toContain("ขั้นที่ 3 จาก 3");
 });

@@ -222,3 +222,25 @@ test("custom-token sessions from before the cutoff are refused; password session
   const fresh = database({ ...seedClaims(), session_cutoff: { mail1: 600 } });
   assert.deepEqual(await claimDevice(fresh.root, as("mail1", custom({ auth_time: 601 })), 1000), { deviceId: "one" });
 });
+
+test("repeating the claim with names saves them for the owner", async () => {
+  const { root, read } = database(seedClaims());
+  await claim(root, "first");
+  await claimDevice(root, { auth: { uid: "first" }, data: { code: "AB12-CD34", house: " คอนโด ", room: "ห้องทำงาน" } }, 2000);
+  assert.equal(read().users.first.devices.one.room, "ห้องทำงาน");
+  assert.deepEqual(read().devices.one.meta, { name: "คอนโด", room: "ห้องทำงาน" });
+  await claim(root, "first");
+  assert.equal(read().devices.one.meta.room, "ห้องทำงาน");
+  await assert.rejects(claimDevice(root, { auth: { uid: "other" }, data: { code: "AB12-CD34", house: "x" } }, 3000), reason("code_used"));
+});
+
+test("a released device does not keep the last household's names, and names cannot use up a fresh code", async () => {
+  const { root, read } = database(seedClaims());
+  await assert.rejects(claimDevice(root, { auth: { uid: "first" }, data: { code: "AB12-CD34", house: "x" } }, 1000), reason("bad_code"));
+  assert.equal(read().claims["AB12-CD34"].used, false);
+  await claim(root, "first");
+  await claimDevice(root, { auth: { uid: "first" }, data: { code: "AB12-CD34", house: "คอนโด", room: "ห้องนอน" } }, 2000);
+  await leaveDevice(root, { auth: { uid: "first" }, data: { deviceId: "one", action: "leave" } }, 3000);
+  assert.equal(read().devices.one.meta?.name, undefined);
+  assert.equal(read().devices.one.meta?.room, undefined);
+});

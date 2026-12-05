@@ -48,11 +48,13 @@ async function changeAccount(root, change) {
 async function claimDevice(root, request, now = Date.now()) {
   const uid = await userUid(root, request);
   await rateLimit(root, uid, "claim", now);
-  const { code, room } = request.data || {};
+  const { code, room, house } = request.data || {};
   const raw = typeof code === "string" && code.trim().toUpperCase();
   if (!raw || !/^[A-Z0-9]{4}-?[A-Z0-9]{4}$/.test(raw)) throw failed("bad_code");
-  if (room !== undefined && (typeof room !== "string" || room.trim().length > 80)) {
-    throw new HttpsError("invalid-argument", "ชื่อห้องยาวเกินไปหรือไม่ถูกต้อง");
+  for (const name of [room, house]) {
+    if (name !== undefined && (typeof name !== "string" || name.trim().length > 80)) {
+      throw new HttpsError("invalid-argument", "ชื่อยาวเกินไปหรือไม่ถูกต้อง");
+    }
   }
   const plain = raw.replace("-", "");
   const dashed = plain.slice(0, 4) + "-" + plain.slice(4);
@@ -66,7 +68,18 @@ async function claimDevice(root, request, now = Date.now()) {
     const sameLink = active && active === deviceId && user.devices[active]?.code === claimKey;
     if (active && !sameLink) return { error: failed("already_has_device") };
     if (!validKey(deviceId) || typeof claim.used !== "boolean") return { error: failed("bad_code") };
-    if (claim.used) return sameLink ? { result: { deviceId } } : { error: failed("code_used") };
+    // the naming step repeats the claim with the names, since clients cannot write them
+    if (house !== undefined && !claim.used) return { error: failed("bad_code") };
+    if (claim.used) {
+      if (!sameLink) return { error: failed("code_used") };
+      if (house === undefined) return { result: claimed(state.devices?.[deviceId], uid, deviceId) };
+      const named = state.devices?.[deviceId];
+      if (room?.trim()) user.devices[deviceId].room = room.trim();
+      if (named?.owner_uid === uid) {
+        named.meta = { ...named.meta, ...(house.trim() && { name: house.trim() }), ...(room?.trim() && { room: room.trim() }) };
+      }
+      return { state, result: claimed(named, uid, deviceId) };
+    }
 
     const expiresAt = state.admin_claims?.[claimKey]?.expiresAt;
     if (typeof expiresAt === "number" && expiresAt <= now) return { error: failed("code_expired") };
@@ -88,8 +101,12 @@ async function claimDevice(root, request, now = Date.now()) {
     state.devices[deviceId].members ??= {};
     state.devices[deviceId].members[uid] = true;
     claim.used = true;
-    return { state, result: { deviceId } };
+    return { state, result: claimed(state.devices[deviceId], uid, deviceId) };
   });
+}
+
+function claimed(device, uid, deviceId) {
+  return device?.owner_uid === uid ? { deviceId } : { deviceId, canName: false };
 }
 
 function membersOf(state, deviceId) {
@@ -154,6 +171,9 @@ function removeDeviceLinks(state, deviceId, removed, nextOwner) {
   const device = state.devices?.[deviceId];
   if (device) {
     if (nextOwner === null) {
+      // the next household must not inherit these names
+      delete device.meta?.name;
+      delete device.meta?.room;
       delete device.owner_uid;
       delete device.members;
     } else {
