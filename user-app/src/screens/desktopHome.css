@@ -46,15 +46,6 @@
 
 .cc-topbar-inner { min-height: 60px; justify-content: space-between; gap: 12px; }
 .cc-brand { gap: 10px; font-size: 19px; font-weight: 600; }
-.cc-brand > span {
-  display: grid;
-  width: 34px;
-  height: 34px;
-  place-items: center;
-  border-radius: 9px;
-  background: #1f2c47;
-  color: var(--cc-accent);
-}
 
 .cc-members {
   gap: 8px;

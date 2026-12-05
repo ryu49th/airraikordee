@@ -1,11 +1,12 @@
 import { lazy, Suspense, type CSSProperties, type MouseEvent } from "react";
-import { Bell, Check, ChevronRight, Droplet, Filter, House as HouseIcon, RefreshCw, Thermometer, Users, Wind } from "lucide-react";
+import { Bell, Check, ChevronRight, Droplet, Filter, House as HouseIcon, RefreshCw, Thermometer, Users } from "lucide-react";
 import type { Backend, FanMode, House } from "../lib/backend";
 import type { DetailsTab, Panel } from "../lib/layout";
 import { clockLabel, groupAlerts, useAlertHistory } from "../lib/alerts";
 import { FAN_TARGET_PCT } from "../lib/fan";
 import { topMembers } from "../lib/members";
 import { Avatar } from "../ui/kit";
+import { Mark } from "../ui/Mark";
 import { ActionToast } from "../ui/states";
 import type { BandStyle } from "../ui/theme";
 import "./desktopHome.css";
@@ -97,7 +98,7 @@ export function DesktopHome({ be, house, now, online, band, panel, options, pend
     <section className="control-centre" aria-label="หน้าหลัก">
       <div className="cc-topbar">
         <div className="cc-frame cc-topbar-inner">
-          <p className="cc-brand"><span><Wind size={21} aria-hidden /></span>AirRaiKorDee</p>
+          <p className="cc-brand"><Mark size={32} />AirRaiKorDee</p>
           <button type="button" className="cc-members" aria-expanded={panel === "members"} aria-haspopup="dialog"
             aria-label={`สมาชิกในบ้าน ${house.members.length} คน`} onClick={(e) => onMembers(e.currentTarget)}>
             <span className="cc-avatars">{members.shown.map((member) => <Avatar key={member.personId}
