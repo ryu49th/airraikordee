@@ -2,7 +2,6 @@ import { useId, useState } from "react";
 import { ScanLine, Keyboard, ChevronLeft, Check } from "lucide-react";
 import type { Backend, House } from "../lib/backend";
 import { BackendError } from "../lib/backend";
-import { DEMO_CODE } from "../lib/world";
 import { normalizeClaimCode } from "../lib/logic.js";
 import { Avatar } from "../ui/kit";
 
@@ -13,7 +12,7 @@ const primary = "min-h-12 w-full rounded-full bg-white text-[16px] font-semibold
 
 export function Register({ be, onDone, initial = "login", onCancel }: { be: Backend; onDone: (h: House) => void; initial?: "login" | "code"; onCancel?: () => void }) {
   const [step, setStep] = useState<Step>(initial);
-  const [mode, setMode] = useState<"scan" | "type">("scan");
+  const [mode, setMode] = useState<"scan" | "type">(be.demoCode ? "scan" : "type");
   const [code, setCode] = useState("");
   const [room, setRoom] = useState("ห้องนั่งเล่น");
   const [invite, setInvite] = useState("");
@@ -35,11 +34,11 @@ export function Register({ be, onDone, initial = "login", onCancel }: { be: Back
         <div className="flex flex-1 flex-col">
           <div className="mt-6 text-[13px] text-ink-dim">ขั้นที่ 1 จาก 3</div>
           <h1 className="mt-1 text-[28px] font-semibold leading-tight">ลงทะเบียน<br />เครื่องฟอกอากาศ</h1>
-          <p className="mt-3 text-[16px] text-ink-dim">เข้าสู่ระบบด้วยบัญชี LINE ของคุณ เพื่อผูกเครื่องกับบ้านนี้</p>
+          <p className="mt-3 text-[16px] text-ink-dim">{be.multi ? "เข้าสู่ระบบด้วยบัญชี LINE ของคุณ เพื่อผูกเครื่องกับบ้านนี้" : "ผูกเครื่องกับบัญชีนี้ด้วยรหัสบนสติกเกอร์"}</p>
           <div className="mt-8 flex items-center gap-3 rounded-2xl border border-glass-line bg-glass p-3"><Avatar p={me} size={44} /><div><div className="text-[13px] text-ink-dim">เข้าสู่ระบบในชื่อ</div><div className="text-[17px] font-semibold">{me.name}</div></div></div>
           <div className="flex-1" />
           <button className={primary} onClick={() => setStep("code")}>ดำเนินการต่อ</button>
-          <button className="mt-2 min-h-12 w-full text-[15px] text-ink-dim" onClick={() => setStep("join")}>มีรหัสเชิญจากคนในบ้าน</button>
+          {be.multi && <button className="mt-2 min-h-12 w-full text-[15px] text-ink-dim" onClick={() => setStep("join")}>มีรหัสเชิญจากคนในบ้าน</button>}
         </div>
       )}
 
@@ -47,11 +46,11 @@ export function Register({ be, onDone, initial = "login", onCancel }: { be: Back
         <div className="flex flex-1 flex-col">
           <div className="mt-2 text-[13px] text-ink-dim">ขั้นที่ 2 จาก 3</div>
           <h1 className="mt-1 text-[26px] font-semibold">รหัสบนตัวเครื่อง</h1>
-          <div role="radiogroup" aria-label="วิธีใส่รหัส" className="mt-4 flex rounded-full bg-black/25 p-1">
+          {be.demoCode && <div role="radiogroup" aria-label="วิธีใส่รหัส" className="mt-4 flex rounded-full bg-black/25 p-1">
             {([["scan", "สแกน QR", ScanLine], ["type", "พิมพ์รหัส", Keyboard]] as const).map(([id, l, I]) => (
               <button key={id} role="radio" aria-checked={mode === id} onClick={() => setMode(id)} className={"flex min-h-11 flex-1 items-center justify-center gap-2 rounded-full text-[15px] " + (mode === id ? "bg-white font-semibold text-[#12222e]" : "text-ink-dim")}><I size={16} aria-hidden /> {l}</button>
             ))}
-          </div>
+          </div>}
           {mode === "scan" ? (
             <div className="mt-5 flex flex-1 flex-col">
               <div className="relative grid aspect-square place-items-center overflow-hidden rounded-3xl bg-black/50" aria-label="กล้องสแกน QR (จำลอง)">
@@ -61,7 +60,7 @@ export function Register({ be, onDone, initial = "login", onCancel }: { be: Back
               <p className="mt-3 text-center text-[14px] text-ink-dim">เล็งกล้องไปที่ QR ใต้เครื่องหรือบนกล่อง</p>
               {err && <p role="alert" className="mt-2 text-center text-[14px] text-danger">{err}</p>}
               <div className="flex-1" />
-              <button className={primary} onClick={() => { setCode(DEMO_CODE); setStep("name"); }}>จำลอง: สแกนสำเร็จ</button>
+              <button className={primary} onClick={() => { setCode(be.demoCode!); setStep("name"); }}>จำลอง: สแกนสำเร็จ</button>
             </div>
           ) : (
             <div className="mt-5 flex flex-1 flex-col">
@@ -79,6 +78,7 @@ export function Register({ be, onDone, initial = "login", onCancel }: { be: Back
         <div className="flex flex-1 flex-col">
           <div className="mt-2 text-[13px] text-ink-dim">ขั้นที่ 3 จาก 3</div>
           <h1 className="mt-1 text-[26px] font-semibold">เครื่องนี้อยู่ห้องไหน</h1>
+          {!be.multi && <p className="mt-2 text-[14px] text-ink-dim">ชื่อห้องยังบันทึกไม่ได้ ระบบจะใช้ชื่อเริ่มต้น</p>}
           <label htmlFor={uid + "room"} className="mt-5 text-[14px] text-ink-dim">ชื่อห้อง</label>
           <input id={uid + "room"} className={field + " mt-1"} value={room} maxLength={30} onChange={(e) => setRoom(e.target.value)} />
           <div className="mt-3 flex flex-wrap gap-2">{["ห้องนั่งเล่น", "ห้องนอน", "ห้องทำงาน"].map((r) => <button key={r} onClick={() => setRoom(r)} className="min-h-11 rounded-full border border-glass-line px-4 text-[15px]">{r}</button>)}</div>

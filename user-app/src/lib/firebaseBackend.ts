@@ -20,7 +20,8 @@ function fanModeOf(cfg: J, state: J): FanMode {
 
 export class FirebaseBackend implements Backend {
   readonly mock = false;
-  constructor(private db: Database, private uid: string, private profile: { name: string; color: number }) {}
+  lineLinkCode?: () => Promise<string>;
+  constructor(private db: Database, private uid: string, private profile: { name: string; color: number }, readonly multi = true, readonly signOut?: () => Promise<void>) {}
 
   private actEntry(text: string) { return { ts: Math.floor(Date.now() / 1000), uid: this.uid, name: this.profile.name, text }; }
 
@@ -42,6 +43,12 @@ export class FirebaseBackend implements Backend {
     if (!claim) throw new BackendError("bad_code", "ไม่พบรหัสนี้");
     if (claim.used) throw new BackendError("code_used", "รหัสนี้ถูกใช้ลงทะเบียนแล้ว");
     const id = claim.deviceId as string;
+    if (!this.multi) {
+      // the rules accept the link only while the code is unused, then the used flag only once the link exists
+      await set(ref(this.db, `users/${this.uid}/devices/${id}`), { code: key });
+      await set(ref(this.db, `claims/${key}/used`), true);
+      return this.read(id);
+    }
     const me = this.me();
     await update(ref(this.db), {
       [`users/${this.uid}/devices/${id}`]: { code: key },
@@ -54,6 +61,7 @@ export class FirebaseBackend implements Backend {
   }
 
   async joinHouse(inviteCode: string): Promise<House> {
+    if (!this.multi) throw new BackendError("denied", "ยังเชิญคนในบ้านไม่ได้");
     const code = inviteCode.trim().toUpperCase();
     const inv = await val(this.db, `invites/${code}`);
     if (!inv) throw new BackendError("bad_code", "ไม่พบรหัสเชิญนี้");
@@ -96,6 +104,7 @@ export class FirebaseBackend implements Backend {
       cause: cause ? { key: cause.cause, label: causeLabel(cause.cause), ts: num(cause.ts) ?? 0 } : null,
       charger: n2 ? { mode: String(n2.mode ?? "–"), batteryPct: num(n2.est_percent), fault: n2.fault ?? null } : null,
     };
+    if (!this.multi) d = { ...d, members: { [this.uid]: { role: "owner", name: this.profile.name, color: this.profile.color, joinedTs: 0 } }, activity: {}, invite: null };
     const members: Member[] = Object.entries<any>(d.members ?? {}).map(([pid, m]) => ({ personId: pid, role: m.role, joinedTs: num(m.joinedTs) ?? 0, online: false }));
     const people: Record<string, Person> = Object.fromEntries(Object.entries<any>(d.members ?? {}).map(([pid, m]) => [pid, { id: pid, name: m.name ?? "?", color: num(m.color) ?? 200 }]));
     const activity = Object.entries<any>(d.activity ?? {}).sort(([a], [b]) => (a < b ? 1 : -1)).slice(0, 30)
@@ -119,6 +128,7 @@ export class FirebaseBackend implements Backend {
       ["invite", () => ref(this.db, `devices/${id}/invite`)],
       ["activity", () => query(ref(this.db, `devices/${id}/activity`), orderByKey(), limitToLast(30))],
     ];
+    if (!this.multi) branches.splice(branches.findIndex(([p]) => p === "meta"));
     let ready = 0, failed = false;
     const seen = new Set<string>();
     const put = (path: string, v: unknown) => {
@@ -141,8 +151,10 @@ export class FirebaseBackend implements Backend {
     const n = { "1h": 60, "24h": 1440, "7d": 672 }[range];
     const snap = await get(query(ref(this.db, `devices/${id}/history/${series}`), orderByKey(), limitToLast(n)));
     const rows = (snap.val() ?? {}) as Record<string, any>;
-    return Object.keys(rows).map(Number).sort((a, b) => a - b)
-      .map((t) => ({ ts: t, pm25: num(rows[t].pm25_corrected) ?? num(rows[t].pm25), tempC: num(rows[t].temp_c), rh: num(rows[t].rh), fanPct: num(rows[t].fan_pct) }));
+    // the gateway does not write the 15-minute series yet
+    const used = range === "7d" && !Object.keys(rows).length ? ((await get(query(ref(this.db, `devices/${id}/history/node1`), orderByKey(), limitToLast(10080)))).val() ?? {}) as Record<string, any> : rows;
+    return Object.keys(used).map(Number).sort((a, b) => a - b)
+      .map((t) => ({ ts: t, pm25: num(used[t].pm25_corrected) ?? num(used[t].pm25), tempC: num(used[t].temp_c), rh: num(used[t].rh), fanPct: num(used[t].fan_pct) }));
   }
 
   async alerts(id: string): Promise<AlertRow[]> {
@@ -155,13 +167,15 @@ export class FirebaseBackend implements Backend {
   private write(id: string, paths: Record<string, unknown>, text: string | null) {
     const o: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(paths)) o[`devices/${id}/${k}`] = v;
-    if (text) {
+    if (text && this.multi) {
       const key = push(ref(this.db, `devices/${id}/activity`)).key;
       o[`devices/${id}/activity/${key}`] = this.actEntry(text);
     }
     return update(ref(this.db), o);
   }
-  private cfgPaths(v: Record<string, unknown>) { return Object.fromEntries(Object.entries(v).map(([k, x]) => ["config/" + k, x])); }
+  private cfgPaths(v: Record<string, unknown>) {
+    return Object.fromEntries(Object.entries({ ...v, updated_ts: Math.floor(Date.now() / 1000), updated_by: this.uid }).map(([k, x]) => ["config/" + k, x]));
+  }
 
   async setFan(id: string, mode: FanMode) {
     const v = mode === "auto" ? { fan_mode: "auto", manual_fan_pct: null } : { fan_mode: "manual", manual_fan_pct: mode === "quiet" ? 20 : 100 };

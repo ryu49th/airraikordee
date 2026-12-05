@@ -7,6 +7,11 @@ End-user app for normal home users: one air-quality status and the fan on the fi
 - `/` shows two pretend phones (owner and member) with a fake LINE chat each; `?view=app` shows only the app, `?view=line` only the chat.
 - Windows demo: `run-demo.bat` starts Lee's dashboard on :8000 and this app on :8001 side by side.
 
+## Production and demo builds
+- `npm run build` is the real app: Firebase on the current database rules (one person per unit; members, invites, room names and activity are hidden), email or LINE sign-in. It reads `/config.js` (public values, written at deploy time, not committed).
+- `VITE_DEV_MODE=true npm run build` is the demo with pretend data; none of it is in the real build.
+- Adapter check on the deployed rules: see the header of `src/lib/rules.emulator.test.ts`.
+
 ## LIFF entry pages
 - `/register` and `/add` (also `#/add` and `?liff.state=/add`) open the app on registration. `/add` works when a house already exists.
 - `VITE_LIFF_ID` at build time turns LIFF on; without it, or outside LINE, a banner says the data is sample data.

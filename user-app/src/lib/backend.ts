@@ -57,6 +57,13 @@ export class BackendError extends Error {
 
 export interface Backend {
   readonly mock: boolean;
+  /** false on the current database rules: one person per unit, no invites, names or activity. */
+  readonly multi: boolean;
+  /** demo only: the code the pretend camera "scans" */
+  readonly demoCode?: string;
+  /** typed fallback for linking LINE, for people who signed in with email */
+  lineLinkCode?(): Promise<string>;
+  signOut?(): Promise<void>;
   me(): Person;
   houses(): Promise<{ id: string; name: string }[]>;
   claimDevice(code: string, room: string): Promise<House>;

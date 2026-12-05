@@ -214,6 +214,8 @@ export function mockBackend(world: World, personId: string): Backend {
   const delay = <T,>(v: T, ms = 350) => new Promise<T>((res) => setTimeout(() => res(v), ms));
   return {
     mock: true,
+    multi: true,
+    demoCode: DEMO_CODE,
     me: () => me,
     houses: async () => myHouses().map((h) => ({ id: h.id, name: h.name })),
     claimDevice: async (code, room) => { await delay(null, 500); return world.createHouse(personId, code, room); },

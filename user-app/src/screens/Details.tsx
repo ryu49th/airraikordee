@@ -187,15 +187,16 @@ function Settings({ be, house }: { be: Backend; house: House }) {
   const save = (p: Promise<unknown>, revert?: () => void) =>
     p.then(() => setNote({ ok: true, text: "บันทึกแล้ว" }), () => { revert?.(); setNote({ ok: false, text: "บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง" }); });
   const field = "min-h-11 w-full rounded-xl border border-glass-line bg-black/25 px-3 text-[16px] disabled:opacity-70";
+  const [linkCode, setLinkCode] = useState<string | null>(null);
   return (
     <div className="space-y-4">
-      <Card>
+      {be.multi && <Card>
         <label className="block text-[14px] text-ink-dim" htmlFor={uid + "room"}>ชื่อห้อง</label>
         <input id={uid + "room"} className={field} value={room} maxLength={30} disabled={!owner} onChange={(e) => setRoom(e.target.value)} onBlur={() => !room.trim() ? setRoom(d.room) : room !== d.room && save(be.rename(house.id, { room }), () => setRoom(d.room))} />
         <label className="mt-3 block text-[14px] text-ink-dim" htmlFor={uid + "hname"}>ชื่อบ้าน</label>
         <input id={uid + "hname"} className={field} value={name} maxLength={30} disabled={!owner} onChange={(e) => setName(e.target.value)} onBlur={() => !name.trim() ? setName(house.name) : name !== house.name && save(be.rename(house.id, { house: name }), () => setName(house.name))} />
         {!owner && <p className="mt-2 text-[13px] text-ink-dim">เจ้าของเท่านั้นที่เปลี่ยนชื่อได้</p>}
-      </Card>
+      </Card>}
       <Card>
         <div className="flex items-baseline justify-between"><label htmlFor={uid + "pma"} className="text-[16px] font-semibold">แจ้งเตือนเมื่อฝุ่นเกิน</label><span className="tabular-nums">{pm} µg/m³</span></div>
         <Slider.Root className="relative mt-3 flex h-11 touch-none items-center" min={15} max={100} step={5} value={[pm]} onValueChange={([v]) => setPm(v)} onValueCommit={([v]) => save(be.setPmAlert(house.id, v), () => setPm(d.pmAlert))} aria-label="ระดับฝุ่นที่แจ้งเตือน">
@@ -226,6 +227,13 @@ function Settings({ be, house }: { be: Backend; house: House }) {
           </div>
         ) : <button onClick={() => setConfirmFilter(true)} className="mt-3 min-h-11 w-full rounded-full border border-glass-line">รีเซ็ตอายุไส้กรอง</button>}
       </Card>
+      {be.lineLinkCode && <Card>
+        <p className="text-[16px] font-semibold">เชื่อม LINE ด้วยรหัส</p>
+        <p className="text-[14px] text-ink-dim">ใช้เมื่อเข้าด้วยอีเมล ส่งข้อความตามนี้ในแชต LINE ภายใน 10 นาที</p>
+        {linkCode ? <p className="mt-3 text-center text-[20px] font-semibold tracking-widest">เชื่อม {linkCode}</p>
+          : <button onClick={() => be.lineLinkCode!().then(setLinkCode, () => setNote({ ok: false, text: "สร้างรหัสไม่สำเร็จ" }))} className="mt-3 min-h-11 w-full rounded-full border border-glass-line">สร้างรหัส</button>}
+      </Card>}
+      {be.signOut && <button onClick={() => void be.signOut!()} className="min-h-11 w-full rounded-full border border-glass-line">ออกจากระบบ</button>}
       <div role="status" aria-live="polite" className="pointer-events-none sticky bottom-2 flex min-h-9 justify-center">
         {note && <span className={"rounded-full bg-[#1b2836] px-4 py-2 text-[14px] shadow-lg " + (note.ok ? "text-[#5fd4a0]" : "text-danger")}>{note.text}</span>}
       </div>

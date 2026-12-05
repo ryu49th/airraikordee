@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "./index.css";
-import App from "./App";
 
-createRoot(document.getElementById("root")!).render(<StrictMode><App /></StrictMode>);
+// VITE_DEV_MODE=true builds the demo with pretend data; any other value leaves it out of the bundle
+const load = import.meta.env.VITE_DEV_MODE === "true" ? () => import("./App") : () => import("./real/RealApp");
+void load().then(({ default: Root }) => createRoot(document.getElementById("root")!).render(<StrictMode><Root /></StrictMode>));
