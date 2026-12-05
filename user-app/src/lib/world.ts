@@ -234,7 +234,7 @@ export function mockBackend(world: World, personId: string): Backend {
   const delay = <T,>(v: T, ms = 350) => new Promise<T>((res) => setTimeout(() => res(v), ms));
   return {
     mock: true,
-    multi: true,
+    householdEditing: true,
     demoCode: DEMO_CODE,
     me: () => me,
     houses: async () => myHouses().map((h) => ({ id: h.id, name: h.name })),
@@ -265,7 +265,7 @@ export function mockBackend(world: World, personId: string): Backend {
       if (v.house) h.name = v.house.trim().slice(0, 30);
       if (v.room) h.device.room = v.room.trim().slice(0, 30);
     }),
-    causeFeedback: async () => { await delay(null, 300); },
+    causeFeedback: async () => { await delay(null, 300); return false; },
     resetFilter: async (id) => world.mutate(id, personId, "เปลี่ยนไส้กรองใหม่", (h) => { h.device.filterPct = 100; h.device.filterClogging = false; }),
 
     createInvite: async (id) => {

@@ -16,7 +16,7 @@ export function Members({ be, house, onClose, onDetach }: { be: Backend; house: 
   const now = useNow();
   const me = be.me();
   const mine = house.members.find((m) => m.personId === me.id);
-  const owner = mine?.role === "owner";
+  const owner = be.householdEditing && mine?.role === "owner";
   const [err, setErr] = useState<string | null>(null);
   const [copied, setCopied] = useState<null | boolean>(null);
   const [ask, setAsk] = useState<Ask | null>(null);

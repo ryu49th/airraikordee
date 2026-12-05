@@ -64,7 +64,7 @@ export type LeaveResult = { ok: boolean; released: boolean };
 
 export interface Backend {
   readonly mock: boolean;
-  readonly multi: boolean;
+  readonly householdEditing: boolean;
   /** demo only: the code the pretend camera "scans" */
   readonly demoCode?: string;
   /** typed fallback for linking LINE, for people who signed in with email */
@@ -83,7 +83,7 @@ export interface Backend {
   setNight(houseId: string, v: { enabled?: boolean; start?: string; end?: string; fanMax?: number }): Promise<void>;
   setPmAlert(houseId: string, v: number): Promise<void>;
   rename(houseId: string, v: { house?: string; room?: string }): Promise<void>;
-  causeFeedback(houseId: string, causeTs: number, correct: boolean): Promise<void>;
+  causeFeedback(houseId: string, causeTs: number, correct: boolean): Promise<boolean>;
   resetFilter(houseId: string): Promise<void>;
 
   createInvite(houseId: string): Promise<{ code: string; expiresTs: number }>;

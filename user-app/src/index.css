@@ -206,6 +206,6 @@ body { background: #0b1118; color: var(--color-ink); font-family: var(--font-san
 
 @keyframes sheet-up { from { transform: translateY(100%); } to { transform: none; } }
 .sheet-up { animation: sheet-up .26s cubic-bezier(.2,.8,.2,1); }
-.sheet-up > header { touch-action: none; padding-bottom: 12px; }
+.mobile-sheet > header { touch-action: none; padding-bottom: 12px; }
 html, body { overscroll-behavior: none; }
 @media (prefers-reduced-motion: reduce) { .sheet-up { animation: none; } }
