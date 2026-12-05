@@ -211,6 +211,31 @@ def test_pm_high_after_ten_minutes_and_hysteresis():
     assert "pm_high" not in alerts(b.step())
 
 
+def test_pm_recovered_is_one_short_lived_alert_after_pm_high_ends():
+    b, mqtt, clock = make()
+    for _ in range(9):
+        node1(b, pm25=60)
+        b.step()
+        clock.t += 60
+    clock.t += 60
+    node1(b, pm25=60)
+    assert "pm_high" in alerts(b.step())
+    node1(b, pm25=30)
+    state = b.step()
+    assert "pm_high" not in alerts(state) and "pm_recovered" in alerts(state)
+    rec = [a for a in state["alerts"] if a["type"] == "pm_recovered"][0]
+    assert rec["level"] == "info" and rec["title"] == "ฝุ่นลดแล้ว"
+    clock.t += 61
+    node1(b, pm25=30)
+    assert "pm_recovered" not in alerts(b.step())
+
+
+def test_no_pm_recovered_when_pm_high_never_started():
+    b, mqtt, clock = make()
+    node1(b, pm25=20)
+    assert "pm_recovered" not in alerts(b.step())
+
+
 def test_pm_alert_follows_the_dashboard_setting():
     b, mqtt, clock = make()
     b.on_config(TOPIC_GW_CONFIG, {"pm_alert": 80})
@@ -255,7 +280,7 @@ def test_closed_loop_dust_raises_the_fan_and_cleans_the_room():
                 node.apply_cmd(c[1])
         fans.append(node.fan_pct)
         clock.t += 1
-    assert fans[30] == 25 and max(fans) >= 70 and fans[-1] <= 45
+    assert fans[30] <= 45 and max(fans) >= 70 and fans[-1] <= 45  # clean room: low fan; dust: up; then back down
 
 
 def test_closed_loop_charging_stops_when_nobody_is_there():
@@ -300,3 +325,18 @@ def test_dashboard_buttons():
     nobody(b)
     b.on_ui_cmd(TOPIC_GW_UI_CMD, {"cmd": "aim_person"})
     assert len(cmds(mqtt, "aim")) == 1
+
+
+def test_fan_steps_down_only_below_the_band_edge_minus_hysteresis():
+    b, mqtt, clock = make()
+    for pm in (36, 34, 36, 34, 33.5, 32):          # noise around the 35 edge of the 45 % / 70 % bands
+        node1(b, pm25=pm)
+        b.step()
+        clock.t += 1
+    assert [c["pct"] for c in cmds(mqtt, "fan")] == [70]       # 32 is low enough, but 70 % ran only 5 s
+    clock.t += 60
+    for pm in (32, 36):
+        node1(b, pm25=pm)
+        b.step()
+        clock.t += 1
+    assert [c["pct"] for c in cmds(mqtt, "fan")] == [70, 45, 70]  # down after the hold, up again at once

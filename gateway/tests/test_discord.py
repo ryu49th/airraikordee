@@ -235,3 +235,34 @@ def test_health_reset_filter_button():
     h.baseline = {"50": 900}
     h.on_ui_cmd(None, {"cmd": "reset_filter"})
     assert h.filter_hours == 0.0 and h.baseline == {}
+
+
+class FakeShare(object):
+    def __init__(self, url):
+        self.url = url
+        self.calls = []
+
+    def url_for(self, jpeg, alert):
+        self.calls.append(alert["type"])
+        return self.url
+
+
+def test_shared_photo_is_shown_by_link_and_never_attached():
+    n, hook, clock, _ = make(photo_reader=lambda path: b"jpeg")
+    n.photo_share = FakeShare("https://example.test/p.jpg")
+    n.on_survey(TOPIC_VISION_SURVEY, {"ts": clock.t, "snapshots": ["/x/1.jpg"]})
+    n.on_state(TOPIC_GW_STATE, pm_state([PM]))
+    drain(n)
+    payload, attached = hook.posts[0]
+    assert attached is None
+    assert payload["embeds"][0]["image"] == {"url": "https://example.test/p.jpg"}
+
+
+def test_failed_share_sends_text_only_not_the_file():
+    n, hook, clock, _ = make(photo_reader=lambda path: b"jpeg")
+    n.photo_share = FakeShare(None)
+    n.on_survey(TOPIC_VISION_SURVEY, {"ts": clock.t, "snapshots": ["/x/1.jpg"]})
+    n.on_state(TOPIC_GW_STATE, pm_state([PM]))
+    drain(n)
+    payload, attached = hook.posts[0]
+    assert attached is None and "image" not in payload["embeds"][0]

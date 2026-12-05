@@ -51,8 +51,11 @@ TOPIC_CAUSE_REQUEST = "ab/gw/cause/request"
 DEFAULTS = {
     "pm_alert": 35,
     "pm_alert_min": 10,
+    "pm_recovered_show_s": 60,
     "humidity_k": 0.5,
     "fan_table": [[15, 25], [35, 45], [55, 70], [100000, 100]],
+    "fan_hysteresis_ugm3": 3,    # step the fan down only this far below a band edge
+    "fan_min_hold_s": 60,        # and only after this long at the current speed
     "night_start": "22:00",
     "night_end": "06:00",
     "night_fan_max": 35,
@@ -76,10 +79,10 @@ TILT_LIMIT = 30.0
 TITLES = {
     "pm_high": "PM2.5 สูง", "charge_cut_temp": "หยุดชาร์จเพราะร้อนเกิน", "charge_fault": "ที่ชาร์จขัดข้อง",
     "battery_low": "แบตเตอรี่ต่ำ", "charge_full": "ชาร์จเต็มแล้ว", "filter_clogged": "ไส้กรองอุดตัน",
-    "stop_pressed": "กดปุ่มหยุด",
+    "stop_pressed": "กดปุ่มหยุด", "pm_recovered": "ฝุ่นลดแล้ว",
 }
 LEVELS = {"pm_high": "warn", "charge_cut_temp": "crit", "charge_fault": "crit", "battery_low": "warn",
-          "charge_full": "info", "filter_clogged": "warn", "stop_pressed": "info"}
+          "charge_full": "info", "filter_clogged": "warn", "stop_pressed": "info", "pm_recovered": "info"}
 
 
 def correct_pm(pm25, rh, k):
@@ -144,9 +147,12 @@ class Brain(object):
         self.charge_reason = None
         self.charge_block = None         # why charging is refused: docked / nobody / temp_unknown / hot
         self._fan_sent = (None, 0.0)
+        self._band_pct = None           # fan % of the PM band in use (for the step-down hysteresis)
+        self._band_since = 0.0
         self._charge_sent_at = 0.0
         self._idle_centred = False
         self._pm_high_since = None
+        self._recovered_until = 0
         self._clogged_since = None
         self.active = {}                 # alert type -> StateAlert
         self.stats = {"ticks": 0, "fan_cmds": 0, "aim_cmds": 0, "charge_cmds": 0}
@@ -315,6 +321,19 @@ class Brain(object):
         if self.pm25_corrected is None:
             return  # no fresh PM: leave the fan as it is
         pct = fan_from_table(self.pm25_corrected, self.c["fan_table"])
+        # Step down only once PM is fan_hysteresis_ugm3 below the band edge: PM noise around an edge would
+        # otherwise flip the fan every second or two (seen in the metrics of a simulated run).
+        # The loop itself also oscillates (more fan -> PM falls under the edge -> less fan -> PM back up), so a
+        # step down also waits until the fan has run fan_min_hold_s at the current speed. Steps up are immediate.
+        prev = self._band_pct
+        if prev is not None and pct < prev:
+            pct = max(pct, fan_from_table(self.pm25_corrected + float(self.c["fan_hysteresis_ugm3"]),
+                                          self.c["fan_table"]))
+            if now - self._band_since < float(self.c["fan_min_hold_s"]):
+                pct = prev
+        if pct != prev:
+            self._band_since = now
+        self._band_pct = pct
         if night:
             pct = min(pct, int(self.c["night_fan_max"]))
         self.fan_pct = pct
@@ -404,7 +423,11 @@ class Brain(object):
         high_for = now - self._pm_high_since if self._pm_high_since is not None else 0
         # starts after pm_alert_min above the limit, ends only below 90 % of it (no flapping around the limit)
         on = self._pm_high_since is not None and (high_for >= self.c["pm_alert_min"] * 60 or "pm_high" in self.active)
+        was_on = "pm_high" in self.active
         self._set_alert("pm_high", on, now, "PM2.5 %.0f µg/m³ เกิน %d นาน %d นาที" % (pm or 0, limit, high_for // 60))
+        if was_on and not on and pm is not None:
+            self._recovered_until = now + self.c["pm_recovered_show_s"]
+        self._set_alert("pm_recovered", now < self._recovered_until, now, "PM2.5 %.0f µg/m³ กลับสู่ระดับปกติ" % (pm or 0))
 
         mode2 = (node2 or {}).get("mode")
         fault = (node2 or {}).get("fault")
