@@ -144,7 +144,7 @@ try {
   await step("AI call: pinned model, no thinking budget, loading indicator, empty answer handled", async () => {
     const call = llmCalls.at(-1);
     assert.match(call.url, /models\/gemini-2\.5-flash:generateContent/);
-    assert.equal(call.config.thinkingConfig.thinkingBudget, 0);
+    assert.equal(call.config.thinkingConfig.thinkingLevel, "minimal");
     assert.ok(loadings.length >= 1 && loadings[0].chatId === "U1");
     assert.match((await webhook("ตอบว่าง ทดสอบ")).text, /ไม่แน่ใจ/);
   });
