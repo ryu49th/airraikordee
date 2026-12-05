@@ -339,3 +339,54 @@ def test_llm_advice_works_without_pm_and_manual_mode_wins():
     b.on_config(TOPIC_GW_CONFIG, {"fan_mode": "manual", "manual_fan_pct": 70})
     state = b.step()
     assert state["fan_pct"] == 70 and state["fan_source"] == "manual"
+
+
+def test_fan_goes_quiet_while_listening_after_the_wake_word():
+    from common.protocol import TOPIC_NODE1_EVENT
+    b, mqtt, clock = make({"fan_table": TABLE})
+    node1(b, pm25=80)                                   # table: 100 %
+    assert b.step()["fan_pct"] == 100
+    b.on_event(TOPIC_NODE1_EVENT, {"type": "wake"})
+    clock.t += 1
+    node1(b, pm25=80)
+    assert b.step()["fan_pct"] == 15 and cmds(mqtt, "fan")[-1]["pct"] == 15
+    clock.t += 15                                       # listening over: back to normal at once
+    node1(b, pm25=80)
+    assert b.step()["fan_pct"] == 100 and cmds(mqtt, "fan")[-1]["pct"] == 100
+
+
+def test_aim_pan_sign_flips_the_turn_direction():
+    b, mqtt, clock = make({"aim_pan_sign": -1})
+    node1(b, pan_deg=0.0)
+    person(b, pan_err=10.0)                             # person to the right in the image
+    b.step()
+    assert cmds(mqtt, "aim")[-1]["pan_deg"] < 0          # flipped: head turns the other way
+
+
+def test_spoken_fan_command_wins_for_voice_hold_s_then_ai_again():
+    from common.protocol import TOPIC_GW_AI_FAN, TOPIC_GW_VOICE, TOPIC_NODE1_EVENT
+    b, mqtt, clock = make({"fan_table": TABLE})
+    node1(b, pm25=10)
+    b.on_ai_fan(TOPIC_GW_AI_FAN, {"fan_pct": 35, "reason": "moderate"})
+    assert b.step()["fan_pct"] == 35
+    b.on_event(TOPIC_NODE1_EVENT, {"type": "wake"})
+    clock.t += 1
+    node1(b, pm25=10)
+    b.on_ai_fan(TOPIC_GW_AI_FAN, {"fan_pct": 35, "reason": "moderate"})
+    state = b.step()
+    assert state["fan_pct"] == 15 and state["fan_base_pct"] == 35      # listening dip; voice steps from 35
+    b.on_voice(TOPIC_GW_VOICE, {"intent": "fan_max", "fan_pct": 100})
+    clock.t += 1
+    node1(b, pm25=10)
+    state = b.step()
+    assert state["fan_pct"] == 100 and state["fan_source"] == "voice"
+    clock.minute = 23 * 60                              # night cap does not undo what the person asked
+    clock.t += 60
+    node1(b, pm25=10)
+    b.on_ai_fan(TOPIC_GW_AI_FAN, {"fan_pct": 35, "reason": "moderate"})
+    assert b.step()["fan_pct"] == 100
+    clock.minute = 12 * 60
+    clock.t += 600                                      # hold over: the AI decides again
+    node1(b, pm25=10)
+    b.on_ai_fan(TOPIC_GW_AI_FAN, {"fan_pct": 35, "reason": "moderate"})
+    assert b.step()["fan_source"] == "llm"

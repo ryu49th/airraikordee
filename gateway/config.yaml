@@ -87,6 +87,7 @@ decision:
   pm_alert_min: 10                  # pm_high after this many minutes above pm_alert
   fan_resend_s: 60                  # repeat the fan command (Node 1 forgets it after a reset)
   aim_gain: 0.8                     # P-controller gain on the person's pan/tilt error
+  aim_pan_sign: -1                  # head turned AWAY from people with +1 (tested 5 Dec 2026)
   clogged_ratio: 0.7                # filter_clogged when health's fan_rpm_ratio stays below this
   clogged_for_s: 600
   battery_low_pct: 25

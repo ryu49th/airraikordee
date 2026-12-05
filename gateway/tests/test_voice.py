@@ -5,7 +5,7 @@ import struct
 import wave
 
 from bridge.uart_bridge import UartBridge
-from common.protocol import (TOPIC_GW_CAUSE, TOPIC_GW_VISION, TOPIC_NODE1_AUDIO, TOPIC_NODE1_CMD,
+from common.protocol import (TOPIC_GW_CAUSE, TOPIC_GW_STATE, TOPIC_GW_VISION, TOPIC_NODE1_AUDIO, TOPIC_NODE1_CMD,
                              TOPIC_NODE1_TELEMETRY)
 from conftest import FakeMqtt
 from voice.voice import (DEFAULTS, REPLIES, TOPIC_CAUSE_REQUEST, TOPIC_GW_VOICE, TOPIC_VISION_CMD, AudioAssembler,
@@ -440,3 +440,19 @@ def test_claude_haiku_request_has_no_fallbacks():
     assert build_llm_request("x")["fallbacks"] == "default"          # Opus: server-side fallbacks on
     body = build_llm_request("x", "claude-haiku-5-5")
     assert body["model"] == "claude-haiku-5-5" and "fallbacks" not in body
+
+
+def test_full_speed_and_steps_from_the_speed_before_the_listening_dip():
+    v, mqtt, tts, _ = make("full speed please")
+    v.handle_clip(1, b"", 16000)
+    assert cmds(mqtt, "fan")[-1]["pct"] == 100 and tts.said[-1] == REPLIES["fan_max"]
+    voice_msgs = [m for m in mqtt.on(TOPIC_GW_VOICE) if "fan_pct" in m]
+    assert voice_msgs[-1]["fan_pct"] == 100              # decision holds it (voice_hold_s)
+
+    v, mqtt, tts, _ = make("ฟอกแรงขึ้น")
+    v.on_telemetry(TOPIC_NODE1_TELEMETRY, {"fan_pct": 15})            # quiet while listening
+    v.on_state(TOPIC_GW_STATE, {"mode": "idle", "fan_base_pct": 35})  # its normal speed
+    v.handle_clip(1, b"", 16000)
+    assert cmds(mqtt, "fan")[-1]["pct"] == 60            # 35 + 25, not 15 + 25
+    v.handle_clip(2, b"", 16000)
+    assert cmds(mqtt, "fan")[-1]["pct"] == 85

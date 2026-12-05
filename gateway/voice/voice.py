@@ -70,7 +70,7 @@ GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/%s:generat
 CLAUDE_MODEL = "claude-opus-5-5"   # default; config voice.claude_model overrides (e.g. claude-haiku-5-5)
 NO_FALLBACK_MODELS = ("claude-haiku-",)  # server-side refusal fallbacks are not offered for these
 
-INTENTS = ("aim", "fan_up", "fan_down", "why", "stop", "unknown")
+INTENTS = ("aim", "fan_up", "fan_down", "fan_max", "fan_min", "why", "stop", "unknown")
 PAN_LIMIT = 180.0
 TILT_LIMIT = 30.0
 
@@ -85,6 +85,7 @@ DEFAULTS = {
     "http_timeout_s": 8.0,
     "llm_timeout_s": 15.0,
     "fan_step_pct": 25,
+    "fan_min_pct": 15,
     "person_max_age_s": 2.0,
     "cause_fresh_s": 600,        # a cause younger than this is answered at once
     "cause_wait_s": 20,          # otherwise wait this long for cause_rules
@@ -119,6 +120,8 @@ REPLIES = {
 KEYWORDS = (
     ("stop", ("หยุด", "ปิดเครื่อง", "พอแล้ว", "stop")),
     ("why", ("ทำไมฝุ่น", "ฝุ่นมาจาก", "ฝุ่นเยอะ", "ฝุ่นเยอะจัง", "ทำไมอากาศ")),
+    ("fan_max", ("แรงสุด", "เต็มที่", "สุดแรง", "fullspeed", "maxspeed", "maximum")),
+    ("fan_min", ("เบาสุด", "เบาที่สุด", "ช้าสุด", "lowest", "minimum")),
     ("fan_up", ("แรงขึ้น", "แรงหน่อย", "เร่ง", "เพิ่มแรง", "เปิดแรง", "ฟอกแรง")),
     ("fan_down", ("เบาลง", "เบาหน่อย", "ลดแรง", "ช้าลง", "ค่อยลง", "เสียงดัง")),
     ("aim", ("หันมา", "มาทางนี้", "ทางนี้", "หันหน้า", "มองมา", "ตามมา")),
@@ -485,6 +488,8 @@ Pick the command they meant:
 - aim: turn to face the person speaking
 - fan_up: clean faster / stronger airflow
 - fan_down: clean slower / quieter
+- fan_max: fan at full speed / maximum
+- fan_min: fan at the lowest speed / as quiet as possible
 - why: asks why there is dust, where the dust comes from, or how the air is
 - stop: stop / turn off
 - unknown: none of these
@@ -684,6 +689,8 @@ class Voice(object):
         self._threads = []
         self._lock = threading.Lock()
         self._node1 = {}
+        self._fan_base = None             # decision's fan % before the listening dip (ab/gw/state fan_base_pct)
+        self.last_fan_pct = None          # fan % set by the last command, reported in ab/gw/voice
         self._vision = None
         self._vision_at = None
         self._cause = None
@@ -760,6 +767,9 @@ class Voice(object):
             self._vision_at = self.clock()
 
     def on_state(self, topic, msg):
+        if isinstance(msg.get("fan_base_pct"), (int, float)):
+            with self._lock:
+                self._fan_base = float(msg["fan_base_pct"])
         night = msg.get("mode") == "night"
         if night != self.night:
             log.info("night mode %s: replies %s", "on" if night else "off", "muted" if night else "spoken")
@@ -834,6 +844,9 @@ class Voice(object):
             self.busy = False
 
     def _report(self, result, wake_at):
+        if self.last_fan_pct is not None:
+            result["fan_pct"] = self.last_fan_pct      # decision keeps this speed for voice_hold_s
+            self.last_fan_pct = None
         if wake_at is not None:
             result["latency_s"] = round(self.clock() - wake_at, 2)
         self.mqtt.publish(TOPIC_GW_VOICE, result, qos=0)
@@ -852,9 +865,19 @@ class Voice(object):
         if intent == "stop":
             self._cmd({"cmd": "stop"})
             return self.say("stop")
+        if intent in ("fan_max", "fan_min"):
+            pct = 100 if intent == "fan_max" else int(self.c["fan_min_pct"])
+            self._cmd({"cmd": "fan", "pct": pct})
+            with self._lock:
+                self._node1["fan_pct"] = float(pct)
+                self._fan_base = float(pct)     # the next "stronger" steps from here
+            self.last_fan_pct = pct
+            return self.say(intent)
         if intent in ("fan_up", "fan_down"):
             with self._lock:
-                cur = self._node1.get("fan_pct")
+                # decision's normal speed: right after the wake word the fan is turned down to listen, and a step
+                # from that quiet speed would make "stronger" weaker than before
+                cur = self._fan_base if self._fan_base is not None else self._node1.get("fan_pct")
             cur = 50.0 if cur is None else cur
             step = float(self.c["fan_step_pct"]) * (1 if intent == "fan_up" else -1)
             pct = int(max(0, min(100, cur + step)))
@@ -863,6 +886,8 @@ class Voice(object):
             self._cmd({"cmd": "fan", "pct": pct})
             with self._lock:
                 self._node1["fan_pct"] = float(pct)
+                self._fan_base = float(pct)     # the next "stronger" steps from here
+            self.last_fan_pct = pct
             return self.say(intent)
         if intent == "aim":
             target = self.aim_target()
@@ -1032,8 +1057,11 @@ def main():
     tts = GoogleTts(tts_key, session, c, cache) if tts_key else GttsTts(c, os.path.join(data, "gtts_cache"))
     llm = make_llm(c, secret, session)
     pulse = "/run/user/%d/pulse/native" % os.getuid()
-    if "PULSE_SERVER" not in os.environ and os.path.exists(pulse):
-        os.environ["PULSE_SERVER"] = "unix:" + pulse  # paplay from a system service reaches the user's speaker
+    if "PULSE_SERVER" not in os.environ:
+        # Always the logged-in user's PulseAudio (it owns the Bluetooth headset), even if it is not up yet when this
+        # service starts at boot. Without PULSE_SERVER, paplay would autospawn a second PulseAudio with no headset
+        # and every reply would play into nothing (5 Dec 2026). With it, paplay fails until the user's one is up.
+        os.environ["PULSE_SERVER"] = "unix:" + pulse
     player = Player(c, os.path.join(data, "voice_tmp"))
 
     if args.prepare:
