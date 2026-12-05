@@ -152,3 +152,21 @@ test("dedupe day key comes from the event time; old days are found by range", ()
   assert.deepEqual(oldDays(["2020-01-01", "2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03"], now), ["2020-01-01", "2026-11-30", "2026-12-01"]);
   assert.equal(dayKey(now - 86400), "2026-12-02");
 });
+
+test("rich menu cells: ask prompt and the 4-cell menu definition", async () => {
+  assert.deepEqual(parseCommand("ถามผู้ช่วย"), { cmd: "ask_prompt" });
+  assert.deepEqual(parseCommand("ช่วยเหลือ"), { cmd: "help" });
+  assert.ok(createRequire(import.meta.url)("../functions/line.js").ASK_PROMPT.includes("ห้องฝุ่นเยอะไหม"));
+  process.env.LINE_CHANNEL_TOKEN = "x"; process.env.LIFF_ID = "123-abc";
+  const { MENUS } = await import("../line/richmenu.mjs");
+  for (const [state, m] of Object.entries(MENUS)) {
+    assert.deepEqual(m.size, { width: 2500, height: 1686 });
+    assert.equal(m.areas.length, 4);
+    assert.deepEqual(m.areas.map((a) => [a.bounds.x, a.bounds.y]), [[0, 0], [1250, 0], [0, 843], [1250, 843]]);
+    assert.equal(m.areas[1].action.uri, "https://liff.line.me/123-abc");
+    assert.equal(m.areas[2].action.text, "ถามผู้ช่วย");
+    assert.equal(m.areas[3].action.text, "ช่วยเหลือ");
+  }
+  assert.equal(MENUS.before.areas[0].action.label, "ลงทะเบียนเครื่อง");
+  assert.equal(MENUS.after.areas[0].action.label, "เพิ่มเครื่อง");
+});

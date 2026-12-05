@@ -15,6 +15,7 @@ const SECRET = defineSecret("LINE_CHANNEL_SECRET");
 const TOKEN = defineSecret("LINE_CHANNEL_TOKEN");
 const GEMINI_KEY = defineSecret("GEMINI_API_KEY");
 const LIFF_ID = defineString("LIFF_ID");
+const RICHMENU_AFTER = defineString("RICHMENU_AFTER", { default: "" });   // id printed by richmenu.mjs: the menu for users who have a device
 const LOGIN_CHANNEL_ID = defineString("LINE_LOGIN_CHANNEL_ID");
 const LLM_MODEL = defineString("LLM_MODEL", { default: "gemini-2.5-flash" });          // pinned: an alias like "-latest" can change mid-semester
 const AI_PER_DAY = 15;                                                  // per LINE user, keeps the free quota
@@ -84,6 +85,7 @@ async function link(lineUserId, code) {
     return "เชื่อมไม่สำเร็จ ลองส่งรหัสเดิมอีกครั้ง";
   }
   if (old && old.userId !== lineUserId) await push(old.userId, "บัญชีนี้ถูกเชื่อมกับ LINE อื่นแล้ว แจ้งเตือนจะไม่ส่งมาที่แชตนี้อีก ถ้าไม่ใช่คุณ ให้เปลี่ยนรหัสผ่านและเชื่อมใหม่");
+  if (devices.length && RICHMENU_AFTER.value()) await lineApi("user/" + lineUserId + "/richmenu/" + RICHMENU_AFTER.value(), {});
   return devices.length
     ? "เชื่อมเรียบร้อย จะส่งแจ้งเตือนมาที่แชตนี้\nพิมพ์ \"ข้อมูล\" เพื่อดูค่าฝุ่นตอนนี้"
     : "เชื่อมเรียบร้อย บัญชีนี้ยังไม่มีเครื่อง เพิ่มเครื่องในแดชบอร์ดด้วยรหัสบนสติกเกอร์";
@@ -135,6 +137,7 @@ async function answer(lineUserId, c) {
   if (!linked) return line.HOW_TO_LINK;
   if (c.cmd === "signup") return "บัญชีนี้เชื่อมแล้ว\n" + line.HELP;
   if (c.cmd === "help") return line.HELP;
+  if (c.cmd === "ask_prompt") return line.ASK_PROMPT;
   if (c.cmd === "unlink") return unlink(lineUserId, linked.uid);
   if (c.cmd === "bad_fan") return "พัดลมตั้งได้ 0 ถึง 100 เช่น \"พัดลม 60\"";
   const devices = await devicesOf(linked.uid);

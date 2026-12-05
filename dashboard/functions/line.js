@@ -34,6 +34,7 @@ function parseCommand(text) {
   const fan = t.match(/^(?:พัดลม|fan)\s*(\d{1,3})\s*%?$/i);
   if (fan) return Number(fan[1]) <= 100 ? { cmd: "fan", arg: Number(fan[1]) } : { cmd: "bad_fan" };
   if (/^(?:ยกเลิก|เลิกใช้|unlink)$/i.test(t)) return { cmd: "unlink" };
+  if (/^(?:ถามผู้ช่วย|ถาม)$/i.test(t)) return { cmd: "ask_prompt" };
   if (/^(?:ช่วยเหลือ|help|เมนู|\?)$/i.test(t) || !t) return { cmd: "help" };
   return { cmd: "ask", arg: t.slice(0, 300) };
 }
@@ -133,6 +134,7 @@ function formatAlert(a) {
 function isFresh(a, now) { return typeof a.ts !== "number" || now - a.ts <= ALERT_MAX_AGE_S; }
 
 const HOW_TO_LINK = "เชื่อมบัญชีก่อน: เปิดแดชบอร์ด สมัครและเพิ่มเครื่อง แล้วไปที่ ตั้งค่า > LINE กดสร้างรหัส และพิมพ์ \"เชื่อม <รหัส>\" ที่แชตนี้";
+const ASK_PROMPT = "ถามได้เลย พิมพ์เป็นประโยค เช่น \"ห้องฝุ่นเยอะไหม\" หรือ \"ควรเปิดพัดลมแรงไหม\" ตอบจากข้อมูลจริงของเครื่อง (วันละไม่เกิน 15 คำถาม)";
 const HELP = "พิมพ์:\n• ข้อมูล\n• สาเหตุ\n• พัดลม 60 หรือ พัดลม ออโต้\n• แดชบอร์ด\n• ยกเลิก (เลิกเชื่อม)\nหรือถามเป็นประโยค เช่น \"ห้องฝุ่นเยอะไหม\"";
 
-module.exports = { buildPrompt, extractAnswer, verifySignature, parseCommand, formatStatus, formatCause, formatAlert, isFresh, fanConfig, pmBand, codeFresh, finishReason, apiBase, eventDay, oldDays, dayKey, STALE_S, LOGIN_ORIGINS, HELP, HOW_TO_LINK, ADVICE_TH, LINK_RE };
+module.exports = { buildPrompt, extractAnswer, verifySignature, parseCommand, formatStatus, formatCause, formatAlert, isFresh, fanConfig, pmBand, codeFresh, finishReason, apiBase, eventDay, oldDays, dayKey, STALE_S, LOGIN_ORIGINS, HELP, ASK_PROMPT, HOW_TO_LINK, ADVICE_TH, LINK_RE };
