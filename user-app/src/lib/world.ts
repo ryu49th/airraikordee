@@ -218,6 +218,7 @@ export function mockBackend(world: World, personId: string): Backend {
     demoCode: DEMO_CODE,
     me: () => me,
     houses: async () => myHouses().map((h) => ({ id: h.id, name: h.name })),
+    deviceExists: async (id) => world.houses.has(id),
     claimDevice: async (code, room) => { await delay(null, 500); return world.createHouse(personId, code, room); },
     joinHouse: async (code) => { await delay(null, 400); return world.join(personId, code); },
     watchHouse: (id, cb, onError) => world.watch(id, (h) => {

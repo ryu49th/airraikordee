@@ -65,7 +65,8 @@ export interface Backend {
   lineLinkCode?(): Promise<string>;
   signOut?(): Promise<void>;
   me(): Person;
-  houses(): Promise<{ id: string; name: string }[]>;
+  houses(): Promise<{ id: string }[]>;
+  deviceExists(id: string): Promise<boolean>;
   claimDevice(code: string, room: string): Promise<House>;
   joinHouse(inviteCode: string): Promise<House>;
   watchHouse(houseId: string, cb: (h: House) => void, onError?: (e: BackendError) => void): Unsub;

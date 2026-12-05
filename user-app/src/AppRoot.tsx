@@ -1,6 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { MotionConfig } from "framer-motion";
 import type { Backend, House } from "./lib/backend";
+import { activeDeviceOf } from "./lib/activeDevice";
 import { useHouse } from "./lib/useHouse";
 import { Register } from "./screens/Register";
 import { useWideLayout, visiblePanel, type Panel } from "./lib/layout";
@@ -24,6 +25,8 @@ function Notice({ title, text, action, onAction }: { title: string; text: string
 export function AppRoot({ be, modal = true, phone = false, start = null }: { be: Backend; modal?: boolean; phone?: boolean; start?: Route }) {
   const [adding, setAdding] = useState(start === "add");
   const [houseId, setHouseId] = useState<string | null | undefined>(undefined);
+  const [missing, setMissing] = useState(false);
+  const [reload, setReload] = useState(0);
   const [loadErr, setLoadErr] = useState(false);
   const [removed, setRemoved] = useState(false);
   const [selection, setSelection] = useState<Panel | null>();
@@ -52,8 +55,17 @@ export function AppRoot({ be, modal = true, phone = false, start = null }: { be:
   }, [wide, panel, host, closePanel]);
   const leaving = useRef(false);   // our own leave also makes the listener say "denied": that is not "removed"
   const { house, error } = useHouse(be, houseId ?? null);
-  const load = useCallback(() => { setLoadErr(false); setHouseId(undefined); be.houses().then((l) => setHouseId(l[0]?.id ?? null), () => setLoadErr(true)); }, [be]);
-  useEffect(load, [load]);
+  useEffect(() => {
+    let active = true;
+    setLoadErr(false);
+    setHouseId(undefined);
+    activeDeviceOf(be).then((device) => {
+      if (!active) return;
+      setMissing(device.status === "missing");
+      setHouseId(device.status === "found" ? device.id : null);
+    }, () => { if (active) setLoadErr(true); });
+    return () => { active = false; };
+  }, [be, reload]);
   useEffect(() => { if (error?.code === "denied" && !leaving.current) { setRemoved(true); setSelection(undefined); setHouseId(null); } }, [error]);
   useEffect(() => { leaving.current = false; }, [houseId]);   // cleared only after the old listener is gone
   useEffect(() => { if (!house && houseId) { const t = setTimeout(() => setLoadErr(true), 12000); return () => clearTimeout(t); } }, [house, houseId]);
@@ -61,8 +73,9 @@ export function AppRoot({ be, modal = true, phone = false, start = null }: { be:
   return (
     <MotionConfig reducedMotion="user">
       <div className={wide ? "web-layout h-full" : "mx-auto h-full max-w-[480px]"}>
-        {loadErr || (error && error.code !== "denied") ? <Notice title="เชื่อมต่อไม่ได้" text="ตรวจอินเทอร์เน็ตแล้วลองใหม่อีกครั้ง" action="ลองใหม่" onAction={load} />
+        {loadErr || (error && error.code !== "denied") ? <Notice title="เชื่อมต่อไม่ได้" text="ตรวจอินเทอร์เน็ตแล้วลองใหม่อีกครั้ง" action="ลองใหม่" onAction={() => setReload((n) => n + 1)} />
           : houseId === undefined ? <div className={shell}>กำลังเปิด…</div>
+          : missing ? <Notice title="ไม่พบเครื่อง" text="เครื่องที่ผูกกับบัญชีนี้อาจถูกถอดแล้ว" action="ลองใหม่" onAction={() => setReload((n) => n + 1)} />
           : adding ? <Register be={be} initial={houseId ? "code" : "login"} onCancel={houseId ? () => setAdding(false) : undefined} onDone={(h: House) => { setAdding(false); setHouseId(h.id); }} />
           : houseId === null ? (removed ? <Notice title="คุณไม่ได้อยู่ในบ้านนี้แล้ว" text="เจ้าของเชิญคุณออก ถ้าเป็นความผิดพลาด ขอรหัสเชิญใหม่จากเจ้าของ" action="ตกลง" onAction={() => setRemoved(false)} />
               : <Register be={be} onDone={(h: House) => setHouseId(h.id)} />)

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Menu, X, Send } from "lucide-react";
 import type { Backend, House } from "../lib/backend";
+import { activeDeviceOf } from "../lib/activeDevice";
 import { AppRoot } from "../AppRoot";
 import { bandStyle } from "../ui/theme";
 import { useNow } from "../lib/useHouse";
@@ -19,8 +20,13 @@ export function LineChat({ be, modal = true }: { be: Backend; modal?: boolean })
   const push = (m: Omit<Msg, "id">) => setMsgs((x) => [...x, { ...m, id: seq.current++ }]);
   const now = useNow(3000);
 
-  const refresh = () => be.houses().then((l) => setHid(l[0]?.id ?? null));
-  useEffect(() => { refresh(); }, [be, liff]);
+  useEffect(() => {
+    let active = true;
+    activeDeviceOf(be).then((device) => {
+      if (active) setHid(device.status === "found" ? device.id : null);
+    }, () => { if (active) setHid(null); });
+    return () => { active = false; };
+  }, [be, liff]);
   useEffect(() => (hid ? be.watchHouse(hid, setHouse) : undefined), [be, hid]);
   useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [msgs]);
 

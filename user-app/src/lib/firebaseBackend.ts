@@ -29,11 +29,22 @@ export class FirebaseBackend implements Backend {
 
   async houses() {
     const mine = (await val(this.db, `users/${this.uid}/devices`)) ?? {};
-    const rows = await Promise.all(Object.keys(mine).map(async (id) => {
-      try { return { id, name: ((await val(this.db, `devices/${id}/meta/name`)) as unknown as string) ?? "บ้านของเรา" }; }
-      catch { return null; }   // a stale link (unit released, access gone) must not block the others
-    }));
-    return rows.filter((r): r is { id: string; name: string } => r !== null);
+    return Object.keys(mine).map((id) => ({ id }));
+  }
+
+  async deviceExists(id: string): Promise<boolean> {
+    const path = `devices/${id}`;
+    try {
+      const current = await Promise.all([
+        val(this.db, `${path}/meta`),
+        val(this.db, `${path}/telemetry/node1/latest`),
+      ]);
+      // Older devices may only have data outside the live branches.
+      return current.some((branch) => branch !== null) || await val(this.db, path) !== null;
+    } catch (error) {
+      if (error instanceof Error && error.message.toLowerCase().includes("permission_denied")) return false;
+      throw error;
+    }
   }
 
   async claimDevice(code: string, room: string): Promise<House> {
