@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Member } from "./backend";
 import { DEMO_CODE, World } from "./world";
-import { FULL_MESSAGE, MEMBER_CAP, filterMembers, isFull, topMembers } from "./members";
+import { FULL_MESSAGE, MEMBER_CAP, filterMembers, readHouseMembers, isFull, topMembers } from "./members";
 
 const mk = (n: number): { members: Member[]; activity: any[]; people: Record<string, any> } => {
   const members: Member[] = Array.from({ length: n }, (_, i) => ({ personId: "p" + i, role: i === 0 ? "owner" : "member", joinedTs: 1000 + i, online: true }));
@@ -44,5 +44,35 @@ describe("house cap", () => {
     const live = w.houses.get(h.id)!; live.invite = { code: "LAST01", expiresTs: 1_800_000_000 + 600 };
     expect(() => w.join("person-9", "LAST01")).toThrow(FULL_MESSAGE);
     expect(FULL_MESSAGE).toContain("เต็มแล้ว");
+  });
+});
+
+describe("stored account memberships", () => {
+  const me = { id: "self", name: "ฉัน", color: 160 };
+
+  it("reads callable memberships and uses owner_uid for the role", () => {
+    const stored = { self: true, other: { role: "owner", name: "เมย์" } } as const;
+    const house = readHouseMembers(me, stored, "self");
+    expect(house.members).toMatchObject([
+      { personId: "self", role: "owner" },
+      { personId: "other", role: "member" },
+    ]);
+    expect(house.people.other.name).toBe("เมย์");
+  });
+
+  it("recognizes an owner_uid entry even without a matching member record", () => {
+    const house = readHouseMembers(me, { other: true }, "self");
+    expect(house.members).toEqual(expect.arrayContaining([
+      expect.objectContaining({ personId: "self", role: "owner" }),
+      expect.objectContaining({ personId: "other", role: "member" }),
+    ]));
+    expect(house.people.other.name).toBe("สมาชิก 1");
+  });
+
+  it("uses legacy roles and preserves a legacy owner's access", () => {
+    expect(readHouseMembers(me, { self: { role: "member", joinedTs: 100 } }).members).toMatchObject([
+      { personId: "self", role: "member", joinedTs: 100 },
+    ]);
+    expect(readHouseMembers(me, null).members).toMatchObject([{ personId: "self", role: "owner" }]);
   });
 });

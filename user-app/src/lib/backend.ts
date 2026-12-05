@@ -64,7 +64,6 @@ export type LeaveResult = { ok: boolean; released: boolean };
 
 export interface Backend {
   readonly mock: boolean;
-  /** false on the current database rules: one person per unit, no invites, names or activity. */
   readonly multi: boolean;
   /** demo only: the code the pretend camera "scans" */
   readonly demoCode?: string;

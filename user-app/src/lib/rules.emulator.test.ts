@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { beforeAll, describe, expect, it } from "vitest";
 import { deleteApp, initializeApp } from "firebase/app";
 import { connectDatabaseEmulator, getDatabase, goOffline, ref, set } from "firebase/database";
+import { activeDeviceOf } from "./activeDevice";
 import { FirebaseBackend } from "./firebaseBackend";
 
 const host = process.env.RTDB_EMULATOR;
@@ -33,21 +34,31 @@ describe.skipIf(!host)("adapter on the current rules", () => {
     const uid = "line:U0123456789abcdef0123456789abcdef";
     const callables = {
       leaveDevice: async () => ({ ok: true, released: false }),
-      claimDevice: async ({ code }: { code: string }) => {
+      claimDevice: async ({ code, room }: { code: string; room: string }) => {
         const claim = await (await admin(`claims/${code}`, "GET")).json();
         if (!claim || claim.used) throw new Error("Claim unavailable");
-        await admin(`users/${uid}/devices/${D}`, "PUT", JSON.stringify({ code }));
+        await admin(`users/${uid}/devices/${D}`, "PUT", JSON.stringify({ code, room }));
+        await admin(`devices/${D}/owner_uid`, "PUT", JSON.stringify(uid));
+        await admin(`devices/${D}/members`, "PUT", JSON.stringify({ [uid]: true, U2: true }));
         await admin(`claims/${code}/used`, "PUT", "true");
         return { deviceId: D };
       },
     };
-    const be = new FirebaseBackend(as(uid, "u0123@line.airraikordee.example"), uid, { name: "ผู้ใช้", color: 160 }, callables, false);
+    const be = new FirebaseBackend(as(uid, "u0123@line.airraikordee.example"), uid, { name: "ผู้ใช้", color: 160 }, callables);
     expect(await be.houses()).toEqual([]);
     const house = await be.claimDevice("AB12-CD34", "ห้องนอน");
     expect(house.id).toBe(D);
     expect((await be.houses()).map((x) => x.id)).toEqual([D]);
-    const seen = await new Promise<number | null>((resolve, reject) => { const off = be.watchHouse(D, (x) => { resolve(x.reading.pm25); queueMicrotask(off); }, reject); });
-    expect(seen).toBe(17);
+    expect(await activeDeviceOf(be)).toEqual({ status: "found", id: D });
+    const seen = await new Promise<import("./backend").House>((resolve, reject) => {
+      const off = be.watchHouse(D, (x) => { resolve(x); queueMicrotask(off); }, reject);
+    });
+    expect(seen.reading.pm25).toBe(17);
+    expect(seen.device.room).toBe("ห้องนอน");
+    expect(seen.members).toEqual(expect.arrayContaining([
+      expect.objectContaining({ personId: uid, role: "owner" }),
+      expect.objectContaining({ personId: "U2", role: "member" }),
+    ]));
     await be.setFan(D, "strong");
     await be.setNight(D, { enabled: true, start: "22:00", end: "06:00", fanMax: 35 });
     await be.setPmAlert(D, 40);
@@ -61,6 +72,8 @@ describe.skipIf(!host)("adapter on the current rules", () => {
     const other = new FirebaseBackend(as("U2", "other@example.com"), "U2", { name: "b", color: 1 }, callables, false);
     expect(await other.houses()).toEqual([]);
     await expect(other.claimDevice("AB12-CD34", "x")).rejects.toThrow();
+    await admin("users/U2/devices/old-link", "PUT", JSON.stringify({ code: "stale" }));
+    expect(await activeDeviceOf(other)).toEqual({ status: "missing" });
     await expect(set(ref(as("U3", "c@example.com"), `devices/${D}/config/pm_alert`), 50)).rejects.toThrow();
   });
 
