@@ -59,6 +59,14 @@ const ADVICE = {
   filter_clogged: "เปลี่ยนไส้กรอง แล้วกดปุ่มเปลี่ยนไส้กรองแล้วในแอป",
   stop_pressed: "ถ้าคุณไม่ได้กดเอง ให้ไปดูที่เครื่อง",
 };
+// gateway text for these types is a diagnostic, not something to show an owner
+const PLAIN = {
+  sensor_fail: { title: "อ่านอุณหภูมิและความชื้นไม่ได้", text: "ค่าอุณหภูมิและความชื้นอาจไม่อัปเดต ถ้าเป็นบ่อยให้แจ้งทีมดูแล" },
+  uart_fail: { title: "เครื่องไม่ตอบคำสั่ง", text: "ส่วนควบคุมพัดลมไม่ตอบคำสั่งล่าสุด" },
+  node_offline: { title: "เครื่องขาดการติดต่อ", text: "บางส่วนของเครื่องไม่ส่งข้อมูล" },
+  charge_cut_temp: { title: "หยุดชาร์จเพราะร้อนเกิน", text: "ระบบหยุดชาร์จเองเพื่อความปลอดภัย" },
+  charge_fault: { title: "ที่ชาร์จขัดข้อง", text: "กล่องชาร์จหยุดทำงาน" },
+};
 const LEVEL_TAG = { info: "", warn: "เตือน: ", crit: "ด่วน: " };
 const PM_BANDS = [[15, "ดีมาก"], [25, "ดี"], [37.5, "ปานกลาง"], [75, "เริ่มมีผลต่อสุขภาพ"], [Infinity, "มีผลต่อสุขภาพ"]];
 const MODE = { aim_person: "หันไปทางคน", survey: "สำรวจห้อง", night: "โหมดกลางคืน", idle: "พัก" };
@@ -94,4 +102,4 @@ const WELCOME_CARD = {
   alt: "ยินดีต้อนรับสู่ AirRaiKorDee กดเพื่อลงทะเบียนเครื่อง",
 };
 
-module.exports = { WELCOME_CARD, ALERT, cmdLine, COMMANDS, HELP, HOW_TO_LINK, WELCOME, ASK_PROMPT, T, ADVICE, LEVEL_TAG, PM_BANDS, MODE, CHARGE, CAUSE, BTN, MENU_QUICK, FAN_QUICK };
+module.exports = { WELCOME_CARD, ALERT, cmdLine, COMMANDS, HELP, HOW_TO_LINK, WELCOME, ASK_PROMPT, T, ADVICE, PLAIN, LEVEL_TAG, PM_BANDS, MODE, CHARGE, CAUSE, BTN, MENU_QUICK, FAN_QUICK };

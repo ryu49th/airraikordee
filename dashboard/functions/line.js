@@ -123,7 +123,8 @@ function formatStatus(snap, now) {
 const { LEVEL_TAG, ADVICE: ADVICE_TH } = C;
 function formatAlert(a) {
   const advice = ADVICE_TH[a.type];
-  return [`${LEVEL_TAG[a.level] || ""}${a.title}`, a.text, advice && T.adviceLabel + advice].filter(Boolean).join("\n");
+  const shown = C.PLAIN[a.type] || a;
+  return [`${LEVEL_TAG[a.level] || ""}${shown.title}`, shown.text, advice && T.adviceLabel + advice].filter(Boolean).join("\n");
 }
 // old records uploaded after an outage are history, not news (and each push costs message quota)
 function isFresh(a, now) { return typeof a.ts !== "number" || now - a.ts <= ALERT_MAX_AGE_S; }
@@ -173,7 +174,8 @@ function alertParts(a, opts = {}) {
   const A = C.ALERT, room = opts.room || A.room, now = opts.now || Date.now() / 1000;
   const advice = ADVICE_TH[a.type];
   const level = alertLevel(a);
-  let head = a.title, reason = a.text || "", action = advice || "";
+  const shown = C.PLAIN[a.type] || a;
+  let head = shown.title, reason = shown.text || "", action = advice || "";
   if (a.type === "pm_high") {
     const n = pmOf(a), band = pmBandOf(n);
     head = n == null ? `${room} ฝุ่นสูง` : `${room} ฝุ่นสูง ${n}`; action = band.action;

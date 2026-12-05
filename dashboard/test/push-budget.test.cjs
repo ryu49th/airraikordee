@@ -199,8 +199,19 @@ test("pm_high repeats only after 60 minutes, per device", async () => {
 
 test("types without a window are not deduplicated", async () => {
   const w = setup();
-  await w.alert("charge_fault");
-  await w.alert("charge_fault");
+  await w.alert("stop_pressed");
+  await w.alert("stop_pressed");
+  assert.equal(w.sent.length, 2);
+});
+
+test("a flapping sensor pushes once per six hours", async () => {
+  const w = setup();
+  await w.alert("sensor_fail");
+  w.time += 400;
+  await w.alert("sensor_fail");
+  assert.equal(w.sent.length, 1);
+  w.time += 6 * 3600;
+  await w.alert("sensor_fail");
   assert.equal(w.sent.length, 2);
 });
 
