@@ -12,7 +12,18 @@ function stale(){var k="stale-reload",now=Date.now();try{if(now-Number(sessionSt
 if(document.getElementById(k+"-note"))return;var d=document.createElement("div");d.id=k+"-note";d.setAttribute("role","alert");d.style.cssText="position:fixed;inset:0;z-index:100;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;background:#13222f;font:18px/1.5 sans-serif";var p=document.createElement("p");p.textContent="มีเวอร์ชันใหม่ กดโหลดใหม่";var b=document.createElement("button");b.textContent="โหลดใหม่";b.style.cssText="min-height:48px;padding:0 28px;border:0;border-radius:24px;font:inherit";b.onclick=function(){location.reload()};d.appendChild(p);d.appendChild(b);(document.body||document.documentElement).appendChild(d)}
 window.addEventListener("vite:preloadError",function(e){e.preventDefault();stale()});
 window.addEventListener("error",function(e){var t=e.target;if(t&&t.tagName==="SCRIPT"&&t.type==="module")stale()},true)})();</script>
-<script>window.addEventListener("error",function(e){var d=document.createElement("pre");d.style.cssText="white-space:pre-wrap;padding:16px;font:13px/1.4 monospace;color:#ffb4a8";d.textContent=(e.message||"error")+" "+(e.filename||"");document.body.appendChild(d)});window.addEventListener("unhandledrejection",function(e){var d=document.createElement("pre");d.style.cssText="white-space:pre-wrap;padding:16px;font:13px/1.4 monospace;color:#ffb4a8";d.textContent="promise: "+((e.reason&&e.reason.message)||e.reason);document.body.appendChild(d)});</script>
+<script id="app-error">(function(){
+function show(detail){var k="app-error-note";if(document.getElementById(k))return;
+function el(tag,text,css){var n=document.createElement(tag);if(text)n.textContent=text;if(css)n.style.cssText=css;return n}
+var d=el("div",null,"position:fixed;left:12px;right:12px;bottom:max(12px,env(safe-area-inset-bottom));z-index:90;max-width:480px;margin:0 auto;max-height:70vh;overflow:auto;padding:16px;border:1px solid #ef6a5b;border-radius:16px;background:#2a1b1d;color:#fff;font:16px/1.5 sans-serif");d.id=k;d.setAttribute("role","alert");
+var btn="min-height:44px;padding:0 20px;margin:12px 8px 0 0;border:1px solid #fff;border-radius:22px;font:inherit;cursor:pointer;";
+var reload=el("button","โหลดใหม่",btn+"background:#fff;color:#12222e");reload.onclick=function(){location.reload()};
+var close=el("button","ปิด",btn+"background:transparent;color:#fff");close.onclick=function(){d.remove()};
+var more=el("details",null,"margin-top:12px;font-size:13px");more.appendChild(el("summary","รายละเอียดสำหรับแจ้งผู้ดูแล","min-height:44px;padding-top:12px;cursor:pointer"));more.appendChild(el("p",detail,"margin:0;word-break:break-word"));
+[el("p","ขออภัย มีบางอย่างผิดพลาด","margin:0"),reload,close,more].forEach(function(n){d.appendChild(n)});(document.body||document.documentElement).appendChild(d)}
+window.showAppError=function(e){show(String((e&&e.message)||e||"error").slice(0,300))};
+window.addEventListener("error",function(e){if(e.message)window.showAppError(e.message)});
+window.addEventListener("unhandledrejection",function(e){window.showAppError(e.reason)})})();</script>
 </head>
 <body>
 <div id="root"></div>
