@@ -2,9 +2,10 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 for s in before after; do
-  google-chrome --headless=new --no-sandbox --disable-gpu --hide-scrollbars --force-device-scale-factor=1 --window-size=2500,1800 \
+  H=1686; [ "$s" = after ] && H=843
+  google-chrome --headless=new --no-sandbox --disable-gpu --hide-scrollbars --force-device-scale-factor=1 --window-size=2500,$((H+114)) \
     --virtual-time-budget=3000 --screenshot="$PWD/richmenu-$s.png" "file://$PWD/richmenu.html?state=$s" >/dev/null 2>&1
-  python3 - "$PWD/richmenu-$s.png" 2500 1686 <<'PY'
+  python3 - "$PWD/richmenu-$s.png" 2500 $H <<'PY'
 import struct, sys, zlib
 p, W, H = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
 d = open(p, 'rb').read(); i = 8; idat = b''; ihdr = None; others = []

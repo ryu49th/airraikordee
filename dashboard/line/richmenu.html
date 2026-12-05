@@ -4,12 +4,14 @@
 @font-face{font-family:"Plex Thai";font-weight:600;src:url(fonts/ibm-plex-sans-thai-latin-600-normal.woff2) format("woff2");unicode-range:U+0000-00FF}
 html,body{margin:0;width:2500px;height:1686px;overflow:hidden}
 body{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;background:linear-gradient(180deg,#1d6a78 0%,#154a63 55%,#0f3347 100%);font:600 124px/1.15 "Plex Thai",system-ui,sans-serif;color:#fff}
-.c{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:56px;box-shadow:inset 0 0 0 3px rgba(255,255,255,.22)}
+.c{text-align:center;padding:0 90px;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:56px;box-shadow:inset 0 0 0 3px rgba(255,255,255,.22)}
+.c{justify-content:flex-start;padding-top:150px}
+.c span{display:block}
 svg{width:300px;height:300px;fill:none;stroke:#fff;stroke-width:12;stroke-linecap:round;stroke-linejoin:round}
 .a svg .acc{stroke:#5fd4a0}
 </style>
-<div class="c a" id="c0"><svg viewBox="0 0 100 100"><rect x="14" y="24" width="72" height="52" rx="10"/><path d="M30 76v8M70 76v8"/><path class="acc" d="M50 38v24M38 50h24"/></svg><span id="t0">ลงทะเบียนเครื่อง</span></div>
+<div class="c a" id="c0"><svg viewBox="0 0 100 100"><rect x="14" y="24" width="72" height="52" rx="10"/><path d="M30 76v8M70 76v8"/><path class="acc" d="M50 38v24M38 50h24"/></svg><span id="t0">ลงทะเบียนพัดลมฟอกอากาศ</span></div>
 <div class="c"><svg viewBox="0 0 100 100"><rect x="16" y="14" width="68" height="72" rx="12"/><path d="M16 36h68M36 36v50"/></svg><span>เปิดแอป</span></div>
 <div class="c"><svg viewBox="0 0 100 100"><path d="M16 22h68a6 6 0 0 1 6 6v36a6 6 0 0 1-6 6H48L28 86V70H16a6 6 0 0 1-6-6V28a6 6 0 0 1 6-6z"/><path d="M32 38h36M32 52h22"/></svg><span>ถามผู้ช่วย</span></div>
 <div class="c"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="38"/><path d="M38 40a12 12 0 1 1 18 10c-4 3-6 5-6 10M50 74v1"/></svg><span>วิธีใช้</span></div>
-<script>if(location.search.indexOf("state=after")>=0)document.getElementById("t0").textContent="เพิ่มเครื่อง"</script>
+<script>if(location.search.indexOf("state=after")>=0){document.getElementById("c0").remove();var s=document.createElement("style");s.textContent=".c{justify-content:center;padding-top:0}html,body{height:843px}body{grid-template-columns:1fr 1fr 1fr;grid-template-rows:1fr}.c{gap:40px}svg{width:240px;height:240px}";document.head.appendChild(s)}</script>
