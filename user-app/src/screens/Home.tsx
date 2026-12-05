@@ -81,7 +81,7 @@ export function Home({ be, house, paused, panel, onDetails, onMembers }: {
         </div>
       )}
 
-      <div className="live-reading relative mt-3 min-h-0 flex-1 overflow-hidden">
+      <div className="live-reading relative min-h-0 flex-1 overflow-hidden pt-7">
         <Ring value={house.reading.pm25} color={band.color} dim={!online} size={ringSize} />
         <h2 className="mt-3 text-center text-[24px] font-semibold">{online ? band.word : "ไม่มีสัญญาณ"}</h2>
         {hint && <p className="mx-8 mt-1 text-center text-[16px] text-ink-dim">{hint}</p>}
