@@ -2,7 +2,7 @@
 export type Role = "owner" | "member";
 export type FanMode = "auto" | "quiet" | "strong";
 
-export interface Person { id: string; name: string; color: number }
+export interface Person { id: string; name: string; color: number; photo?: string }
 export interface Member { personId: string; role: Role; joinedTs: number; online: boolean }
 export interface Activity { id: string; ts: number; personId: string; text: string; name?: string }
 

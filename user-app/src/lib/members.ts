@@ -20,7 +20,7 @@ export function filterMembers(house: Pick<House, "members" | "people">, q: strin
   return house.members.filter((m) => (house.people[m.personId]?.name ?? "").toLowerCase().includes(s));
 }
 
-type StoredMember = true | { role?: Role; name?: string; color?: number; joinedTs?: number };
+type StoredMember = true | { role?: Role; name?: string; photo?: string; color?: number; joinedTs?: number };
 
 export function readHouseMembers(me: Person, stored: Record<string, StoredMember> | null, ownerUid?: string): Pick<House, "members" | "people"> {
   const ids = new Set(Object.keys(stored ?? {}));
@@ -40,6 +40,7 @@ export function readHouseMembers(me: Person, stored: Record<string, StoredMember
       id,
       name: details?.name ?? (id === me.id ? me.name : `สมาชิก ${members.length}`),
       color: details?.color ?? (id === me.id ? me.color : 200),
+      photo: details?.photo ?? (id === me.id ? me.photo : undefined),
     }]);
   }
   return { members, people: Object.fromEntries(people) };

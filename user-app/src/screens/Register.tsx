@@ -52,6 +52,7 @@ export function Register({ be, onDone, initial = "login", notice, onCancel }: { 
             <h1 className="mt-1 text-[28px] font-semibold leading-tight">ลงทะเบียน<br />พัดลมฟอกอากาศ</h1>
             <p className="mt-3 text-[16px] text-ink-dim">ผูกเครื่องกับบัญชีนี้ด้วยรหัสบนสติกเกอร์</p>
             <div className="mt-8 flex items-center gap-3 rounded-2xl border border-glass-line bg-glass p-3"><Avatar p={me} size={44} /><div><div className="text-[13px] text-ink-dim">เข้าสู่ระบบในชื่อ</div><div className="text-[17px] font-semibold">{me.name}</div></div></div>
+            {me.photo && <p className="mt-2 text-[13px] text-ink-dim">คนในบ้านจะเห็นชื่อและรูป LINE ของคุณ</p>}
             <div className="register-spacer flex-1" />
             <button className={primary} onClick={() => setStep("code")}>ดำเนินการต่อ</button>
             {be.householdEditing && <button className="mt-2 min-h-12 w-full text-[15px] text-ink-dim" onClick={() => setStep("join")}>มีรหัสเชิญจากคนในบ้าน</button>}

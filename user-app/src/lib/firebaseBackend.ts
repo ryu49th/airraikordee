@@ -30,12 +30,12 @@ export class FirebaseBackend implements Backend {
   constructor(
     private db: Database,
     private uid: string,
-    private profile: { name: string; color: number },
+    private profile: { name: string; color: number; photo?: string },
     private callables: DeviceCallables,
     readonly signOut?: () => Promise<void>,
   ) {}
 
-  me(): Person { return { id: this.uid, name: this.profile.name, color: this.profile.color }; }
+  me(): Person { return { id: this.uid, name: this.profile.name, color: this.profile.color, photo: this.profile.photo }; }
 
   async houses() {
     const mine = (await val(this.db, `users/${this.uid}/devices`)) ?? {};

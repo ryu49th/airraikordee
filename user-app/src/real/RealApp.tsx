@@ -132,7 +132,7 @@ export default function RealApp() {
             },
           });
         }
-        const be = new FirebaseBackend(db, u.uid, { name: u.displayName || u.email?.split("@")[0] || "ฉัน", color: 160 }, callables, sdk?.isInClient() ? undefined : () => signOut(auth));
+        const be = new FirebaseBackend(db, u.uid, { name: u.displayName || u.email?.split("@")[0] || "ฉัน", color: 160, photo: u.photoURL ?? undefined }, callables, sdk?.isInClient() ? undefined : () => signOut(auth));
         if (!u.uid.startsWith("line:")) {
           be.lineLinkCode = async () => {
             const code = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => LINK_ALPHABET[b % LINK_ALPHABET.length]).join("");
