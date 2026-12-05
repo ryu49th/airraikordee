@@ -1,5 +1,6 @@
 const { HttpsError } = require("firebase-functions/v2/https");
 const { activeDevice } = require("./devices");
+const { userUid } = require("./sessions");
 
 const RATE_WINDOW_MS = 60_000;
 const RATE_MAX = 10;
@@ -15,11 +16,6 @@ const MESSAGES = {
 
 function failed(reason) {
   return new HttpsError("failed-precondition", MESSAGES[reason], { reason });
-}
-
-function authenticatedUid(request) {
-  if (!request.auth?.uid) throw new HttpsError("unauthenticated", "กรุณาเข้าสู่ระบบ");
-  return request.auth.uid;
 }
 
 function validKey(key) {
@@ -48,7 +44,7 @@ async function changeAccount(root, change) {
 }
 
 async function claimDevice(root, request, now = Date.now()) {
-  const uid = authenticatedUid(request);
+  const uid = await userUid(root, request);
   await rateLimit(root, uid, "claim", now);
   const { code, room } = request.data || {};
   const raw = typeof code === "string" && code.trim().toUpperCase();
@@ -59,7 +55,6 @@ async function claimDevice(root, request, now = Date.now()) {
   const plain = raw.replace("-", "");
   const dashed = plain.slice(0, 4) + "-" + plain.slice(4);
 
-  // Current database rules still allow direct client claims, so they can bypass this guard.
   return changeAccount(root, (state) => {
     const user = state.users?.[uid];
     const active = activeDevice(user);
@@ -101,7 +96,7 @@ function membersOf(state, deviceId) {
 }
 
 async function leaveDevice(root, request, now = Date.now()) {
-  const uid = authenticatedUid(request);
+  const uid = await userUid(root, request);
   await rateLimit(root, uid, "leave", now);
   const { deviceId, action, newOwnerUid } = request.data || {};
   if (!validKey(deviceId) || !LEAVE_ACTIONS.has(action)) {

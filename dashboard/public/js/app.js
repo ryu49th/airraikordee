@@ -542,6 +542,7 @@ function showTab() {
 // ------------------------------------------------------------ actions
 
 function errorText(e) {
+  if (e && typeof e.code === "string" && e.code.startsWith("functions/")) return e.message;
   const code = (e && (e.code || e.message)) || String(e);
   const map = {
     "auth/invalid-credential": "อีเมลหรือรหัสผ่านไม่ถูกต้อง",
@@ -592,7 +593,7 @@ function wireStatic() {
 
   $("device-select").addEventListener("change", (e) => startDevice(e.target.value));
 
-  // claim: read claims/(code) for the deviceId, write users/(uid)/devices/(id) = {code}, then mark the code used
+  // claim through the claimDevice function; the rules refuse direct writes to claims and users/(uid)/devices
   const claim = $("claim-form");
   claim.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -605,17 +606,9 @@ function wireStatic() {
     const btn = claim.querySelector("button[type=submit]");
     busy(btn, true);
     try {
-      const c = await ui.store.get("claims/" + code);
-      if (!c || !c.deviceId) throw new Error("ไม่พบรหัสนี้");
-      if (c.used === true) throw new Error("รหัสนี้ถูกใช้ไปแล้ว");
-      if (c.used !== false) {
-        // e.g. "false" typed with quotes in the console is a string, which the rules will not accept
-        throw new Error("ค่า used ของรหัสนี้ใน Firebase เป็น " + JSON.stringify(c.used) + " ต้องเป็น false (boolean ไม่มีเครื่องหมายคำพูด)");
-      }
-      await ui.store.set("users/" + ui.user.uid + "/devices/" + c.deviceId, { code });
-      await ui.store.update("claims/" + code, { used: true });
+      const { deviceId } = await ui.store.call("claimDevice", { code });
       claim.reset();
-      try { localStorage.setItem("deviceId", c.deviceId); } catch (e2) { /* storage blocked */ }
+      try { localStorage.setItem("deviceId", deviceId); } catch (e2) { /* storage blocked */ }
       await onAuth(ui.user);   // reload the device list and open the new unit
     } catch (err) {
       setText("claim-error", errorText(err));
