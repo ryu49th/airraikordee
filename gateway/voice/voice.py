@@ -70,7 +70,7 @@ GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/%s:generat
 CLAUDE_MODEL = "claude-opus-5-5"   # default; config voice.claude_model overrides (e.g. claude-haiku-5-5)
 NO_FALLBACK_MODELS = ("claude-haiku-",)  # server-side refusal fallbacks are not offered for these
 
-INTENTS = ("aim", "fan_up", "fan_down", "fan_max", "fan_min", "why", "stop", "unknown")
+INTENTS = ("aim", "fan_up", "fan_down", "fan_max", "fan_min", "why", "survey", "stop", "unknown")
 PAN_LIMIT = 180.0
 TILT_LIMIT = 30.0
 
@@ -89,6 +89,9 @@ DEFAULTS = {
     "person_max_age_s": 2.0,
     "cause_fresh_s": 600,        # a cause younger than this is answered at once
     "cause_wait_s": 20,          # otherwise wait this long for cause_rules
+    "survey_result_s": 240,      # "สำรวจห้อง": wait this long for the survey's cause (7 turns + photos)
+    "survey_cloud_s": 60,        # then this long for the photo answer when the rules are not sure
+    "cloud_min_confidence": 0.8, # same as cause.cloud_min_confidence: below it cause_cloud looks at the photos
     "llm": "gemini",             # LLM for sentences without a keyword: "gemini" or "claude"
     "claude_model": "claude-opus-5-5",
     "gemini_model": "gemini-3.5-flash-lite",
@@ -108,6 +111,7 @@ REPLIES = {
     "fan_max": "แรงสุดแล้วครับ",
     "fan_min": "เบาสุดแล้วครับ",
     "why_wait": "กำลังดูให้ครับ",
+    "survey": "กำลังสำรวจห้องครับ",
     "why_none": "ยังไม่รู้ว่าฝุ่นมาจากไหนครับ",
     "stop": "หยุดแล้วครับ",
     "unknown": "ขอโทษครับ ไม่เข้าใจคำสั่ง",
@@ -119,6 +123,7 @@ REPLIES = {
 # Keyword rules, checked in this order (Thai has no spaces, so plain substring tests; STT output is lower-cased).
 KEYWORDS = (
     ("stop", ("หยุด", "ปิดเครื่อง", "พอแล้ว", "stop")),
+    ("survey", ("สำรวจ", "ดูรอบห้อง", "หมุนดูรอบ", "survey", "scantheroom", "lookaround")),
     ("why", ("ทำไมฝุ่น", "ฝุ่นมาจาก", "ฝุ่นเยอะ", "ฝุ่นเยอะจัง", "ทำไมอากาศ")),
     ("fan_max", ("แรงสุด", "เต็มที่", "สุดแรง", "fullspeed", "maxspeed", "maximum")),
     ("fan_min", ("เบาสุด", "เบาที่สุด", "ช้าสุด", "lowest", "minimum")),
@@ -127,7 +132,7 @@ KEYWORDS = (
     ("aim", ("หันมา", "มาทางนี้", "ทางนี้", "หันหน้า", "มองมา", "ตามมา")),
 )
 # Phrases that help Speech-to-Text hear the commands right.
-PHRASES = ["หันมาทางนี้", "ฟอกแรงขึ้น", "เบาลง", "ทำไมฝุ่นเยอะ", "หยุด"]
+PHRASES = ["หันมาทางนี้", "ฟอกแรงขึ้น", "เบาลง", "ทำไมฝุ่นเยอะ", "สำรวจห้อง", "หยุด"]
 
 
 def keyword_intent(text):
@@ -491,6 +496,7 @@ Pick the command they meant:
 - fan_max: fan at full speed / maximum
 - fan_min: fan at the lowest speed / as quiet as possible
 - why: asks why there is dust, where the dust comes from, or how the air is
+- survey: look around / scan the room with the camera now
 - stop: stop / turn off
 - unknown: none of these
 
@@ -695,6 +701,7 @@ class Voice(object):
         self._vision_at = None
         self._cause = None
         self._cause_at = None
+        self._causes = []                # recent ab/gw/cause messages (spoken survey waits on these)
         self._cause_event = threading.Event()
         self._wake_at = {}
         self.busy = False
@@ -779,7 +786,33 @@ class Voice(object):
         with self._lock:
             self._cause = msg
             self._cause_at = self.clock()
+            self._causes.append(msg)
+            del self._causes[:-10]
         self._cause_event.set()
+
+    def wait_survey_cause(self, since, wait=time.sleep):
+        """After a spoken "survey": the cause found from it, or None. Runs on its own thread.
+
+        `since` = how many causes had been seen when the survey started. The rules answer right after the sweep;
+        if they are not sure (< cloud_min_confidence), cause_cloud shows Gemini the photos and that answer is used
+        when it comes within survey_cloud_s, otherwise the rules' answer.
+        """
+        deadline = self.clock() + float(self.c["survey_result_s"])
+        rules = None
+        while self.clock() < deadline:
+            with self._lock:
+                got = list(self._causes[since:])
+            cloud = next((m for m in got if m.get("source") == "cloud"), None)
+            if cloud:
+                return cloud
+            if rules is None:
+                rules = next((m for m in got if m.get("source") == "rules" and m.get("reason") == "survey"), None)
+                if rules is not None:
+                    if float(rules.get("confidence") or 0) >= float(self.c["cloud_min_confidence"]):
+                        return rules
+                    deadline = min(deadline, self.clock() + float(self.c["survey_cloud_s"]))
+            wait(1.0)
+        return rules
 
     # --- audio -> command ---
 
@@ -897,6 +930,20 @@ class Voice(object):
             return self.say("aim_ok")
         if intent == "why":
             return self.explain_dust()
+        if intent == "survey":
+            # vision.py turns the head through its 7 directions; cause_rules (and Gemini, with the photos) answer
+            # after it, and the result is spoken through on_cause like any new dust cause.
+            with self._lock:
+                since = len(self._causes)
+            self.mqtt.publish(TOPIC_VISION_CMD, {"cmd": "survey", "reason": "voice"})
+
+            def report():
+                cause = self.wait_survey_cause(since)
+                self._jobs.put(lambda: self._say_cause(cause))
+            t = threading.Thread(target=report, name="survey_result")
+            t.daemon = True
+            t.start()
+            return self.say("survey")
         if llm_reply:
             return self.say_text(llm_reply)
         return self.say("unknown")
