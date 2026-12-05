@@ -53,7 +53,7 @@ async function lineApi(path, body, method = "POST") {
     if (!r.ok) console.error("line api", path, r.status);
     return r.ok;
   } catch (e) {
-    console.error("line api", path, e.name);   // network error or timeout: the caller goes on
+    console.error("line api", path, e.name);
     return false;
   }
 }
@@ -126,7 +126,7 @@ async function status(deviceId) {
 
 const assistant = () => createAssistant({
   ref: (path) => db().ref(path), lastChild, log: console, now: nowS,
-  onStart: showLoading,   // not awaited: the answer must not wait for it (lineApi never throws)
+  onStart: showLoading,   // start the loading indicator without delaying the reply
   callModel: (body) => fetch(LLM_API() + "/v1beta/models/" + LLM_MODEL.value() + ":generateContent", {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_KEY.value() },

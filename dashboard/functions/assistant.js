@@ -8,7 +8,7 @@ const ROOT = "ops/ai";
 const PER_USER_PER_DAY = 15;
 const DEFAULT_DAILY_CAP = 200;
 
-const dayOf = (sec) => new Date((sec + 7 * 3600) * 1000).toISOString().slice(0, 10);   // Bangkok date
+const dayOf = (sec) => new Date((sec + 7 * 3600) * 1000).toISOString().slice(0, 10);   // daily quota resets at midnight in Bangkok
 
 function createAssistant({ ref, lastChild, callModel, onStart, log, now }) {
   const read = async (path) => (await ref(path).get()).val();
@@ -25,7 +25,7 @@ function createAssistant({ ref, lastChild, callModel, onStart, log, now }) {
     .transaction((c) => (c && c[day] > 0 ? { [day]: c[day] - 1 } : c))
     .catch((e) => log.error("ai count refund", e.message));
 
-  // resolves to { text, failed }: failed means the model gave no usable reply, so the question is not counted
+  // the failed flag tells ask to refund the user's daily quota
   async function generate(uid, deviceId, question, chatId) {
     const context = buildContext(await loadDeviceData(read, lastChild, uid, deviceId), now());
     onStart(chatId);

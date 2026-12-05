@@ -2,7 +2,7 @@ const line = require("./line");
 const { SYSTEM, commandList, OFF_TOPIC, DATA_TAG, SUGGESTABLE } = require("./persona");
 
 const MAX_CHARS = 600;
-const LEAK_RUN = 50;   // shorter runs are ordinary wording that an honest answer shares with the rules
+const LEAK_RUN = 50;   // short matches can happen by chance in normal replies
 const OUR_HOSTS = new Set(["airraikordee.web.app", "airraikordee.firebaseapp.com"]);
 
 // the lookahead keeps words that only start like a particle, such as คะแนน
@@ -15,7 +15,7 @@ const ACTIONS = "(?:เปิด|ปิด|ตั้ง|ปรับ|เพิ�
 const CLAIMS = [
   /ให้(?:คุณ|แล้ว)?\s*(?:เรียบร้อย)?แล้ว/,
   new RegExp(`(?:ฉัน|ผม|หนู|เรา|ผู้ช่วย)\\s*(?:ได้|จะ|ทำการ)\\s*${ACTIONS}`),
-  // only at the start of a reply: later in a sentence the same words usually describe what the user will have done
+  // match only the opening so instructions for the user are not flagged
   new RegExp(`^(?:(?:ได้เลย|ได้|รับทราบ|โอเค)\\s*)?(?:ผู้ช่วย|ฉัน)?${ACTIONS}[^.!?]{0,30}?เรียบร้อยแล้ว`),
   new RegExp(`(?:^|\\s)(?:ได้)?${ACTIONS}(?:ค่า)?พัดลม[^.!?\\n"“]{0,20}?แล้ว(?=$|[\\s.!])`),
 ];
@@ -37,7 +37,7 @@ function foreignLink(text) {
   });
 }
 
-// a quoted phrase reads as something to type, so it must be a harmless command the bot runs
+// users may type quoted text as a command, so check it first
 function unknownCommand(text) {
   return [...text.matchAll(/["“]([^"“”]*)["”]/g)].some(([, q]) => {
     const c = line.parseCommand(q);
@@ -50,7 +50,7 @@ function tidy(text) {
     .replace(PARTICLES, "").replace(BARE_COMMAND, '$1 "$2"').replace(/\s+/g, " ").replace(/ ([.,!?%])/g, "$1").trim();
 }
 
-// returns { text } to send, or { reject: reason }; the reason is safe to log
+// use fixed reject codes so logs don't include the model's reply
 function checkAnswer(raw) {
   const text = tidy(String(raw ?? ""));
   if (!text) return { reject: "empty" };

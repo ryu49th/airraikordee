@@ -14,7 +14,7 @@ const ALERT_NAME = {
 const num = (x) => typeof x === "number" && Number.isFinite(x);
 const fresh = (record, now) => !!record && num(record.ts) && now - record.ts <= line.STALE_S;
 
-// free text from users or the unit goes into the model's input, so it must not be able to close the data block or add lines
+// keep room names and device advice from breaking the prompt's data block
 function clean(text, max) {
   return String(text ?? "").replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ").replace(/[<>{}\[\]`"“”]/g, "")
     .replace(/airraikordee-\d+/gi, "").replace(/\s+/g, " ").trim().slice(0, max);
@@ -105,7 +105,7 @@ function buildContext(d, now) {
   ].join("\n");
 }
 
-// only named paths are read, so ids, the owner and secrets never reach the model
+// read specific paths so owner records and device secrets are not fetched
 async function loadDeviceData(read, lastChild, uid, deviceId) {
   const at = (p) => read("devices/" + deviceId + "/" + p);
   const [room, n1, n2, env, state, health, config, cause, alert] = await Promise.all([
