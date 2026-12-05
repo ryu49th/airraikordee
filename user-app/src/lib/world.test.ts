@@ -35,12 +35,12 @@ describe("world", () => {
     await mom.joinHouse((await mai.createInvite(h.id)).code);
     await expect(mom.createInvite(h.id)).rejects.toMatchObject({ code: "denied" });
     await expect(mom.removeMember(h.id, "p-mai")).rejects.toMatchObject({ code: "denied" });
-    await expect(mai.leaveHouse(h.id)).rejects.toMatchObject({ code: "denied" });
+    await expect(mai.leaveDevice(h.id, { action: "leave" })).rejects.toMatchObject({ code: "owner_has_members" });
     await mai.transferOwner(h.id, "p-mom");
-    await mai.leaveHouse(h.id);
+    await mai.leaveDevice(h.id, { action: "leave" });
     expect(w.houses.get(h.id)!.members.map((m) => m.personId)).toEqual(["p-mom"]);
   });
-  it("a removed member's listener gets a denied error, and the last owner leaving frees the device", async () => {
+  it("a removed member's listener gets a denied error, and the last owner leaving keeps the old code spent", async () => {
     const { w } = mk();
     const mai = mockBackend(w, "p-mai"), mom = mockBackend(w, "p-mom");
     const h = await mai.claimDevice(DEMO_CODE, "r");
@@ -49,16 +49,16 @@ describe("world", () => {
     mom.watchHouse(h.id, () => {}, (e) => { err = e.code; });
     await mai.removeMember(h.id, "p-mom");
     expect(err).toBe("denied");
-    await mai.leaveHouse(h.id);
+    await mai.leaveDevice(h.id, { action: "leave" });
     expect(w.houses.size).toBe(0);
-    await expect(mom.claimDevice(DEMO_CODE, "again")).resolves.toBeTruthy();
+    await expect(mom.claimDevice(DEMO_CODE, "again")).rejects.toMatchObject({ code: "code_used" });
   });
   it("leaving is logged under the person who left", async () => {
     const { w } = mk();
     const mai = mockBackend(w, "p-mai"), mom = mockBackend(w, "p-mom");
     const h = await mai.claimDevice(DEMO_CODE, "r");
     await mom.joinHouse((await mai.createInvite(h.id)).code);
-    await mom.leaveHouse(h.id);
+    await mom.leaveDevice(h.id, { action: "leave" });
     expect(w.houses.get(h.id)!.activity[0]).toMatchObject({ personId: "p-mom", text: "ออกจากบ้าน" });
   });
   it("sensor ticks react to a cooking burst and the fan answers", async () => {
@@ -69,5 +69,38 @@ describe("world", () => {
     const x = w.houses.get(h.id)!;
     expect(x.reading.pm25!).toBeGreaterThan(20);
     expect(x.device.fanPct).toBeGreaterThanOrEqual(45);
+  });
+});
+
+describe("device account actions", () => {
+  it("rejects a second claim for the same account", async () => {
+    const { w } = mk();
+    const be = mockBackend(w, "p-mai");
+    await be.claimDevice(DEMO_CODE, "ห้องนอน");
+    await expect(be.claimDevice("EF56-GH78", "ห้องครัว")).rejects.toMatchObject({ code: "already_has_device" });
+    expect(w.houses.size).toBe(1);
+  });
+
+  it("transfers the house and removes the old owner together", async () => {
+    const { w } = mk();
+    const mai = mockBackend(w, "p-mai"), mom = mockBackend(w, "p-mom");
+    const h = await mai.claimDevice(DEMO_CODE, "ห้องนอน");
+    await mom.joinHouse((await mai.createInvite(h.id)).code);
+    await expect(mai.leaveDevice(h.id, { action: "transfer", newOwnerUid: "p-mom" })).resolves.toEqual({ ok: true, released: false });
+    expect(await mai.houses()).toEqual([]);
+    expect(w.houses.get(h.id)?.members).toMatchObject([{ personId: "p-mom", role: "owner" }]);
+  });
+
+  it("releases a shared house and notifies the former members", async () => {
+    const { w } = mk();
+    const mai = mockBackend(w, "p-mai"), mom = mockBackend(w, "p-mom");
+    const h = await mai.claimDevice(DEMO_CODE, "ห้องนอน");
+    await mom.joinHouse((await mai.createInvite(h.id)).code);
+    let denied = false;
+    mom.watchHouse(h.id, () => {}, (e) => { denied = e.code === "denied"; });
+    await expect(mom.leaveDevice(h.id, { action: "deleteForAll" })).rejects.toMatchObject({ code: "denied" });
+    await expect(mai.leaveDevice(h.id, { action: "deleteForAll" })).resolves.toEqual({ ok: true, released: true });
+    expect(await mom.houses()).toEqual([]);
+    expect(denied).toBe(true);
   });
 });

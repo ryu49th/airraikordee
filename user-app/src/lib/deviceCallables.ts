@@ -1,8 +1,9 @@
 import { httpsCallable, type Functions } from "firebase/functions";
-import { ALREADY_HAS_DEVICE, BackendError } from "./backend";
+import { ALREADY_HAS_DEVICE, BackendError, type LeaveChoice, type LeaveResult } from "./backend";
 
 export type ClaimRequest = { code: string; room: string };
 export type ClaimResult = { deviceId: string };
+export type LeaveRequest = { deviceId: string } & LeaveChoice;
 
 const messages = {
   already_has_device: ALREADY_HAS_DEVICE,
@@ -14,11 +15,16 @@ const messages = {
 
 export interface DeviceCallables {
   claimDevice(request: ClaimRequest): Promise<ClaimResult>;
+  leaveDevice(request: LeaveRequest): Promise<LeaveResult>;
 }
 
 export function firebaseDeviceCallables(functions: Functions): DeviceCallables {
   const claim = httpsCallable<ClaimRequest, ClaimResult>(functions, "claimDevice");
-  return { claimDevice: async (request) => (await claim(request)).data };
+  const leave = httpsCallable<LeaveRequest, LeaveResult>(functions, "leaveDevice");
+  return {
+    claimDevice: async (request) => (await claim(request)).data,
+    leaveDevice: async (request) => (await leave(request)).data,
+  };
 }
 
 export function deviceCallableError(error: unknown): unknown {

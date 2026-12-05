@@ -32,6 +32,7 @@ describe.skipIf(!host)("adapter on the current rules", () => {
   it("claims with a LINE account, reads live values, writes settings, and keeps others out", async () => {
     const uid = "line:U0123456789abcdef0123456789abcdef";
     const callables = {
+      leaveDevice: async () => ({ ok: true, released: false }),
       claimDevice: async ({ code }: { code: string }) => {
         const claim = await (await admin(`claims/${code}`, "GET")).json();
         if (!claim || claim.used) throw new Error("Claim unavailable");

@@ -10,8 +10,8 @@ type Step = "login" | "code" | "name" | "join";
 const field = "min-h-12 w-full rounded-xl border border-glass-line bg-black/25 px-4 text-[18px] tracking-wider";
 const primary = "min-h-12 w-full rounded-full bg-white text-[16px] font-semibold text-[#12222e] disabled:opacity-60";
 
-export function Register({ be, onDone, initial = "login", onCancel }: { be: Backend; onDone: (h: { id: string }) => void; initial?: "login" | "code"; onCancel?: () => void }) {
-  const urlCode = useState(() => codeOf(location))[0];
+export function Register({ be, onDone, initial = "login", notice, onCancel }: { be: Backend; onDone: (h: { id: string }) => void; initial?: "login" | "code"; notice?: string; onCancel?: () => void }) {
+  const [urlCode] = useState(() => notice ? null : codeOf(location));
   const [step, setStep] = useState<Step>(urlCode ? "name" : initial);
   const [mode, setMode] = useState<"scan" | "type">(be.demoCode ? "scan" : "type");
   const [code, setCode] = useState(urlCode ?? "");
@@ -54,6 +54,7 @@ export function Register({ be, onDone, initial = "login", onCancel }: { be: Back
 
         {step === "code" && (
           <div className="flex flex-1 flex-col">
+            {notice && <p role="status" className="text-[14px] text-ink-dim">{notice}</p>}
             <div className="mt-2 text-[13px] text-ink-dim">ขั้นที่ 2 จาก 3</div>
             <h1 className="mt-1 text-[26px] font-semibold">รหัสบนตัวเครื่อง</h1>
             {be.demoCode && <div role="radiogroup" aria-label="วิธีใส่รหัส" className="mt-4 flex rounded-full bg-black/25 p-1">

@@ -1,16 +1,17 @@
 import { useContext, useEffect, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { X, Copy, LogOut } from "lucide-react";
+import { X, Copy } from "lucide-react";
 import type { Backend, House } from "../lib/backend";
+import { DetachDevice, type Detach } from "./DetachDevice";
 import { BackendError } from "../lib/backend";
 import { Avatar, Card, timeAgo } from "../ui/kit";
 import { Sheet, SheetHost } from "../ui/Sheet";
 import { useNow } from "../lib/useHouse";
 import { filterMembers, SEARCH_FROM } from "../lib/members";
 
-type Ask = { kind: "transfer" | "remove" | "leave"; pid: string };
+type Ask = { kind: "transfer" | "remove"; pid: string };
 
-export function Members({ be, house, onClose, onLeft, onLeaving }: { be: Backend; house: House; onClose: () => void; onLeft: () => void; onLeaving: (v: boolean) => void }) {
+export function Members({ be, house, onClose, onDetach }: { be: Backend; house: House; onClose: () => void; onDetach: Detach }) {
   const { inline } = useContext(SheetHost);
   const now = useNow();
   const me = be.me();
@@ -40,14 +41,11 @@ export function Members({ be, house, onClose, onLeft, onLeaving }: { be: Backend
   const hrs = Math.floor(left / 3600), mins = Math.floor((left % 3600) / 60);
 
   const confirmText = ask && (ask.kind === "transfer" ? { t: `ให้${nameOf(ask.pid)}เป็นเจ้าของแทน?`, d: "คุณจะเป็นสมาชิก เชิญหรือเชิญคนออกไม่ได้อีก", ok: "โอนความเป็นเจ้าของ" }
-    : ask.kind === "remove" ? { t: `เชิญ${nameOf(ask.pid)}ออกจากบ้าน?`, d: `${nameOf(ask.pid)}จะดูและปรับเครื่องนี้ไม่ได้อีก จนกว่าจะได้รับเชิญใหม่`, ok: "เชิญออก" }
-    : owner && house.members.length > 1 ? { t: "ออกจากบ้านไม่ได้ตอนนี้", d: "คุณเป็นเจ้าของ ตั้งเจ้าของคนใหม่ก่อน (กด จัดการ ที่ชื่อสมาชิก แล้วเลือก ให้เป็นเจ้าของ) จึงออกได้", ok: "" }
-    : { t: "ออกจากบ้านนี้?", d: owner ? "คุณเป็นคนเดียวในบ้าน เครื่องจะถูกปลดออกจากบัญชีของคุณ" : "คุณจะไม่เห็นเครื่องนี้อีก จนกว่าจะได้รับเชิญใหม่", ok: "ออกจากบ้าน" });
+    : { t: `เชิญ${nameOf(ask.pid)}ออกจากบ้าน?`, d: `${nameOf(ask.pid)}จะดูและปรับเครื่องนี้ไม่ได้อีก จนกว่าจะได้รับเชิญใหม่`, ok: "เชิญออก" });
   const doAsk = async () => {
     if (!ask) return;
     if (ask.kind === "transfer") await run(() => be.transferOwner(house.id, ask.pid));
-    else if (ask.kind === "remove") await run(() => be.removeMember(house.id, ask.pid));
-    else await run(async () => { onLeaving(true); try { await be.leaveHouse(house.id); } catch (e) { onLeaving(false); throw e; } onLeft(); });
+    else await run(() => be.removeMember(house.id, ask.pid));
     closeAsk();   // only a confirm returns focus to its opener; the invite button must not
   };
 
@@ -134,7 +132,7 @@ export function Members({ be, house, onClose, onLeft, onLeaving }: { be: Backend
           ))}
         </Card>
         {err && <p role="alert" className="text-[14px] text-danger">{err}</p>}
-        <button onClick={ask_({ kind: "leave", pid: me.id })} className="flex min-h-11 w-full items-center justify-center gap-2 rounded-full border border-glass-line text-danger"><LogOut size={16} aria-hidden /> ออกจากบ้านนี้</button>
+        <DetachDevice house={house} uid={me.id} onDetach={onDetach} label="ออกจากบ้านนี้" />
       </div>
     </Sheet>
   );

@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useState } from "react";
+import { DetachDevice, type Detach } from "./DetachDevice";
 import { Sheet } from "../ui/Sheet";
 import { boxMode } from "../lib/logic.js";
 import * as Tabs from "@radix-ui/react-tabs";
@@ -23,7 +24,7 @@ const ANSWERED = new Set<string>();
 const SLOTS = Array.from({ length: 48 }, (_, i) => String(Math.floor(i / 2)).padStart(2, "0") + ":" + (i % 2 ? "30" : "00"));
 const tab = "min-h-11 flex-1 border-b-2 border-transparent px-2 text-[15px] text-ink-dim data-[state=active]:border-white data-[state=active]:font-semibold data-[state=active]:text-ink";
 
-export default function Details({ be, house, onClose }: { be: Backend; house: House; onClose: () => void }) {
+export default function Details({ be, house, onClose, onDetach }: { be: Backend; house: House; onClose: () => void; onDetach: Detach }) {
   const [activeTab, setActiveTab] = useState("history");
   return (
     <Sheet label="รายละเอียด" onClose={onClose}>
@@ -45,7 +46,7 @@ export default function Details({ be, house, onClose }: { be: Backend; house: Ho
           <Tabs.Content value="history"><History be={be} house={house} /></Tabs.Content>
           <Tabs.Content value="device"><DeviceTab be={be} house={house} /></Tabs.Content>
           <Tabs.Content value="alerts"><Alerts be={be} house={house} /></Tabs.Content>
-          <Tabs.Content value="settings"><Settings be={be} house={house} /></Tabs.Content>
+          <Tabs.Content value="settings"><Settings be={be} house={house} onDetach={onDetach} /></Tabs.Content>
         </div>
       </Tabs.Root>
     </Sheet>
@@ -192,7 +193,7 @@ function Alerts({ be, house }: { be: Backend; house: House }) {
   ))}</div>;
 }
 
-function Settings({ be, house }: { be: Backend; house: House }) {
+function Settings({ be, house, onDetach }: { be: Backend; house: House; onDetach: Detach }) {
   const d = house.device;
   const uid = useId().replace(/:/g, "");
   const owner = house.members.find((m) => m.personId === be.me().id)?.role === "owner";
@@ -253,6 +254,7 @@ function Settings({ be, house }: { be: Backend; house: House }) {
         {linkCode ? <p className="mt-3 text-center text-[20px] font-semibold tracking-widest">เชื่อม {linkCode}</p>
           : <button onClick={() => be.lineLinkCode!().then(setLinkCode, () => setNote({ ok: false, text: "สร้างรหัสไม่สำเร็จ" }))} className="mt-3 min-h-11 w-full rounded-full border border-glass-line">สร้างรหัส</button>}
       </Card>}
+      <DetachDevice house={house} uid={be.me().id} onDetach={onDetach} label="ถอดพัดลมฟอกอากาศนี้ออกจากบัญชี" />
       {be.signOut && <button onClick={() => void be.signOut!()} className="min-h-11 w-full rounded-full border border-glass-line">ออกจากระบบ</button>}
       <div role="status" aria-live="polite" className="pointer-events-none sticky bottom-2 flex min-h-9 justify-center">
         {note && <span className={"rounded-full bg-[#1b2836] px-4 py-2 text-[14px] shadow-lg " + (note.ok ? "text-[#5fd4a0]" : "text-danger")}>{note.text}</span>}

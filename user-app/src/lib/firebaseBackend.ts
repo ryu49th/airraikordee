@@ -2,7 +2,7 @@
 import type { Database } from "firebase/database";
 import { get, limitToLast, onValue, orderByKey, push, query, ref, update } from "firebase/database";
 import {
-  Backend, BackendError, Device, FanMode, House, HistoryPoint, Member, Person, Range, Reading, Unsub, AlertRow,
+  Backend, BackendError, Device, FanMode, House, HistoryPoint, LeaveChoice, LeaveResult, Member, Person, Range, Reading, Unsub, AlertRow,
 } from "./backend";
 import { deviceCallableError, type DeviceCallables } from "./deviceCallables";
 import { FULL_MESSAGE, isFull } from "./members";
@@ -110,7 +110,7 @@ export class FirebaseBackend implements Backend {
       cause: cause ? { key: cause.cause, label: causeLabel(cause.cause), ts: num(cause.ts) ?? 0 } : null,
       charger: n2 ? { mode: String(n2.mode ?? "–"), batteryPct: num(n2.est_percent), fault: n2.fault ?? null } : null,
     };
-    if (!this.multi) d = { ...d, members: { [this.uid]: { role: "owner", name: this.profile.name, color: this.profile.color, joinedTs: 0 } }, activity: {}, invite: null };
+    if (!d.members) d = { ...d, members: { [this.uid]: { role: "owner", name: this.profile.name, color: this.profile.color, joinedTs: 0 } } };
     const members: Member[] = Object.entries<any>(d.members ?? {}).map(([pid, m]) => ({ personId: pid, role: m.role, joinedTs: num(m.joinedTs) ?? 0, online: false }));
     const people: Record<string, Person> = Object.fromEntries(Object.entries<any>(d.members ?? {}).map(([pid, m]) => [pid, { id: pid, name: m.name ?? "?", color: num(m.color) ?? 200 }]));
     const activity = Object.entries<any>(d.activity ?? {}).sort(([a], [b]) => (a < b ? 1 : -1)).slice(0, 30)
@@ -134,7 +134,6 @@ export class FirebaseBackend implements Backend {
       ["invite", () => ref(this.db, `devices/${id}/invite`)],
       ["activity", () => query(ref(this.db, `devices/${id}/activity`), orderByKey(), limitToLast(30))],
     ];
-    if (!this.multi) branches.splice(branches.findIndex(([p]) => p === "meta"));
     let ready = 0, failed = false;
     const seen = new Set<string>();
     const put = (path: string, v: unknown) => {
@@ -173,7 +172,7 @@ export class FirebaseBackend implements Backend {
   private write(id: string, paths: Record<string, unknown>, text: string | null) {
     const o: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(paths)) o[`devices/${id}/${k}`] = v;
-    if (text && this.multi) {
+    if (text && this.multi && !Object.keys(paths).some((path) => path.startsWith("config/") || path.startsWith("ui_cmd/"))) {
       const key = push(ref(this.db, `devices/${id}/activity`)).key;
       o[`devices/${id}/activity/${key}`] = this.actEntry(text);
     }
@@ -234,14 +233,12 @@ export class FirebaseBackend implements Backend {
     await update(ref(this.db), { [`devices/${id}/members/${pid}`]: null, [`users/${pid}/devices/${id}`]: null,
       [`devices/${id}/activity/${akey}`]: this.actEntry(`เชิญ${m[pid]?.name ?? "สมาชิก"}ออกจากบ้าน`) });   // needs a rule that lets an owner clear a member's link
   }
-  async leaveHouse(id: string) {
-    const m = (await val(this.db, `devices/${id}/members`)) ?? {};
-    const others = Object.keys(m).filter((k) => k !== this.uid);
-    if (m[this.uid]?.role === "owner" && others.length > 0) throw new BackendError("denied", "โอนความเป็นเจ้าของก่อนออก");
-    const akey = push(ref(this.db, `devices/${id}/activity`)).key;
-    await update(ref(this.db), { [`devices/${id}/members/${this.uid}`]: null, [`users/${this.uid}/devices/${id}`]: null,
-      [`devices/${id}/activity/${akey}`]: this.actEntry("ออกจากบ้าน") });
-    // last owner leaving would also have to release claims/(code)/used for resale; that is an admin action and not done here
+  async leaveDevice(id: string, choice: LeaveChoice): Promise<LeaveResult> {
+    try {
+      return await this.callables.leaveDevice({ deviceId: id, ...choice });
+    } catch (error) {
+      throw deviceCallableError(error);
+    }
   }
   async transferOwner(id: string, pid: string) {
     const m = await this.requireOwner(id);

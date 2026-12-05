@@ -1,8 +1,9 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { MotionConfig } from "framer-motion";
 import type { Backend } from "./lib/backend";
-import { ALREADY_HAS_DEVICE } from "./lib/backend";
+import { ALREADY_HAS_DEVICE, BackendError, type LeaveChoice } from "./lib/backend";
 import { activeDeviceOf } from "./lib/activeDevice";
+import { DETACHED_NOTICE } from "./lib/detachDevice";
 import { useHouse } from "./lib/useHouse";
 import { Register } from "./screens/Register";
 import { useWideLayout, visiblePanel, type Panel } from "./lib/layout";
@@ -29,6 +30,7 @@ export function AppRoot({ be, modal = true, phone = false, start = null }: { be:
   const [missing, setMissing] = useState(false);
   const [reload, setReload] = useState(0);
   const [loadErr, setLoadErr] = useState(false);
+  const [detached, setDetached] = useState(false);
   const [removed, setRemoved] = useState(false);
   const [selection, setSelection] = useState<Panel | null>();
   const wide = useWideLayout(phone);
@@ -71,6 +73,22 @@ export function AppRoot({ be, modal = true, phone = false, start = null }: { be:
   useEffect(() => { leaving.current = false; }, [houseId]);   // cleared only after the old listener is gone
   useEffect(() => { if (!house && houseId) { const t = setTimeout(() => setLoadErr(true), 12000); return () => clearTimeout(t); } }, [house, houseId]);
 
+  const detach = async (choice: LeaveChoice) => {
+    if (!houseId) return;
+    leaving.current = true;
+    try {
+      const result = await be.leaveDevice(houseId, choice);
+      if (!result.ok) throw new BackendError("denied", "ถอดเครื่องไม่สำเร็จ ลองใหม่อีกครั้ง");
+      setDetached(true);
+      setRoute(null);
+      setSelection(undefined);
+      setHouseId(null);
+    } catch (error) {
+      leaving.current = false;
+      throw error;
+    }
+  };
+
   return (
     <MotionConfig reducedMotion="user">
       <div className={wide ? "web-layout h-full" : "mx-auto h-full max-w-[480px]"}>
@@ -84,7 +102,8 @@ export function AppRoot({ be, modal = true, phone = false, start = null }: { be:
             }} />
           )
           : houseId === null ? (removed ? <Notice title="คุณไม่ได้อยู่ในบ้านนี้แล้ว" text="เจ้าของเชิญคุณออก ถ้าเป็นความผิดพลาด ขอรหัสเชิญใหม่จากเจ้าของ" action="ตกลง" onAction={() => setRemoved(false)} />
-              : <Register be={be} onDone={(h) => setHouseId(h.id)} />)
+              : <Register be={be} initial={detached ? "code" : "login"} notice={detached ? DETACHED_NOTICE : undefined}
+                  onDone={(h) => { setDetached(false); setHouseId(h.id); }} />)
           : !house ? <div className={shell}>กำลังโหลดข้อมูล…</div>
           : (
             <SheetHost.Provider value={{ el: host, modal, inline: wide, focusOnOpen: selection != null }}>
@@ -93,8 +112,8 @@ export function AppRoot({ be, modal = true, phone = false, start = null }: { be:
                 <Home be={be} house={house} paused={!wide && panel !== null} panel={panel}
                   onDetails={(trigger) => panel === "details" && wide ? closePanel() : openPanel("details", trigger)}
                   onMembers={(trigger) => panel === "members" && wide ? closePanel() : openPanel("members", trigger)} />
-                {panel === "details" && <Suspense fallback={wide ? <div className="workspace-panel grid place-items-center" role="status">กำลังโหลด…</div> : null}><Details be={be} house={house} onClose={closePanel} /></Suspense>}
-                {panel === "members" && <Members be={be} house={house} onClose={closePanel} onLeaving={(v) => { leaving.current = v; }} onLeft={() => { setSelection(undefined); setHouseId(null); }} />}
+                {panel === "details" && <Suspense fallback={wide ? <div className="workspace-panel grid place-items-center" role="status">กำลังโหลด…</div> : null}><Details be={be} house={house} onClose={closePanel} onDetach={detach} /></Suspense>}
+                {panel === "members" && <Members be={be} house={house} onClose={closePanel} onDetach={detach} />}
               </div>
             </SheetHost.Provider>
           )}

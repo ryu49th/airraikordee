@@ -1,6 +1,6 @@
 
 import {
-  ALREADY_HAS_DEVICE, Backend, BackendError, Activity, AlertRow, Device, FanMode, House, HistoryPoint, Member, Person, Range, Reading, Unsub,
+  ALREADY_HAS_DEVICE, Backend, BackendError, Activity, AlertRow, Device, FanMode, House, HistoryPoint, LeaveChoice, LeaveResult, Member, Person, Range, Reading, Unsub,
 } from "./backend";
 import { causeLabel } from "./logic.js";
 import { FULL_MESSAGE, isFull } from "./members";
@@ -14,7 +14,7 @@ export const PEOPLE: Person[] = [
   { id: "p-nong", name: "น้องเมย์", color: 300 },
 ];
 
-type Listener = (h: House) => void;
+type Listener = (h: House | null) => void;
 
 export interface WorldOptions { now?: () => number; seed?: number; tickMs?: number }
 
@@ -45,8 +45,7 @@ export class World {
 
   private emit(id: string) {
     const h = this.houses.get(id);
-    if (!h) return;
-    const copy = structuredClone(h);
+    const copy = h ? structuredClone(h) : null;
     this.listeners.get(id)?.forEach((l) => l(copy));
   }
   private log(h: House, personId: string, text: string) {
@@ -135,12 +134,33 @@ export class World {
     }
   }
 
-  /** The last owner left: the house goes away and the device can be registered again (sold, moved). */
-  releaseDevice(houseId: string) {
-    const h = this.houses.get(houseId);
-    if (!h) return;
-    for (const c of this.claims.values()) if (c.deviceId === h.device.id) c.used = false;
-    this.houses.delete(houseId);
+  leaveDevice(id: string, personId: string, choice: LeaveChoice): LeaveResult {
+    const h = this.houses.get(id);
+    const member = h?.members.find((m) => m.personId === personId);
+    if (!h || !member) throw new BackendError("not_member", "คุณไม่ได้อยู่ในบ้านนี้แล้ว");
+
+    if (choice.action === "leave" && member.role === "owner" && h.members.length > 1) {
+      throw new BackendError("owner_has_members", "เลือกย้ายความเป็นเจ้าของหรือลบบ้านสำหรับทุกคน");
+    }
+    if (choice.action !== "leave" && member.role !== "owner") {
+      throw new BackendError("denied", "เฉพาะเจ้าของทำได้");
+    }
+    if (choice.action === "transfer") {
+      const next = h.members.find((m) => m.personId === choice.newOwnerUid && m.personId !== personId);
+      if (!next) throw new BackendError("not_member", "ไม่พบสมาชิก");
+      next.role = "owner";
+    }
+    const released = choice.action === "deleteForAll" || h.members.length === 1;
+    if (released) {
+      this.houses.delete(id);
+      this.alertLog.delete(id);
+      this.offlineAt.delete(id);
+    } else {
+      h.members = h.members.filter((m) => m.personId !== personId);
+      this.log(h, personId, "ออกจากบ้าน");
+    }
+    this.emit(id);
+    return { ok: true, released };
   }
 
   get cooking() { return this.burst > 5; }
@@ -226,7 +246,7 @@ export function mockBackend(world: World, personId: string): Backend {
     },
     joinHouse: async (code) => { await delay(null, 400); return world.join(personId, code); },
     watchHouse: (id, cb, onError) => world.watch(id, (h) => {
-      if (!h.members.some((m) => m.personId === personId)) onError?.(new BackendError("denied", "ไม่ได้อยู่ในบ้านนี้แล้ว"));
+      if (!h?.members.some((m) => m.personId === personId)) onError?.(new BackendError("denied", "ไม่ได้อยู่ในบ้านนี้แล้ว"));
       else cb(h);
     }),
     history: async (id, range) => world.history(id, range),
@@ -267,15 +287,7 @@ export function mockBackend(world: World, personId: string): Backend {
       h.members = h.members.filter((x) => x.personId !== pid);
       world.mutate(id, personId, `เชิญ ${name} ออกจากบ้าน`, () => {});
     }),
-    leaveHouse: async (id) => {
-      const h = world.houses.get(id);
-      const m = h?.members.find((x) => x.personId === personId);
-      if (!h || !m) return;
-      if (m.role === "owner" && h.members.length > 1) throw new BackendError("denied", "โอนความเป็นเจ้าของก่อนออก");
-      h.members = h.members.filter((x) => x.personId !== personId);
-      if (h.members.length === 0) world.releaseDevice(id);
-      else { h.activity = [{ id: world.id("a"), ts: world.now(), personId, text: "ออกจากบ้าน" }, ...h.activity].slice(0, 30); world.mutate(id, h.members[0].personId, null, () => {}); }
-    },
+    leaveDevice: async (id, choice) => world.leaveDevice(id, personId, choice),
     transferOwner: async (id, pid) => world.mutate(id, personId, `โอนความเป็นเจ้าของให้ ${world.houses.get(id)?.people[pid]?.name ?? ""}`, (h, m) => {
       if (m.role !== "owner") throw new BackendError("denied", "เฉพาะเจ้าของโอนได้");
       const t = h.members.find((x) => x.personId === pid);
