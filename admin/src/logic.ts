@@ -1,6 +1,6 @@
 import type { Account, Claim, Device } from './types'
 
-export const onlineWindow = 15 * 60_000
+export const onlineWindow = 90_000
 export const registrationUrl = (code: string) =>
   'https://liff.line.me/2012849012-TL62vtQo/register?code=' + encodeURIComponent(code)
 
@@ -14,8 +14,10 @@ export const statusLabels = { online: 'ออนไลน์', offline: 'ออ�
 
 export function age(timestamp: number | null, now = Date.now()) {
   if (!timestamp) return '—'
-  const minutes = Math.max(0, Math.floor((now - timestamp) / 60_000))
-  if (minutes === 0) return 'เมื่อสักครู่'
+  const seconds = Math.max(0, Math.floor((now - timestamp) / 1000))
+  if (seconds < 10) return 'เมื่อสักครู่'
+  if (seconds < 60) return seconds + ' วินาทีที่แล้ว'
+  const minutes = Math.floor(seconds / 60)
   if (minutes < 60) return minutes + ' นาทีที่แล้ว'
   if (minutes < 1440) return Math.floor(minutes / 60) + ' ชม. ที่แล้ว'
   return Math.floor(minutes / 1440) + ' วันที่แล้ว'

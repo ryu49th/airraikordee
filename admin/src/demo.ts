@@ -1,13 +1,14 @@
-import type { Account, Snapshot } from './types'
+import type { Account, Mutation, MutationResult, Provisioned, Snapshot } from './types'
 
 const now = Date.now()
-const minute = 60_000
+const second = 1000
+const minute = 60 * second
 const day = 1440 * minute
 
 const rows = [
-  ['01', 2 * minute, 3], ['02', minute, 2], ['03', 7 * minute, 2],
-  ['04', 4 * minute, 1], ['05', 90 * minute, 1], ['06', 3 * minute, 0],
-  ['07', null, 0], ['08', 2 * day, 1], ['09', minute, 1], ['10', null, 0],
+  ['01', 22 * second, 3], ['02', 18 * second, 2], ['03', 65 * second, 2],
+  ['04', 13 * second, 1], ['05', 90 * minute, 1], ['06', 34 * second, 0],
+  ['07', null, 0], ['08', 2 * day, 1], ['09', 45 * second, 1], ['10', null, 0],
 ] as const
 const names = ['ณัฐชา วัฒนกุล', 'ปุณณ์ ศิริวัฒน์', 'เมธาวี ชัยภักดี', 'ภัทร ธนกิจ', 'วริศรา แสงจันทร์']
 const emails = ['natcha', 'punn', 'methavee', 'phat', 'warisara']
@@ -34,5 +35,73 @@ export function demoSnapshot(): Snapshot {
       { deviceId: 'airraikordee-01', code: '6XKP-9H2W', used: true, note: null, createdAt: now - 4 * day, expiresAt: null },
       { deviceId: 'airraikordee-03', code: 'BJ2V-R5XH', used: false, note: null, createdAt: now - 2 * day, expiresAt: null },
     ],
+  }
+}
+
+
+export function demoBackend() {
+  const data = demoSnapshot()
+  const receipts = new Map<string, Provisioned>()
+  let number = 10
+  let sequence = 0
+
+  function createClaim(deviceId: string, note: string | null, days: number | null) {
+    const alphabet = '23456789ABCDEFGHJKMNPQRSTUVWXYZ'
+    const value = sequence++
+    const tail = [3, 2, 1, 0].map((position) => alphabet[Math.floor(value / alphabet.length ** position) % alphabet.length]).join('')
+    const code = 'DMQX-' + tail
+    data.claims.unshift({ deviceId, code, used: false, note, createdAt: Date.now(), expiresAt: days ? Date.now() + days * day : null })
+    return code
+  }
+
+  return {
+    snapshot: async () => structuredClone(data),
+    async mutate(input: Mutation): Promise<MutationResult> {
+      if (input.action === 'provision') {
+        const previous = receipts.get(input.requestId)
+        if (previous) return previous
+        const id = 'airraikordee-' + String(++number).padStart(2, '0')
+        data.devices.push({ id, lastSeen: null, protected: false, ownerUid: null, memberUids: [], cap: 8, disabled: false })
+        const receipt = { deviceId: id, code: createClaim(id, null, null) }
+        receipts.set(input.requestId, receipt)
+        return { ...receipt, password: 'demo-' + crypto.randomUUID() }
+      }
+      if (input.action === 'account') {
+        const account = data.accounts.find((item) => item.uid === input.uid)
+        if (!account) throw new Error('ไม่พบบัญชี')
+        account.disabled = input.disabled
+        return { ok: true }
+      }
+      const device = data.devices.find((item) => item.id === input.deviceId)
+      if (!device) throw new Error('ไม่พบเครื่อง')
+      switch (input.action) {
+        case 'createClaim': return { code: createClaim(device.id, input.note, input.days) }
+        case 'revokeClaim': {
+          const claim = data.claims.find((item) => item.code === input.code)
+          if (!claim || claim.used) throw new Error('ยกเลิกรหัสนี้ไม่ได้')
+          data.claims = data.claims.filter((item) => item.code !== input.code)
+          break
+        }
+        case 'cap': {
+          if (input.cap < device.memberUids.length) throw new Error('จำนวนจำกัดต่ำกว่าจำนวนที่ผูกอยู่')
+          device.cap = input.cap
+          break
+        }
+        case 'unlink':
+        case 'unlinkAll': {
+          const removed = input.action === 'unlink' ? [input.uid] : [...device.memberUids]
+          device.memberUids = device.memberUids.filter((uid) => !removed.includes(uid))
+          if (!device.memberUids.length) device.ownerUid = null
+          else if (input.action === 'unlink' && removed.includes(device.ownerUid ?? '')) device.ownerUid = input.nextUid ?? null
+          for (const account of data.accounts) {
+            if (removed.includes(account.uid)) account.links = account.links.filter((link) => link.deviceId !== device.id)
+          }
+          break
+        }
+        case 'deviceAuth': device.disabled = input.disabled; break
+        case 'deviceReset': return { deviceId: device.id, password: 'demo-' + crypto.randomUUID() }
+      }
+      return { ok: true }
+    },
   }
 }

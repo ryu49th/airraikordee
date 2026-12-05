@@ -1,13 +1,14 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
-  Activity, ArrowRight, Boxes, Check, ChevronRight, CircleOff, Fan, KeyRound, LockKeyhole,
-  Plus, Radio, Search, Shield, Users, X,
+  Activity, ArrowRight, Boxes, Check, ChevronRight, CircleOff, Download, Fan, KeyRound, LockKeyhole,
+  LogOut, Plus, QrCode, Radio, RefreshCw, Search, Settings2, Shield, Unlink, Users, X,
 } from 'lucide-react'
-import { age, date, claimStatus, filterAccounts, filterDevices, status, statusLabels, type Filter } from './logic'
-import type { Account, Claim, Device, Snapshot } from './types'
+import { age, date, claimCsv, claimStatus, download, filterAccounts, filterDevices, status, statusLabels, type Filter } from './logic'
+import { OperationDialog, type Operation } from './Operations'
+import type { Account, Claim, Device, Mutation, MutationResult, Snapshot } from './types'
 
 type Page = 'devices' | 'accounts'
-type DetailTab = 'members' | 'claims'
+type DetailTab = 'members' | 'claims' | 'settings'
 const headings = { devices: 'เครื่องทั้งหมด', accounts: 'บัญชีผู้ใช้' }
 const filters: { id: Filter; label: string; icon: typeof Boxes }[] = [
   { id: 'all', label: 'เครื่องทั้งหมด', icon: Boxes },
@@ -19,20 +20,38 @@ const filters: { id: Filter; label: string; icon: typeof Boxes }[] = [
 type Props = {
   snapshot: Snapshot
   demo?: boolean
+  offline: boolean
+  warning?: string
+  scope: string
+  refresh: () => void
+  logout?: () => void
+  mutate: (input: Mutation) => Promise<MutationResult>
 }
 
-export function App({ snapshot, demo }: Props) {
+export function App({ snapshot, demo, offline, warning, scope, refresh, logout, mutate }: Props) {
   const [page, setPage] = useState<Page>('devices')
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
   const [selection, setSelection] = useState<string | null>(null)
   const [tab, setTab] = useState<DetailTab>('members')
-  const now = Date.now()
+  const [operation, setOperation] = useState<Operation | null>(null)
+  const [notice, setNotice] = useState('')
+  const detailRef = useRef<HTMLElement>(null)
+  const detailTrigger = useRef<HTMLElement | null>(null)
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000)
+    return () => window.clearInterval(timer)
+  }, [])
   const devices = filterDevices(snapshot.devices, query, filter, now)
   const accounts = filterAccounts(snapshot.accounts, query)
   const activeDevice = devices.find((device) => device.id === selection) ?? (selection === null ? devices[0] : undefined)
   const activeAccount = accounts.find((account) => account.uid === selection)
   const [phoneDetail, setPhoneDetail] = useState(false)
+
+  useEffect(() => {
+    if (phoneDetail && window.matchMedia('(max-width: 860px)').matches) detailRef.current?.focus()
+  }, [phoneDetail, selection])
 
   function navigate(next: Page) {
     setPage(next)
@@ -42,6 +61,7 @@ export function App({ snapshot, demo }: Props) {
   }
 
   function select(id: string) {
+    detailTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     setSelection(id)
     setTab('members')
     setPhoneDetail(true)
@@ -50,12 +70,19 @@ export function App({ snapshot, demo }: Props) {
   function closeDetail() {
     setSelection('')
     setPhoneDetail(false)
+    detailTrigger.current?.focus()
   }
 
   function openDevice(id: string) {
     navigate('devices')
     setFilter('all')
     select(id)
+  }
+
+  function completed(result: MutationResult, item: Operation) {
+    setNotice('บันทึกแล้ว')
+    if (item.type === 'provision' && 'deviceId' in result) openDevice(result.deviceId)
+    if (item.type === 'createClaim') setTab('claims')
   }
 
   return (
@@ -66,18 +93,23 @@ export function App({ snapshot, demo }: Props) {
           <button type="button" aria-current={page === 'devices' ? 'page' : undefined} onClick={() => navigate('devices')}><Boxes size={18} /> เครื่อง <ChevronRight size={15} /></button>
           <button type="button" aria-current={page === 'accounts' ? 'page' : undefined} onClick={() => navigate('accounts')}><Users size={18} /> ผู้ใช้ <ChevronRight size={15} /></button>
         </nav>
-        <div className="rail-status"><span className="dot" />{demo ? 'โหมดสาธิต' : 'ระบบจัดการเครื่อง'}</div>
       </aside>
 
       <main className="main">
-        <header className="banner"> <span><Shield size={15} /> จัดการระบบ</span><span className="environment"><span className="dot" /> {demo ? 'โหมดสาธิต' : 'ระบบจริง'}</span></header>
+        <header className="banner"><span><Shield size={15} /> จัดการระบบ</span><div className="action-row">
+          {demo && <span className="environment"><span className="dot" /> โหมดสาธิต</span>}
+          <button className="icon-button" aria-label="รีเฟรช" title="รีเฟรช" onClick={refresh} disabled={offline}><RefreshCw size={16} /></button>
+          {logout && <button className="icon-button" aria-label="ออกจากระบบ" title="ออกจากระบบ" onClick={logout}><LogOut size={16} /></button>}
+        </div></header>
         <div className="content">
+          {(offline || warning) && <p className="inline-warning" role="status">{offline ? 'ออฟไลน์ · แสดงข้อมูลล่าสุดที่โหลดไว้' : warning}</p>}
+          <p className="sr-only" role="status">{notice}</p>
           <div className="page-heading">
             <div><h1>{headings[page]}</h1><p>{page === 'devices' ? 'ติดตามสถานะ จัดการรหัสและผู้ใช้ของแต่ละเครื่อง' : 'ค้นหาบัญชีและดูเครื่องที่ผูกไว้'}</p></div>
-            {page === 'devices' && <button type="button" className="primary"><Plus size={18} /> ออกเครื่องใหม่</button>}
+            {page === 'devices' && <button type="button" className="primary" disabled={offline} onClick={() => setOperation({ type: 'provision' })}><Plus size={18} /> ออกเครื่องใหม่</button>}
           </div>
           {page === 'devices' && <section className="metrics" aria-label="กรองเครื่อง">
-            {filters.map(({ id, label, icon: Icon }) => <button type="button" key={id} aria-pressed={filter === id} onClick={() => { setFilter(id); setSelection(null) }}>
+            {filters.map(({ id, label, icon: Icon }) => <button type="button" key={id} aria-pressed={filter === id} onClick={() => { setFilter(id); setSelection(null); setPhoneDetail(false) }}>
               <span className="metric-name"><Icon size={16} />{label}</span>
               <strong>{filterDevices(snapshot.devices, '', id, now).length}</strong>
             </button>)}
@@ -86,13 +118,13 @@ export function App({ snapshot, demo }: Props) {
             <section className="inventory surface" aria-label={page === 'devices' ? 'รายการเครื่อง' : 'รายการผู้ใช้'}>
               <div className="inventory-head">
                 <div><h2>{page === 'devices' ? 'รายการเครื่อง' : 'รายการผู้ใช้'}</h2><small>{page === 'devices' ? devices.length + ' เครื่อง' : accounts.length + ' บัญชี'}</small></div>
-                <label className="search"><Search size={17} /><input value={query} onChange={(event) => { setQuery(event.target.value); setSelection(null) }} placeholder={page === 'devices' ? 'ค้นหา ID เครื่อง' : 'ค้นหาชื่อ อีเมล LINE หรือ ID เครื่อง'} aria-label={page === 'devices' ? 'ค้นหา ID เครื่อง' : 'ค้นหาชื่อ อีเมล LINE หรือ ID เครื่อง'} /></label>
+                <label className="search"><Search size={17} /><input value={query} onChange={(event) => { setQuery(event.target.value); setSelection(null); setPhoneDetail(false) }} placeholder={page === 'devices' ? 'ค้นหา ID เครื่อง' : 'ค้นหาชื่อ อีเมล LINE หรือ ID เครื่อง'} aria-label={page === 'devices' ? 'ค้นหา ID เครื่อง' : 'ค้นหาชื่อ อีเมล LINE หรือ ID เครื่อง'} /></label>
               </div>
               {page === 'devices'
                 ? <DeviceTable devices={devices} selected={activeDevice?.id} select={select} now={now} />
                 : <AccountTable accounts={accounts} selected={activeAccount?.uid} select={select} />}
             </section>
-            {page === 'devices' && activeDevice && <aside className={`detail surface ${phoneDetail ? 'detail-open' : ''}`} aria-label="รายละเอียดเครื่อง">
+            {page === 'devices' && activeDevice && <aside className={`detail surface ${phoneDetail ? 'detail-open' : ''}`} aria-label="รายละเอียดเครื่อง" ref={detailRef} tabIndex={-1}>
               <DetailHeading title={activeDevice.id} close={closeDetail}>
                 <Status device={activeDevice} now={now} />
                 {activeDevice.protected && <span className="pill"><LockKeyhole size={12} /> เครื่องสำคัญ</span>}
@@ -103,13 +135,19 @@ export function App({ snapshot, demo }: Props) {
               </dl>
               <div className="detail-tabs" role="group" aria-label="ข้อมูลเครื่อง">
                 <button type="button" aria-pressed={tab === 'members'} onClick={() => setTab('members')}><Users size={16} /> ผู้ใช้ <span>{activeDevice.memberUids.length}</span></button>
-                <button type="button" aria-pressed={tab === 'claims'} onClick={() => setTab('claims')}><KeyRound size={16} /> รหัสลงทะเบียน</button>
+                <button type="button" aria-pressed={tab === 'claims'} onClick={() => setTab('claims')}><KeyRound size={16} /> รหัส</button>
+                <button type="button" aria-pressed={tab === 'settings'} onClick={() => setTab('settings')}><Settings2 size={16} /> ตั้งค่า</button>
               </div>
-              {tab === 'members'
-                ? <DeviceMembers device={activeDevice} accounts={snapshot.accounts} />
-                : <ClaimList claims={snapshot.claims.filter((claim) => claim.deviceId === activeDevice.id)} />}
+              {tab === 'members' && <DeviceMembers device={activeDevice} accounts={snapshot.accounts} open={setOperation} offline={offline} />}
+              {tab === 'claims' && <ClaimList device={activeDevice} claims={snapshot.claims.filter((claim) => claim.deviceId === activeDevice.id)} open={setOperation} offline={offline} />}
+              {tab === 'settings' && <div className="detail-body settings">
+                <button className="secondary" disabled={offline} onClick={() => setOperation({ type: 'cap', device: activeDevice })}>จำกัดผู้ใช้ · {activeDevice.cap}</button>
+                <button className="secondary" disabled={offline} onClick={() => setOperation({ type: 'deviceAuth', device: activeDevice })}>{activeDevice.disabled ? 'เปิดใช้เครื่อง' : 'ระงับเครื่อง'}</button>
+                <button className="secondary" disabled={offline} onClick={() => setOperation({ type: 'deviceReset', device: activeDevice })}>ออกรหัสผ่านเครื่องใหม่</button>
+                <button className="danger" disabled={offline || !activeDevice.memberUids.length} onClick={() => setOperation({ type: 'unlinkAll', device: activeDevice })}>ปลดทุกบัญชี</button>
+              </div>}
             </aside>}
-            {page === 'accounts' && activeAccount && <aside className={`detail surface ${phoneDetail ? 'detail-open' : ''}`} aria-label="รายละเอียดบัญชี">
+            {page === 'accounts' && activeAccount && <aside className={`detail surface ${phoneDetail ? 'detail-open' : ''}`} aria-label="รายละเอียดบัญชี" ref={detailRef} tabIndex={-1}>
               <DetailHeading title={activeAccount.name || activeAccount.email || activeAccount.uid} close={closeDetail}>
                 <span className="pill">{activeAccount.disabled ? 'ระงับแล้ว' : 'เปิดใช้งาน'}</span>
               </DetailHeading>
@@ -118,7 +156,7 @@ export function App({ snapshot, demo }: Props) {
                 <div><dt>LINE</dt><dd>{activeAccount.lineId ?? 'ยังไม่เชื่อม'}</dd></div>
               </dl>
               <div className="detail-body">
-                <h3>เครื่องที่ผูก</h3>
+                <div className="subhead"><h3>เครื่องที่ผูก</h3><button className="secondary" disabled={offline || activeAccount.uid === scope} onClick={() => setOperation({ type: 'account', account: activeAccount })}>{activeAccount.disabled ? 'เปิดใช้บัญชี' : 'ระงับบัญชี'}</button></div>
                 {activeAccount.links.length === 0 && <p className="muted">ยังไม่มีเครื่องที่ผูก</p>}
                 {activeAccount.links.map((link) => <div className="entry" key={link.deviceId}>
                   <div><strong className="mono">{link.deviceId}</strong><small>{link.code ?? '—'} · {date(link.claimedAt)}</small></div>
@@ -129,6 +167,7 @@ export function App({ snapshot, demo }: Props) {
           </div>
         </div>
       </main>
+      {operation && <OperationDialog operation={operation} scope={scope} offline={offline} close={() => setOperation(null)} mutate={mutate} completed={completed} />}
     </div>
   )
 }
@@ -143,7 +182,7 @@ function DeviceTable({ devices, selected, select, now }: { devices: Device[]; se
   return <div className="table-scroll"><table className="device-table">
     <thead><tr><th scope="col">ID เครื่อง</th><th scope="col">สถานะ</th><th scope="col">สัญญาณล่าสุด</th><th scope="col">การผูก</th><th scope="col" className="end">ผู้ใช้</th></tr></thead>
     <tbody>{devices.map((device) => <tr key={device.id} className={selected === device.id ? 'selected' : ''}>
-      <td><button type="button" className="row-button" onClick={() => select(device.id)} aria-expanded={selected === device.id}><span className="unit-icon"><Fan size={17} /></span><strong className="mono">{device.id}</strong></button><small className="mobile-seen">{age(device.lastSeen, now)}</small></td>
+      <td><button type="button" className="row-button" onClick={() => select(device.id)} aria-pressed={selected === device.id}><span className="unit-icon"><Fan size={17} /></span><strong className="mono">{device.id}</strong></button><small className="mobile-seen">{age(device.lastSeen, now)}</small></td>
       <td><Status device={device} now={now} /></td>
       <td className="muted">{age(device.lastSeen, now)}</td>
       <td>{device.memberUids.length ? 'ผูกแล้ว' : <span className="muted">ยังไม่ผูก</span>}</td>
@@ -157,7 +196,7 @@ function AccountTable({ accounts, selected, select }: { accounts: Account[]; sel
   return <div className="table-scroll"><table className="account-table">
     <thead><tr><th scope="col">บัญชี</th><th scope="col">LINE</th><th scope="col">สถานะ</th><th scope="col" className="end">เครื่อง</th></tr></thead>
     <tbody>{accounts.map((account) => <tr key={account.uid} className={selected === account.uid ? 'selected' : ''}>
-      <td><button type="button" className="row-button account-row" onClick={() => select(account.uid)} aria-expanded={selected === account.uid}><strong>{account.name || account.email || account.uid}</strong><small>{account.email}</small></button></td>
+      <td><button type="button" className="row-button account-row" onClick={() => select(account.uid)} aria-pressed={selected === account.uid}><strong>{account.name || account.email || account.uid}</strong><small>{account.email}</small></button></td>
       <td>{account.lineId ? 'เชื่อมแล้ว' : '—'}</td><td>{account.disabled ? 'ระงับแล้ว' : 'เปิดใช้งาน'}</td><td className="end">{account.links.length}</td>
     </tr>)}</tbody>
   </table></div>
@@ -171,31 +210,45 @@ function DetailHeading({ title, children, close }: { title: string; children: Re
   </header>
 }
 
-function DeviceMembers({ device, accounts }: { device: Device; accounts: Account[] }) {
+type OpenOperation = (item: Operation) => void
+
+function DeviceMembers({ device, accounts, open, offline }: { device: Device; accounts: Account[]; open: OpenOperation; offline: boolean }) {
+  const members = device.memberUids.map((uid) => accounts.find((item) => item.uid === uid) ??
+    { uid, name: null, email: null, lineId: null, disabled: false, links: [] })
   return <div className="detail-body">
     <div className="subhead"><h3>ผู้ใช้ที่ผูกไว้</h3><span className="muted">{device.memberUids.length} / {device.cap} บัญชี</span></div>
-    {!device.memberUids.length && <p className="muted">ยังไม่มีผู้ใช้ที่ผูกกับเครื่องนี้</p>}
-    {device.memberUids.map((uid) => {
-      const account = accounts.find((item) => item.uid === uid)
-      const title = account?.name || account?.email || uid
-      return <div className="entry member" key={uid}>
+    {!members.length && <p className="muted">ยังไม่มีผู้ใช้ที่ผูกกับเครื่องนี้</p>}
+    {members.map((account) => {
+      const title = account.name || account.email || account.uid
+      const link = account.links.find((item) => item.deviceId === device.id)
+      return <div className="entry member" key={account.uid}>
         <span className="avatar" aria-hidden="true">{title.slice(0, 1)}</span>
-        <div><strong>{title}</strong><small>{account?.email ?? uid}</small></div>
-        {account?.lineId && <span className="line-tag" aria-label="เชื่อม LINE แล้ว"><Check size={12} /> LINE</span>}
+        <div><strong>{title}</strong><small>{account.email ?? account.uid}</small><small>{link?.code ?? '—'} · {date(link?.claimedAt ?? null)}</small></div>
+        {account.lineId && <span className="line-tag" aria-label="เชื่อม LINE แล้ว"><Check size={12} /> LINE</span>}
+        <button className="icon-button" aria-label={`ปลด ${title}`} title="ปลดการผูก" disabled={offline} onClick={() => open({ type: 'unlink', device, account, members })}><Unlink size={15} /></button>
       </div>
     })}
-    <button type="button" className="secondary wide"><Plus size={16} /> เพิ่มผู้ใช้ด้วยรหัส</button>
+    <button type="button" className="secondary wide" disabled={offline} onClick={() => open({ type: 'createClaim', device })}><Plus size={16} /> เพิ่มผู้ใช้ด้วยรหัส</button>
   </div>
 }
 
-function ClaimList({ claims }: { claims: Claim[] }) {
+function ClaimList({ device, claims, open, offline }: { device: Device; claims: Claim[]; open: OpenOperation; offline: boolean }) {
+  function exportCsv() {
+    download(device.id + '-claims.csv', new Blob([claimCsv(claims)], { type: 'text/csv;charset=utf-8' }))
+  }
   return <div className="detail-body">
-    <div className="subhead"><h3>รหัสลงทะเบียน</h3><span className="muted">{claims.length} รหัส</span></div>
+    <div className="subhead"><h3>รหัสลงทะเบียน</h3><button className="secondary" onClick={exportCsv} disabled={!claims.length}><Download size={14} /> CSV</button></div>
     {!claims.length && <p className="muted">ยังไม่มีรหัสลงทะเบียน</p>}
-    {claims.map((claim) => <div className="entry" key={claim.code}>
-      <div><strong className="mono">{claim.code}</strong><small>{age(claim.createdAt)}{claim.note ? ' · ' + claim.note : ''}</small></div>
-      <span className="pill">{claimStatus(claim)}</span>
+    {claims.map((claim) => <div className="entry claim-entry" key={claim.code}>
+      <div><strong className="mono">{claim.code}</strong> <span className="pill">{claimStatus(claim)}</span>
+        <small>{age(claim.createdAt)}{claim.note ? ' · ' + claim.note : ''}</small>
+        {claim.expiresAt && <small>หมดอายุ {date(claim.expiresAt)}</small>}
+      </div>
+      {!claim.used && <>
+        <button className="icon-button" aria-label={`ดู QR ของ ${claim.code}`} title="ดู QR" onClick={() => open({ type: 'label', deviceId: device.id, code: claim.code })}><QrCode size={17} /></button>
+        <button className="icon-button" aria-label={`ยกเลิก ${claim.code}`} title="ยกเลิกรหัส" disabled={offline} onClick={() => open({ type: 'revokeClaim', claim })}><X size={16} /></button>
+      </>}
     </div>)}
-    <button type="button" className="secondary wide"><Plus size={16} /> สร้างรหัส</button>
+    <button type="button" className="secondary wide" disabled={offline} onClick={() => open({ type: 'createClaim', device })}><Plus size={16} /> สร้างรหัส</button>
   </div>
 }

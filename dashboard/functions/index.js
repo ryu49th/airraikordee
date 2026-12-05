@@ -1,4 +1,5 @@
 // Secrets: LINE_CHANNEL_SECRET, LINE_CHANNEL_TOKEN, GEMINI_API_KEY (firebase functions:secrets:set).
+const { onSchedule } = require("firebase-functions/v2/scheduler");
 const { onCall, onRequest } = require("firebase-functions/v2/https");
 const { onValueCreated, onValueDeleted } = require("firebase-functions/v2/database");
 const { defineSecret, defineString } = require("firebase-functions/params");
@@ -10,6 +11,7 @@ const { alertPhotoUrl } = require("./alert-photo");
 const line = require("./line");
 const { activeDeviceOf, sendAlertToMembers } = require("./devices");
 const accounts = require("./device-accounts");
+const admin = require("./admin");
 const C = require("./copy");
 
 initializeApp();
@@ -285,3 +287,7 @@ exports.lineLogin = onRequest({ cors: line.LOGIN_ORIGINS, region: REGION, maxIns
 
 exports.claimDevice = onCall({ region: REGION }, (request) => accounts.claimDevice(db().ref(), request));
 exports.leaveDevice = onCall({ region: REGION }, (request) => accounts.leaveDevice(db().ref(), request));
+
+exports.adminSnapshot = onCall({ region: REGION }, (request) => admin.snapshot(db().ref(), getAuth(), request));
+exports.adminMutate = onCall({ region: REGION, timeoutSeconds: 60 }, (request) => admin.mutate(db().ref(), getAuth(), request));
+exports.adminExpireClaims = onSchedule({ region: REGION, schedule: "every 5 minutes" }, () => admin.expireClaims(db().ref()));

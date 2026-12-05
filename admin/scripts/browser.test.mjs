@@ -1,0 +1,140 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { after, before, test } from 'node:test'
+import { chromium } from 'playwright'
+import { createServer } from 'vite'
+
+let browser
+let server
+let url
+before(async () => {
+  server = await createServer({ root: new URL('../', import.meta.url).pathname, server: { host: '127.0.0.1', port: 0 } })
+  await server.listen()
+  url = server.resolvedUrls.local[0]
+  browser = await chromium.launch()
+})
+after(async () => {
+  await browser?.close()
+  await server?.close()
+})
+
+async function demo(t, viewport = { width: 1190, height: 673 }) {
+  const page = await browser.newPage({ viewport, acceptDownloads: true })
+  t.after(() => page.close())
+  await page.goto(url + '?demo=1')
+  await page.getByRole('heading', { name: 'เครื่องทั้งหมด', level: 1 }).waitFor()
+  return page
+}
+
+test('keyboard opens and closes the mobile detail and preserves usable search', async (t) => {
+  const page = await demo(t, { width: 384, height: 844 })
+  const row = page.getByRole('button', { name: 'airraikordee-02', exact: true })
+  await row.focus()
+  await page.keyboard.press('Enter')
+  const detail = page.getByRole('complementary', { name: 'รายละเอียดเครื่อง' })
+  await detail.getByRole('heading', { name: 'airraikordee-02' }).waitFor()
+  assert.equal(await detail.evaluate((element) => element === document.activeElement), true)
+  await page.getByRole('button', { name: 'ปิดรายละเอียด' }).click()
+  assert.equal(await row.evaluate((element) => element === document.activeElement), true)
+  const search = page.getByRole('textbox', { name: 'ค้นหา ID เครื่อง' })
+  await search.fill('absent')
+  await page.getByText('ไม่พบเครื่อง').waitFor()
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 384)
+})
+
+test('provision shows and downloads transient Jetson data and a printable QR', async (t) => {
+  const page = await demo(t)
+  await page.getByRole('button', { name: 'ออกเครื่องใหม่' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: 'ยืนยัน' }).click()
+  const env = dialog.locator('pre')
+  await env.waitFor()
+  assert.match(await env.innerText(), /^DEVICE_ID=airraikordee-11\nDEVICE_PASSWORD=demo-/)
+  const [envDownload] = await Promise.all([page.waitForEvent('download'), dialog.getByRole('button', { name: 'ดาวน์โหลด .env' }).click()])
+  assert.equal(envDownload.suggestedFilename(), 'airraikordee-11.env')
+  assert.match(await readFile(await envDownload.path(), 'utf8'), /DEVICE_PASSWORD=demo-/)
+  await dialog.getByRole('img', { name: 'QR ลงทะเบียนผ่าน LINE' }).waitFor()
+  const [png] = await Promise.all([page.waitForEvent('download'), dialog.getByRole('link', { name: 'PNG' }).click()])
+  assert.equal((await readFile(await png.path())).subarray(1, 4).toString(), 'PNG')
+  const [svg] = await Promise.all([page.waitForEvent('download'), dialog.getByRole('button', { name: 'SVG' }).click()])
+  assert.match(await readFile(await svg.path(), 'utf8'), /<svg/)
+  const pdf = await page.pdf({ preferCSSPageSize: true })
+  const size = /\/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]/.exec(pdf.toString('latin1'))
+  assert.ok(size, 'print page exists')
+  assert.ok(Math.abs(Number(size[1]) - 50 * 72 / 25.4) < 1.5)
+  assert.ok(Math.abs(Number(size[2]) - 30 * 72 / 25.4) < 1.5)
+  await dialog.getByRole('button', { name: 'ปิด', exact: true }).click()
+  assert.equal(await env.count(), 0)
+  await page.getByRole('heading', { name: 'airraikordee-11' }).waitFor()
+})
+
+test('handles note, expiry, CSV and revocation in device details', async (t) => {
+  const page = await demo(t)
+  await page.getByRole('button', { name: 'เพิ่มผู้ใช้ด้วยรหัส' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('หมายเหตุ').fill('ทดสอบ')
+  await dialog.getByLabel('หมดอายุใน (วัน)').fill('3')
+  await dialog.getByRole('button', { name: 'ยืนยัน' }).click()
+  await dialog.getByRole('img').waitFor()
+  await dialog.getByRole('button', { name: 'ปิด', exact: true }).click()
+  const entry = page.locator('.claim-entry').filter({ hasText: 'ทดสอบ' })
+  await entry.waitFor()
+  const [csv] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'CSV' }).click()])
+  assert.match(await readFile(await csv.path(), 'utf8'), /ทดสอบ/)
+  await entry.getByRole('button', { name: /ยกเลิก/ }).click()
+  await dialog.getByRole('button', { name: 'ยืนยัน' }).click()
+  await entry.waitFor({ state: 'detached' })
+})
+
+test('requires the typed phrase before releasing a last link or stopping a protected device', async (t) => {
+  const page = await demo(t)
+  const dialog = page.getByRole('dialog')
+  await page.getByRole('button', { name: 'airraikordee-04', exact: true }).click()
+  await page.getByRole('button', { name: /^ปลด / }).click()
+  const confirm = dialog.getByRole('button', { name: 'ยืนยัน' })
+  assert.equal(await confirm.isDisabled(), true)
+  await dialog.getByRole('textbox').fill('release device')
+  await confirm.click()
+  await page.getByText('ยังไม่มีผู้ใช้ที่ผูกกับเครื่องนี้').waitFor()
+  await page.getByRole('button', { name: 'airraikordee-01', exact: true }).click()
+  await page.getByRole('button', { name: 'ตั้งค่า', exact: true }).click()
+  await page.getByRole('button', { name: 'ระงับเครื่อง', exact: true }).click()
+  const stop = dialog.getByRole('button', { name: 'ระงับเครื่อง', exact: true })
+  assert.equal(await stop.isDisabled(), true)
+  await dialog.getByRole('textbox').fill('airraikordee-01')
+  assert.equal(await stop.isDisabled(), true)
+  await dialog.getByRole('checkbox', { name: 'รับทราบผลต่อเครื่องจริง' }).check()
+  await stop.click()
+  await page.getByRole('button', { name: 'เปิดใช้เครื่อง', exact: true }).waitFor()
+})
+
+test('searches accounts by LINE and keeps mutations disabled while offline', async (t) => {
+  const page = await demo(t)
+  await page.getByRole('button', { name: 'ผู้ใช้', exact: true }).click()
+  await page.getByRole('textbox', { name: 'ค้นหาชื่อ อีเมล LINE หรือ ID เครื่อง' }).fill('Udemo010')
+  await page.getByRole('button', { name: /ณัฐชา วัฒนกุล/ }).click()
+  await page.getByRole('button', { name: 'ระงับบัญชี' }).waitFor()
+  await page.context().setOffline(true)
+  await page.getByText('ออฟไลน์ · แสดงข้อมูลล่าสุดที่โหลดไว้').waitFor()
+  assert.equal(await page.getByRole('button', { name: 'ระงับบัญชี' }).isDisabled(), true)
+  await page.context().setOffline(false)
+  await page.getByText('ออฟไลน์ · แสดงข้อมูลล่าสุดที่โหลดไว้').waitFor({ state: 'detached' })
+  await page.getByRole('button', { name: 'ระงับบัญชี' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'ระงับบัญชี' }).click()
+  await page.getByRole('button', { name: 'เปิดใช้บัญชี' }).waitFor()
+})
+
+test('a normal launch reports loading and a missing hosting configuration', async (t) => {
+  const page = await browser.newPage()
+  t.after(() => page.close())
+  let release
+  const waiting = new Promise((resolve) => { release = resolve })
+  await page.route('**/__/firebase/init.json', async (route) => {
+    await waiting
+    await route.fulfill({ status: 404, body: '' })
+  })
+  await page.goto(url)
+  await page.getByRole('status').getByText('กำลังโหลด…').waitFor()
+  release()
+  await page.getByRole('alert').getByText('ยังไม่ได้ตั้งค่า Firebase').waitFor()
+})

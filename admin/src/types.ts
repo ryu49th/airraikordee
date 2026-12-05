@@ -29,7 +29,7 @@ export type Claim = {
 }
 
 export type Snapshot = { devices: Device[]; accounts: Account[]; claims: Claim[] }
-export type Provisioned = { deviceId: string; code: string; password?: string }
+export type Provisioned = { deviceId: string; code?: string; password?: string }
 export type Mutation =
   | { action: 'provision'; requestId: string }
   | { action: 'createClaim'; deviceId: string; note: string; days: number }
@@ -38,6 +38,7 @@ export type Mutation =
   | { action: 'unlink'; deviceId: string; uid: string; confirmation: string; nextUid?: string }
   | { action: 'unlinkAll'; deviceId: string; confirmation: string }
   | { action: 'account'; uid: string; disabled: boolean }
+  | { action: 'deviceReset'; deviceId: string; confirmation: string; acknowledged: boolean }
   | { action: 'deviceAuth'; deviceId: string; disabled: boolean; confirmation: string; acknowledged: boolean }
 
 export type MutationResult = { ok: true } | Provisioned | { code: string }
