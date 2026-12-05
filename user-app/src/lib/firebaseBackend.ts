@@ -5,6 +5,7 @@ import {
   Backend, BackendError, Device, FanMode, House, HistoryPoint, LeaveChoice, LeaveResult, Person, Range, Reading, Unsub, AlertRow,
 } from "./backend";
 import { deviceCallableError, type DeviceCallables } from "./deviceCallables";
+import { FAN_TARGET_PCT } from "./fan";
 import { readHouseMembers } from "./members";
 import { causeLabel, normalizeClaimCode, pmShown, alertList, feedbackRecord, uiCmdRecord } from "./logic.js";
 
@@ -14,7 +15,7 @@ const isPermissionDenied = (error: unknown) =>
   error instanceof Error && error.message.toLowerCase().includes("permission_denied");
 const val = async (db: Database, path: string): Promise<J> => (await get(ref(db, path))).val();
 
-function fanModeOf(cfg: J, state: J): FanMode {
+function fanModeOf(cfg: J): FanMode {
   if (cfg?.fan_mode !== "manual") return "auto";
   const p = num(cfg.manual_fan_pct);
   if (p == null) return "auto";                 // protocol.md: manual without a percentage means auto
@@ -82,7 +83,7 @@ export class FirebaseBackend implements Backend {
 
   private assemble(id: string, d: Record<string, any>): House {
     const n1 = d.telemetry?.node1?.latest ?? null, n2 = d.telemetry?.node2?.latest ?? null;
-    const env = d.env?.latest ?? null, cfg: J = d.config ?? null, health: J = d.health ?? null, st: J = d.state ?? null;
+    const env = d.env?.latest ?? null, cfg: J = d.config ?? null, health: J = d.health ?? null;
     const last = num(n1?.ts) ?? 0;
     const reading: Reading = { ts: last, pm25: pmShown(n1), outdoorPm25: null, tempC: num(env?.temp_c), rh: num(env?.rh) };
     const now = Math.floor(Date.now() / 1000) + 0;
@@ -92,7 +93,7 @@ export class FirebaseBackend implements Backend {
     const cause = d.cause?.latest ?? null;
     const device: Device = {
       id, room: d.meta?.room ?? d.linkedRoom ?? "ห้องนั่งเล่น", online, lastSeenTs: last,
-      fanMode: fanModeOf(cfg, st), fanPct: num(n1?.fan_pct),
+      fanMode: fanModeOf(cfg), fanPct: num(n1?.fan_pct),
       nightEnabled: cfg?.night_enabled !== false, nightStart: cfg?.night_start ?? "22:00", nightEnd: cfg?.night_end ?? "06:00",
       nightFanMax: num(cfg?.night_fan_max_pct) ?? 35, pmAlert: num(cfg?.pm_alert) ?? 35,
       filterPct: filterHours == null ? null : Math.max(0, Math.round(100 - (filterHours / 2000) * 100)),   // 2,000 h is a placeholder life, to confirm with Lee
@@ -171,8 +172,7 @@ export class FirebaseBackend implements Backend {
   }
 
   async setFan(id: string, mode: FanMode) {
-    const v = mode === "auto" ? { fan_mode: "auto", manual_fan_pct: null } : { fan_mode: "manual", manual_fan_pct: mode === "quiet" ? 20 : 100 };
-    await this.write(id, this.cfgPaths(v));
+    await this.write(id, this.cfgPaths({ fan_mode: mode === "auto" ? "auto" : "manual", manual_fan_pct: FAN_TARGET_PCT[mode] }));
   }
   async setNight(id: string, v: { start?: string; end?: string }) {
     const settings: Record<string, string> = {};

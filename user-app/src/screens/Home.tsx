@@ -15,6 +15,7 @@ import { topMembers } from "../lib/members";
 import { bandStyle, hintFor, OFFLINE_BG } from "../ui/theme";
 import { ActionToast } from "../ui/states";
 import { commandAck } from "../lib/loading";
+import { FAN_TARGET_PCT } from "../lib/fan";
 import { reportFetch } from "../lib/online";
 
 const FAN: { id: FanMode; label: string }[] = [{ id: "quiet", label: "เงียบ" }, { id: "auto", label: "อัตโนมัติ" }, { id: "strong", label: "แรง" }];
@@ -40,19 +41,21 @@ export function Home({ be, house, paused, panel, onDetails, onMembers }: {
     { label: "อุณหภูมิ", value: tempC, unit: "°C" },
     { label: "ความชื้น", value: rh, unit: "%" },
   ];
-  // saving a fan command only means it was sent, not that the device got it
-  const [sent, setSent] = useState<{ mode: FanMode; at: number } | null>(null);
+  const [sent, setSent] = useState<{ mode: FanMode; seenAtSend: number; writtenAt: number } | null>(null);
   const [fanErr, setFanErr] = useState<"failed" | "silent" | null>(null);
   const fan = useCommand(be, house.id, "fan");
   const pending = sent?.mode ?? null;
+  const fanNote = pending ? (pending === "auto" ? "รอข้อมูลจากเครื่อง" : "รอเครื่องยืนยัน") : FAN_NOTE[d.fanMode];
   const setFan = (mode: FanMode) => {
     if (!online) return;
     setFanErr(null);
     void fan.run(async () => {
       try {
+        // device time against device time, so a wrong phone clock cannot matter
+        const seenAtSend = d.lastSeenTs;
         await be.setFan(house.id, mode);
         reportFetch(true);
-        setSent({ mode, at: Date.now() });
+        setSent({ mode, seenAtSend, writtenAt: Date.now() });
       } catch {
         reportFetch(false);
         setSent(null);
@@ -64,10 +67,14 @@ export function Home({ be, house, paused, panel, onDetails, onMembers }: {
   const [retryMode, setRetryMode] = useState<FanMode>("auto");
   useEffect(() => {
     if (!sent) return;
-    const ack = commandAck(sent.at, now * 1000, d.fanMode === sent.mode);
+    const target = FAN_TARGET_PCT[sent.mode];
+    const fresh = d.lastSeenTs > sent.seenAtSend && d.fanPct != null;
+    // auto has no target so a fresh fan report only shows that the device is reporting
+    const reported = fresh && (target === null || d.fanPct === target);
+    const ack = commandAck(sent.writtenAt, now * 1000, be.mock ? d.fanMode === sent.mode : reported);
     if (ack === "confirmed") setSent(null);
     else if (ack === "silent") { setSent(null); setFanErr("silent"); setRetryMode(sent.mode); }
-  }, [sent, now, d.fanMode]);
+  }, [sent, now, be.mock, d.fanMode, d.lastSeenTs, d.fanPct]);
 
   const last = house.activity[0];
   const showAct = last && last.personId !== me.id && now - last.ts < 12;
@@ -126,7 +133,7 @@ export function Home({ be, house, paused, panel, onDetails, onMembers }: {
         <Card className="fan-card">
           <div className="fan-heading mb-3 flex items-baseline justify-between">
             <span className="text-[16px] font-semibold">พัดลม</span>
-            <span className="text-[14px] text-ink-dim tabular-nums">{online ? `${d.fanPct == null ? "–" : Math.round(d.fanPct) + "%"} · ${pending ? "รอเครื่องยืนยัน" : FAN_NOTE[d.fanMode]}` : "ไม่ทราบสถานะ"}</span>
+            <span className="text-[14px] text-ink-dim tabular-nums">{online ? `${d.fanPct == null ? "–" : Math.round(d.fanPct) + "%"} · ${fanNote}` : "ไม่ทราบสถานะ"}</span>
           </div>
           <Seg label="โหมดพัดลม" value={online ? pending ?? d.fanMode : null} options={FAN} disabled={!online || fan.status === "pending" || !!sent} onChange={setFan} />
           {!online && <p className="mt-2 text-[13px] text-ink-dim">ปรับพัดลมไม่ได้ขณะเครื่องออฟไลน์</p>}
