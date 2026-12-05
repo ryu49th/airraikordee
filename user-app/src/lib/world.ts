@@ -1,6 +1,6 @@
 
 import {
-  Backend, BackendError, Activity, AlertRow, Device, FanMode, House, HistoryPoint, Member, Person, Range, Reading, Unsub,
+  ALREADY_HAS_DEVICE, Backend, BackendError, Activity, AlertRow, Device, FanMode, House, HistoryPoint, Member, Person, Range, Reading, Unsub,
 } from "./backend";
 import { causeLabel } from "./logic.js";
 import { FULL_MESSAGE, isFull } from "./members";
@@ -219,7 +219,11 @@ export function mockBackend(world: World, personId: string): Backend {
     me: () => me,
     houses: async () => myHouses().map((h) => ({ id: h.id, name: h.name })),
     deviceExists: async (id) => world.houses.has(id),
-    claimDevice: async (code, room) => { await delay(null, 500); return world.createHouse(personId, code, room); },
+    claimDevice: async (code, room) => {
+      await delay(null, 500);
+      if (myHouses().length) throw new BackendError("already_has_device", ALREADY_HAS_DEVICE);
+      return world.createHouse(personId, code, room);
+    },
     joinHouse: async (code) => { await delay(null, 400); return world.join(personId, code); },
     watchHouse: (id, cb, onError) => world.watch(id, (h) => {
       if (!h.members.some((m) => m.personId === personId)) onError?.(new BackendError("denied", "ไม่ได้อยู่ในบ้านนี้แล้ว"));

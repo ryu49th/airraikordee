@@ -1,11 +1,12 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { MotionConfig } from "framer-motion";
-import type { Backend, House } from "./lib/backend";
+import type { Backend } from "./lib/backend";
+import { ALREADY_HAS_DEVICE } from "./lib/backend";
 import { activeDeviceOf } from "./lib/activeDevice";
 import { useHouse } from "./lib/useHouse";
 import { Register } from "./screens/Register";
 import { useWideLayout, visiblePanel, type Panel } from "./lib/layout";
-import type { Route } from "./lib/route";
+import { isLinkedAddRoute, type Route } from "./lib/route";
 import { Home } from "./screens/Home";
 import { Members } from "./screens/Members";
 import { SheetHost } from "./ui/Sheet";
@@ -23,7 +24,7 @@ function Notice({ title, text, action, onAction }: { title: string; text: string
 }
 
 export function AppRoot({ be, modal = true, phone = false, start = null }: { be: Backend; modal?: boolean; phone?: boolean; start?: Route }) {
-  const [adding, setAdding] = useState(start === "add");
+  const [route, setRoute] = useState(start);
   const [houseId, setHouseId] = useState<string | null | undefined>(undefined);
   const [missing, setMissing] = useState(false);
   const [reload, setReload] = useState(0);
@@ -76,9 +77,14 @@ export function AppRoot({ be, modal = true, phone = false, start = null }: { be:
         {loadErr || (error && error.code !== "denied") ? <Notice title="เชื่อมต่อไม่ได้" text="ตรวจอินเทอร์เน็ตแล้วลองใหม่อีกครั้ง" action="ลองใหม่" onAction={() => setReload((n) => n + 1)} />
           : houseId === undefined ? <div className={shell}>กำลังเปิด…</div>
           : missing ? <Notice title="ไม่พบเครื่อง" text="เครื่องที่ผูกกับบัญชีนี้อาจถูกถอดแล้ว" action="ลองใหม่" onAction={() => setReload((n) => n + 1)} />
-          : adding ? <Register be={be} initial={houseId ? "code" : "login"} onCancel={houseId ? () => setAdding(false) : undefined} onDone={(h: House) => { setAdding(false); setHouseId(h.id); }} />
+          : isLinkedAddRoute(route, houseId) ? (
+            <Notice title={ALREADY_HAS_DEVICE} text="ใช้เครื่องร่วมกันได้ด้วยรหัสเชิญ" action="ชวนคนในบ้าน" onAction={() => {
+              setRoute(null);
+              setSelection("members");
+            }} />
+          )
           : houseId === null ? (removed ? <Notice title="คุณไม่ได้อยู่ในบ้านนี้แล้ว" text="เจ้าของเชิญคุณออก ถ้าเป็นความผิดพลาด ขอรหัสเชิญใหม่จากเจ้าของ" action="ตกลง" onAction={() => setRemoved(false)} />
-              : <Register be={be} onDone={(h: House) => setHouseId(h.id)} />)
+              : <Register be={be} onDone={(h) => setHouseId(h.id)} />)
           : !house ? <div className={shell}>กำลังโหลดข้อมูล…</div>
           : (
             <SheetHost.Provider value={{ el: host, modal, inline: wide, focusOnOpen: selection != null }}>

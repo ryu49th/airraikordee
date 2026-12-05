@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { routeOf } from "./route";
+import { isLinkedAddRoute, routeOf } from "./route";
 import { startLiff } from "./liff";
 
 const at = (u: string) => routeOf(new URL(u, "https://example.test"));
@@ -24,5 +24,14 @@ describe("startLiff", () => {
     expect(await startLiff("1-a", sdk(false))).toBe("browser");
     expect(await startLiff("1-a", sdk(false, true))).toBe("failed");
     expect(await startLiff("1-a", async () => { throw new Error("offline"); })).toBe("failed");
+  });
+});
+
+describe("linked /add route", () => {
+  it("shows the invite entry only when /add has an active device", () => {
+    expect(isLinkedAddRoute("add", "fan")).toBe(true);
+    expect(isLinkedAddRoute("add", null)).toBe(false);
+    expect(isLinkedAddRoute("register", "fan")).toBe(false);
+    expect(isLinkedAddRoute(null, "fan")).toBe(false);
   });
 });

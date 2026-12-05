@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 import { ScanLine, Keyboard, ChevronLeft, Check } from "lucide-react";
-import type { Backend, House } from "../lib/backend";
+import type { Backend } from "../lib/backend";
 import { BackendError } from "../lib/backend";
 import { normalizeClaimCode } from "../lib/logic.js";
 import { Avatar } from "../ui/kit";
@@ -10,7 +10,7 @@ type Step = "login" | "code" | "name" | "join";
 const field = "min-h-12 w-full rounded-xl border border-glass-line bg-black/25 px-4 text-[18px] tracking-wider";
 const primary = "min-h-12 w-full rounded-full bg-white text-[16px] font-semibold text-[#12222e] disabled:opacity-60";
 
-export function Register({ be, onDone, initial = "login", onCancel }: { be: Backend; onDone: (h: House) => void; initial?: "login" | "code"; onCancel?: () => void }) {
+export function Register({ be, onDone, initial = "login", onCancel }: { be: Backend; onDone: (h: { id: string }) => void; initial?: "login" | "code"; onCancel?: () => void }) {
   const urlCode = useState(() => codeOf(location))[0];
   const [step, setStep] = useState<Step>(urlCode ? "name" : initial);
   const [mode, setMode] = useState<"scan" | "type">(be.demoCode ? "scan" : "type");
@@ -44,7 +44,7 @@ export function Register({ be, onDone, initial = "login", onCancel }: { be: Back
           <div className="flex flex-1 flex-col">
             <div className="mt-6 text-[13px] text-ink-dim">ขั้นที่ 1 จาก 3</div>
             <h1 className="mt-1 text-[28px] font-semibold leading-tight">ลงทะเบียน<br />พัดลมฟอกอากาศ</h1>
-            <p className="mt-3 text-[16px] text-ink-dim">{be.multi ? "เข้าสู่ระบบด้วยบัญชี LINE ของคุณ เพื่อผูกเครื่องกับบ้านนี้" : "ผูกเครื่องกับบัญชีนี้ด้วยรหัสบนสติกเกอร์"}</p>
+            <p className="mt-3 text-[16px] text-ink-dim">ผูกเครื่องกับบัญชีนี้ด้วยรหัสบนสติกเกอร์</p>
             <div className="mt-8 flex items-center gap-3 rounded-2xl border border-glass-line bg-glass p-3"><Avatar p={me} size={44} /><div><div className="text-[13px] text-ink-dim">เข้าสู่ระบบในชื่อ</div><div className="text-[17px] font-semibold">{me.name}</div></div></div>
             <div className="register-spacer flex-1" />
             <button className={primary} onClick={() => setStep("code")}>ดำเนินการต่อ</button>
@@ -89,7 +89,6 @@ export function Register({ be, onDone, initial = "login", onCancel }: { be: Back
           <div className="flex flex-1 flex-col">
             <div className="mt-2 text-[13px] text-ink-dim">ขั้นที่ 3 จาก 3</div>
             <h1 className="mt-1 text-[26px] font-semibold">เครื่องนี้อยู่ห้องไหน</h1>
-            {!be.multi && <p className="mt-2 text-[14px] text-ink-dim">ชื่อห้องยังบันทึกไม่ได้ ระบบจะใช้ชื่อเริ่มต้น</p>}
             <label htmlFor={uid + "room"} className="mt-5 text-[14px] text-ink-dim">ชื่อห้อง</label>
             <input id={uid + "room"} className={field + " mt-1"} value={room} maxLength={30} onChange={(e) => setRoom(e.target.value)} />
             <div className="mt-3 flex flex-wrap gap-2">{["ห้องนั่งเล่น", "ห้องนอน", "ห้องทำงาน"].map((r) => <button key={r} onClick={() => setRoom(r)} className="min-h-11 rounded-full border border-glass-line px-4 text-[15px]">{r}</button>)}</div>

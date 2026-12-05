@@ -31,11 +31,19 @@ describe.skipIf(!host)("adapter on the current rules", () => {
 
   it("claims with a LINE account, reads live values, writes settings, and keeps others out", async () => {
     const uid = "line:U0123456789abcdef0123456789abcdef";
-    const be = new FirebaseBackend(as(uid, "u0123@line.airraikordee.example"), uid, { name: "ผู้ใช้", color: 160 }, false);
+    const callables = {
+      claimDevice: async ({ code }: { code: string }) => {
+        const claim = await (await admin(`claims/${code}`, "GET")).json();
+        if (!claim || claim.used) throw new Error("Claim unavailable");
+        await admin(`users/${uid}/devices/${D}`, "PUT", JSON.stringify({ code }));
+        await admin(`claims/${code}/used`, "PUT", "true");
+        return { deviceId: D };
+      },
+    };
+    const be = new FirebaseBackend(as(uid, "u0123@line.airraikordee.example"), uid, { name: "ผู้ใช้", color: 160 }, callables, false);
     expect(await be.houses()).toEqual([]);
     const house = await be.claimDevice("AB12-CD34", "ห้องนอน");
     expect(house.id).toBe(D);
-    expect(house.members).toHaveLength(1);
     expect((await be.houses()).map((x) => x.id)).toEqual([D]);
     const seen = await new Promise<number | null>((resolve, reject) => { const off = be.watchHouse(D, (x) => { resolve(x.reading.pm25); queueMicrotask(off); }, reject); });
     expect(seen).toBe(17);
@@ -49,7 +57,7 @@ describe.skipIf(!host)("adapter on the current rules", () => {
     const cfg = await (await admin(`devices/${D}/config`, "GET")).json();
     expect(cfg).toMatchObject({ fan_mode: "manual", manual_fan_pct: 100, pm_alert: 40, updated_by: uid });
     await expect(be.claimDevice("AB12-CD34", "x")).rejects.toThrow();
-    const other = new FirebaseBackend(as("U2", "other@example.com"), "U2", { name: "b", color: 1 }, false);
+    const other = new FirebaseBackend(as("U2", "other@example.com"), "U2", { name: "b", color: 1 }, callables, false);
     expect(await other.houses()).toEqual([]);
     await expect(other.claimDevice("AB12-CD34", "x")).rejects.toThrow();
     await expect(set(ref(as("U3", "c@example.com"), `devices/${D}/config/pm_alert`), 50)).rejects.toThrow();

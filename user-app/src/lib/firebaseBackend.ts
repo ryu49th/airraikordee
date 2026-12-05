@@ -1,9 +1,10 @@
 
 import type { Database } from "firebase/database";
-import { get, limitToLast, onValue, orderByKey, push, query, ref, set, update } from "firebase/database";
+import { get, limitToLast, onValue, orderByKey, push, query, ref, update } from "firebase/database";
 import {
   Backend, BackendError, Device, FanMode, House, HistoryPoint, Member, Person, Range, Reading, Unsub, AlertRow,
 } from "./backend";
+import { deviceCallableError, type DeviceCallables } from "./deviceCallables";
 import { FULL_MESSAGE, isFull } from "./members";
 import { causeLabel, normalizeClaimCode, pmShown, alertList, feedbackRecord, uiCmdRecord } from "./logic.js";
 
@@ -21,7 +22,14 @@ function fanModeOf(cfg: J, state: J): FanMode {
 export class FirebaseBackend implements Backend {
   readonly mock = false;
   lineLinkCode?: () => Promise<string>;
-  constructor(private db: Database, private uid: string, private profile: { name: string; color: number }, readonly multi = true, readonly signOut?: () => Promise<void>) {}
+  constructor(
+    private db: Database,
+    private uid: string,
+    private profile: { name: string; color: number },
+    private callables: DeviceCallables,
+    readonly multi = true,
+    readonly signOut?: () => Promise<void>,
+  ) {}
 
   private actEntry(text: string) { return { ts: Math.floor(Date.now() / 1000), uid: this.uid, name: this.profile.name, text }; }
 
@@ -47,28 +55,15 @@ export class FirebaseBackend implements Backend {
     }
   }
 
-  async claimDevice(code: string, room: string): Promise<House> {
+  async claimDevice(code: string, room: string): Promise<{ id: string }> {
     const key = normalizeClaimCode(code);
     if (!key) throw new BackendError("bad_code", "รหัสไม่ถูกต้อง");
-    const claim = await val(this.db, `claims/${key}`);
-    if (!claim) throw new BackendError("bad_code", "ไม่พบรหัสนี้");
-    if (claim.used) throw new BackendError("code_used", "รหัสนี้ถูกใช้ลงทะเบียนแล้ว");
-    const id = claim.deviceId as string;
-    if (!this.multi) {
-      // the rules accept the link only while the code is unused, then the used flag only once the link exists
-      await set(ref(this.db, `users/${this.uid}/devices/${id}`), { code: key });
-      await set(ref(this.db, `claims/${key}/used`), true);
-      return this.read(id);
+    try {
+      const { deviceId } = await this.callables.claimDevice({ code: key, room: room.trim().slice(0, 30) });
+      return { id: deviceId };
+    } catch (error) {
+      throw deviceCallableError(error);
     }
-    const me = this.me();
-    await update(ref(this.db), {
-      [`users/${this.uid}/devices/${id}`]: { code: key },
-      [`claims/${key}/used`]: true,
-      [`devices/${id}/members/${this.uid}`]: { role: "owner", name: me.name, color: me.color, joinedTs: Math.floor(Date.now() / 1000) },
-      [`devices/${id}/meta`]: { name: "บ้านของเรา", room: room.trim().slice(0, 30) },
-      [`devices/${id}/activity/${push(ref(this.db, `devices/${id}/activity`)).key}`]: this.actEntry("ลงทะเบียนเครื่อง"),
-    });
-    return this.read(id);
   }
 
   async joinHouse(inviteCode: string): Promise<House> {

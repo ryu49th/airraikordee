@@ -9,7 +9,7 @@ describe("world", () => {
     const { w } = mk();
     const mai = mockBackend(w, "p-mai"), mom = mockBackend(w, "p-mom");
     const h = await mai.claimDevice(DEMO_CODE.toLowerCase(), "ห้องนอน");
-    expect(h.members[0]).toMatchObject({ personId: "p-mai", role: "owner" });
+    expect(w.houses.get(h.id)?.members[0]).toMatchObject({ personId: "p-mai", role: "owner" });
     await expect(mom.claimDevice(DEMO_CODE, "x")).rejects.toMatchObject({ code: "code_used" });
     await expect(mom.claimDevice("NOPE-0000", "x")).rejects.toBeInstanceOf(BackendError);
   });

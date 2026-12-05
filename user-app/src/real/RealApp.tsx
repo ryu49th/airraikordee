@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
 import { initializeApp } from "firebase/app";
 import { getAuth, onAuthStateChanged, signInWithCustomToken, signInWithEmailAndPassword, signOut } from "firebase/auth";
+import { getFunctions } from "firebase/functions";
 import { getDatabase, ref, update } from "firebase/database";
 import { AppRoot } from "../AppRoot";
 import type { Backend } from "../lib/backend";
 import { loadConfig, type SiteConfig } from "../lib/config";
+import { firebaseDeviceCallables } from "../lib/deviceCallables";
 import { FirebaseBackend } from "../lib/firebaseBackend";
 import { lineToken, type LiffSdk } from "../lib/lineSignIn";
 import { LINK_ALPHABET } from "../lib/logic.js";
@@ -48,13 +50,14 @@ export default function RealApp() {
       setCfg(c);
       const app = initializeApp(c.firebaseConfig);
       const auth = getAuth(app), db = getDatabase(app);
+      const callables = firebaseDeviceCallables(getFunctions(app, "asia-southeast1"));
       let sdk: LiffSdk | null = null;
       if (c.liff) {
         try { sdk = await loadLiff(); await sdk.init({ liffId: c.liff.id }); setLiff(sdk); if (sdk.isInClient() && sdk.isApiAvailable?.("scanCodeV2")) setScanner(async () => (await sdk!.scanCodeV2!()).value); } catch { sdk = null; }
       }
       off = onAuthStateChanged(auth, (u) => {
         if (!u) return setState({ step: "signin" });
-        const be = new FirebaseBackend(db, u.uid, { name: u.displayName || u.email?.split("@")[0] || "ฉัน", color: 160 }, false, () => signOut(auth));
+        const be = new FirebaseBackend(db, u.uid, { name: u.displayName || u.email?.split("@")[0] || "ฉัน", color: 160 }, callables, true, () => signOut(auth));
         if (!u.uid.startsWith("line:")) {
           be.lineLinkCode = async () => {
             const code = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => LINK_ALPHABET[b % LINK_ALPHABET.length]).join("");
