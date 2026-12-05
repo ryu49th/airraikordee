@@ -13,6 +13,7 @@
   --line: #2a3c4c;
   --muted: #a7b9c7;
   --green: #5fd4a0;
+  --control: #6b8ba0;
   font: 14px/1.5 var(--font-sans);
 }
 
@@ -52,7 +53,7 @@ small { display: block; font-size: 12px; }
 .primary, .secondary { min-height: 38px; padding: 7px 13px; font-weight: 600; white-space: nowrap; }
 .primary { background: #f3f7f8; color: #14212a; }
 .primary:hover:enabled { background: #dceae8; }
-.secondary { border: 1px solid #3b5161; background: #172936; }
+.secondary { border: 1px solid var(--control); background: #172936; }
 .secondary:hover:enabled { background: #234052; }
 .icon-button { width: 34px; height: 34px; color: var(--muted); }
 .wide { width: 100%; }
@@ -71,7 +72,7 @@ small { display: block; font-size: 12px; }
 .surface { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; min-width: 0; }
 .inventory { overflow: hidden; }
 .inventory-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 13px 15px; min-height: 69px; }
-.search { display: flex; align-items: center; gap: 8px; min-width: 0; width: min(260px, 54%); border: 1px solid #344858; border-radius: 7px; padding: 6px 9px; color: var(--muted); background: #101c27; }
+.search { display: flex; align-items: center; gap: 8px; min-width: 0; width: min(260px, 54%); border: 1px solid var(--control); border-radius: 7px; padding: 6px 9px; color: var(--muted); background: #101c27; }
 .search:focus-within { outline: 2px solid var(--green); outline-offset: 2px; }
 .search svg { flex: none; }
 .search input { min-width: 0; width: 100%; color: #eef4f7; padding: 2px 0; outline: none; }
@@ -205,7 +206,7 @@ tr.selected .unit-icon { color: var(--green); background: #1b3c38; border-color:
   width: 100%;
   min-height: 39px;
   margin-top: 4px;
-  border: 1px solid #426073;
+  border: 1px solid var(--control);
   border-radius: 6px;
   background: #101c27;
   color: #f0f5f8;
