@@ -2,7 +2,7 @@ const ROOT = "ops/linePush";
 const DEFAULT_CAP = 250;
 const CRIT_RESERVE = 50;
 const DAY_S = 24 * 3600;
-const WINDOW_S = { pm_high: 3600, filter_clogged: DAY_S, node_offline: DAY_S };
+const WINDOW_S = { pm_high: 3600, filter_clogged: DAY_S, node_offline: DAY_S, sensor_fail: 6 * 3600, uart_fail: 3600, charge_cut_temp: 3600, charge_fault: 3600, battery_low: 6 * 3600 };
 const RECOVERED_AFTER_S = 5 * 60;
 
 const monthKey = (sec) => new Date((sec + 7 * 3600) * 1000).toISOString().slice(0, 7);

@@ -4,7 +4,7 @@ import type { Backend, BackendError, House } from "./backend";
 export function useHouse(be: Backend, id: string | null): { house: House | null; error: BackendError | null } {
   const [h, setH] = useState<House | null>(null);
   const [error, setError] = useState<BackendError | null>(null);
-  useEffect(() => { setH(null); setError(null); return id ? be.watchHouse(id, setH, setError) : undefined; }, [be, id]);
+  useEffect(() => { setH(null); setError(null); return id ? be.watchHouse(id, (next) => { setH(next); setError(null); }, setError) : undefined; }, [be, id]);
   return { house: h, error };
 }
 export function useNow(ms = 1000): number {

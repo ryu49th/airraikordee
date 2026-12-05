@@ -30,12 +30,12 @@ export class FirebaseBackend implements Backend {
   constructor(
     private db: Database,
     private uid: string,
-    private profile: { name: string; color: number },
+    private profile: { name: string; color: number; photo?: string },
     private callables: DeviceCallables,
     readonly signOut?: () => Promise<void>,
   ) {}
 
-  me(): Person { return { id: this.uid, name: this.profile.name, color: this.profile.color }; }
+  me(): Person { return { id: this.uid, name: this.profile.name, color: this.profile.color, photo: this.profile.photo }; }
 
   async houses() {
     const mine = (await val(this.db, `users/${this.uid}/devices`)) ?? {};
@@ -145,8 +145,8 @@ export class FirebaseBackend implements Backend {
 
   async alerts(id: string): Promise<AlertRow[]> {
     const o = (await val(this.db, `devices/${id}/alerts`)) ?? {};
-    return (alertList(o) as any[]).slice(0, 50).map((a) => ({
-      id: a.key, ts: num(a.ts) ?? num(a.since) ?? 0, level: a.level === "crit" ? "bad" : a.level === "info" ? "info" : "warn", title: a.title ?? "แจ้งเตือน", text: a.text ?? "",
+    return (alertList(o) as any[]).slice(0, 200).map((a) => ({
+      id: a.key, type: typeof a.type === "string" ? a.type : undefined, ts: num(a.ts) ?? num(a.since) ?? 0, level: a.level === "crit" ? "bad" : a.level === "info" ? "info" : "warn", title: a.title ?? "แจ้งเตือน", text: a.text ?? "",
     }));
   }
 
