@@ -13,6 +13,8 @@
 // After boot the FLASH button (GPIO0) is the FAULT reset button.
 //
 // Serial commands (115200, Newline): allow | deny | field on | field off | reset | status
+// field on / off (serial or MQTT "field_test") is saved in flash (EEPROM emulation) and survives a reboot or a
+// power cut, so a 24 h field test keeps powering the unit after the dock restarts (5 Dec 2026).
 #include <ESP8266WiFi.h>
 #include <Wire.h>
 #include <time.h>
@@ -20,6 +22,7 @@
 #include <ArduinoJson.h>
 #include <OneWire.h>
 #include <DallasTemperature.h>
+#include <EEPROM.h>
 #include "secrets.h"
 #ifdef WIFI_EAP_IDENTITY
 extern "C" {
@@ -88,6 +91,18 @@ volatile bool allowed = false;
 volatile uint32_t allowedAtMs = 0;
 volatile bool autoAllow = false;
 volatile bool fieldTest = false;
+const int EE_SIZE = 16, EE_MAGIC_AT = 0, EE_FIELD_AT = 1;
+const uint8_t EE_MAGIC = 0xA7;                 // "settings written by this firmware"
+
+// Change field test and keep it across reboots. Writes flash only when the value really changes.
+void setFieldTest(bool on) {
+  fieldTest = on;
+  if (EEPROM.read(EE_MAGIC_AT) != EE_MAGIC || EEPROM.read(EE_FIELD_AT) != (uint8_t)on) {
+    EEPROM.write(EE_MAGIC_AT, EE_MAGIC);
+    EEPROM.write(EE_FIELD_AT, (uint8_t)on);
+    EEPROM.commit();
+  }
+}
 volatile bool resetRequest = false;
 volatile float battTemp = NAN;
 volatile uint32_t battTempAtMs = 0;
@@ -356,7 +371,7 @@ void onMessage(char *topic, byte *payload, unsigned int len) {
     lastCmdSeq = seq;
   }
   if (doc["charge_allowed"].is<bool>()) { allowed = doc["charge_allowed"].as<bool>(); allowedAtMs = millis(); }
-  if (doc["field_test"].is<bool>()) fieldTest = doc["field_test"].as<bool>();
+  if (doc["field_test"].is<bool>()) setFieldTest(doc["field_test"].as<bool>());
   if (doc["reset_fault"] | false) resetRequest = true;
   Serial.printf("[node2] cmd seq %ld allowed=%d (%s)\n", seq, (int)allowed, (const char *)(doc["reason"] | ""));
 }
@@ -427,6 +442,7 @@ void publishTelemetry() {
   if (isnan(boxTemp)) doc["temp_c"] = nullptr; else doc["temp_c"] = round(boxTemp * 10) / 10.0;
   if (mode == FULL) doc["est_percent"] = 100; else doc["est_percent"] = nullptr;   // no gauge on the box side
   doc["mode"] = MODE_NAME[mode];
+  doc["field_test"] = (bool)fieldTest;
   if (faultName) doc["fault"] = (const char *)faultName; else doc["fault"] = nullptr;
 
   char buf[320];
@@ -440,8 +456,8 @@ void handleSerial() {
   String c = Serial.readStringUntil('\n'); c.trim();
   if (c == "allow") { autoAllow = true; Serial.println("auto-allow ON (bench only)"); }
   else if (c == "deny") { autoAllow = false; allowed = false; Serial.println("charging not allowed"); }
-  else if (c == "field on") { fieldTest = true; Serial.println("field_test ON"); }
-  else if (c == "field off") { fieldTest = false; Serial.println("field_test OFF"); }
+  else if (c == "field on") { setFieldTest(true); Serial.println("field_test ON (saved)"); }
+  else if (c == "field off") { setFieldTest(false); Serial.println("field_test OFF (saved)"); }
   else if (c == "reset") resetRequest = true;
   else if (c == "status") publishTelemetry();
   else if (c == "mos") { mosTestUntil = millis() + 20000; probing = false; setMos(true); Serial.println("[mos] MOSFET ON for 20 s"); }
@@ -457,6 +473,9 @@ void setup() {
   Serial.begin(115200);
   delay(500);
   Serial.println("\nAirRaiKorDee Node 2 (charging box, ESP8266)");
+  EEPROM.begin(EE_SIZE);
+  if (EEPROM.read(EE_MAGIC_AT) == EE_MAGIC) fieldTest = EEPROM.read(EE_FIELD_AT) == 1;
+  Serial.printf("field_test %s (saved setting)\n", fieldTest ? "ON" : "OFF");
 
   Wire.begin(PIN_SDA, PIN_SCL);
   if (!inaInit()) {
