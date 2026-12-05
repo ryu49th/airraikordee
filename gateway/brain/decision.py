@@ -153,6 +153,7 @@ class Brain(object):
         self._idle_centred = False
         self._pm_high_since = None
         self._recovered_until = 0
+        self._charge_temp_clear_since = None
         self._clogged_since = None
         self.active = {}                 # alert type -> StateAlert
         self.stats = {"ticks": 0, "fan_cmds": 0, "aim_cmds": 0, "charge_cmds": 0}
@@ -433,8 +434,24 @@ class Brain(object):
         fault = (node2 or {}).get("fault")
         temp_refused = self.charge_block == "hot"
         hot_fault = mode2 == "FAULT" and fault == "over_temp"
-        self._set_alert("charge_cut_temp", bool(temp_refused or hot_fault), now,
-                        "หยุดชาร์จ: %s" % ("กล่องชาร์จร้อนเกิน" if hot_fault else self.charge_reason))
+        if temp_refused or hot_fault:
+            self._charge_temp_clear_since = None
+            self._set_alert("charge_cut_temp", True, now,
+                            "หยุดชาร์จ: %s" % ("กล่องชาร์จร้อนเกิน" if hot_fault else self.charge_reason))
+        elif "charge_cut_temp" in self.active:
+            temp = (node1 or {}).get("batt_temp_c")
+            if not isinstance(temp, (int, float)):
+                temp = (node2 or {}).get("batt_temp_c")
+            undocked = node2 and (node2.get("docked") is False or node2.get("plugged") is False)
+            docked = node2 and (node2.get("docked") or node2.get("plugged"))
+            cooled = isinstance(temp, (int, float)) and temp <= self.c["charge_max_temp_c"] - 2
+            if node2 and (cooled or (undocked and not docked)):
+                if self._charge_temp_clear_since is None:
+                    self._charge_temp_clear_since = now
+                if now - self._charge_temp_clear_since >= 30:
+                    self._set_alert("charge_cut_temp", False, now)
+            else:
+                self._charge_temp_clear_since = None
         self._set_alert("charge_fault", mode2 == "FAULT" and not hot_fault, now, "กล่องชาร์จหยุดเพราะ %s" % fault)
         pct = (node2 or {}).get("est_percent")
         self._set_alert("battery_low", isinstance(pct, (int, float)) and pct < self.c["battery_low_pct"], now,

@@ -61,3 +61,17 @@ def test_helper_errors_never_raise():
     r = Dht11Reader({}, mqtt, runner=outputs(OSError("no such file"), TimeoutError("slow")))
     assert r.step() is None and r.step() is None
     assert mqtt.on(TOPIC_GW_ENV) == []
+
+
+def test_flapping_sensor_alerts_once_per_cooldown():
+    mqtt, clock = FakeMqtt(), [0.0]
+    ok, bad = "OK 26.0 55.0\n", "FAIL no valid frame\n"
+    r = Dht11Reader({"dht11": {"fail_alert_after": 2, "alert_cooldown_s": 600}}, mqtt,
+                    runner=outputs(bad, bad, ok, bad, bad, bad, ok), clock=lambda: clock[0])
+    for _ in range(5):
+        r.step()
+    assert len([p for p in mqtt.published if p[0] == TOPIC_GW_ALERT]) == 1
+    clock[0] = 601.0
+    r.step()
+    r.step()
+    assert len([p for p in mqtt.published if p[0] == TOPIC_GW_ALERT]) == 2

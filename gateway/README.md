@@ -74,7 +74,8 @@ On a laptop the logs and the outbox go to `gateway/logs/` and `gateway/data/` (b
 - One JSON object per line, 115200 baud.
 - Node 1 sends telemetry (`{"node_id":"node1","seq":..,"ts":..,"pm25":..}`) and events (same plus `"type"`).
 - Every command line from the bridge carries the bridge's `seq`; Node 1 answers `{"ack":<that seq>}` within 300 ms.
-  No answer: the same line is resent up to 3 times, then a `uart_fail` alert goes to `ab/gw/alert`.
+  No answer: the same line is resent up to 3 times. The first exhausted command raises `uart_fail` on
+  `ab/gw/alert`. The alert rearms after an ACK received at least 60 s after the last exhausted command.
 - Heartbeat line every 500 ms: `{"cmd":"hb","ts":..}` (no ACK). Stop servos after 2 s without any line.
 - When Node 1 ACKs, the bridge publishes `ab/node1/ack {ack_seq}` with the seq the sender used on MQTT.
 
@@ -129,11 +130,14 @@ Once a second, from the latest messages:
   taking its 8 photos; it starts surveys itself) → `aim_person` (someone seen in the last 10 min; P-control with
   3° deadband and 10° max step) → `idle` (head back to the room centre once).
 - **Charging (rule 4.3):** `charge_allowed` = docked AND a person seen (or `{"cmd":"confirm_present"}` on
-  `ab/gw/ui_cmd`) in the last 15 min AND battery temperature known and < 45 °C. Sent to `ab/node2/cmd` on change
-  and every 30 s, because the box stops by itself 60 s after the last one.
+  `ab/gw/ui_cmd`) in the last 15 min AND Node 1 battery temperature known and < 45 °C. Sent to `ab/node2/cmd`
+  on change and every 30 s, because the box stops by itself 60 s after the last one.
 - **Alerts** in `ab/gw/state.alerts`: `pm_high` (above `pm_alert` for 10 min, ends below 90 %), `charge_cut_temp`,
   `charge_fault`, `battery_low` (< 25 %), `charge_full`, `filter_clogged` (RPM ratio < 0.7 for 10 min),
   `stop_pressed`. Nothing goes to Node 1 while the stop button is held.
+- `charge_cut_temp` clears after 30 s of fresh telemetry showing the dock is disconnected or the battery is
+  at least 2 °C below the cutoff, with no dock over-temperature fault. After another 30 s without the alert
+  in gateway state, the uploader can log a new occurrence. The charging decision uses the cutoff directly.
 - Try it: `tools.sim_node1` + `tools.sim_node2` (without `--auto-allow`) + `brain.decision`; press `d` in sim_node1
   and watch the fan rise, and charging stops 15 min after the last person (no vision running = nobody seen).
 
@@ -197,6 +201,8 @@ and which causes were mistaken for which).
 - A node is **offline after 30 s** without any message; `ab/gw/health` goes out every 10 s and at once on a change,
   so the uploader and the dashboard see it within ~30 s (the uploader writes `health` to Firebase every
   `uploader.health_every_s`, 10 s, so the dashboard shows a dead node within ~40 s).
+- The `airraikordee@health.health.service` unit supplies the hardware metrics. Until it publishes, the uploader
+  reports node status and upload counters, preserving health metrics already stored in Firebase.
 - `cpu_temp_c` from `/sys/class/thermal` (`CPU-therm` on the Nano; the fake `PMIC-Die` zone is skipped),
   `ram_pct` from `/proc/meminfo`, `disk_pct` of `data_dir`; a warning is logged above 85 %.
 - `filter_hours` counts while Node 1 is online and the fan turns; `pms_hours` while PM readings arrive. A newer
