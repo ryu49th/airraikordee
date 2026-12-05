@@ -124,6 +124,7 @@ async function status(deviceId) {
 }
 
 async function ask(lineUserId, deviceId, question) {
+  if ((await val("ops/ai/enabled")) === false) return C.T.aiDown;
   const day = new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10);   // Bangkok date
   // one node per user holding only today's count, so old days do not pile up
   const used = await db().ref("aiUse/" + lineUserId).transaction((cur) => ({ [day]: ((cur && cur[day]) || 0) + 1 }));
