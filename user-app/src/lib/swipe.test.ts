@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { isSwipeDown, isSwipeUp, snapsOpen } from "./swipe";
+import { describe, expect, it, vi } from "vitest";
+import { createSettler, createSheetDrag, isSwipeDown, isSwipeUp, snapsOpen } from "./swipe";
 
 describe("sheet gestures", () => {
   it("opens after a clear upward drag", () => {
@@ -15,5 +15,38 @@ describe("sheet gestures", () => {
   it("closes after a long drag down", () => {
     expect(isSwipeDown(100, 230)).toBe(true);
     expect(isSwipeDown(100, 150)).toBe(false);
+  });
+});
+
+describe("sheet settling", () => {
+  it("cancels closures independently for each sheet", () => {
+    vi.useFakeTimers();
+    try {
+      const first = createSettler();
+      const second = createSettler();
+      const el = { style: {} } as HTMLElement;
+      const closeFirst = vi.fn();
+      const closeSecond = vi.fn();
+      first.settle(el, false, closeFirst);
+      second.settle(el, false, closeSecond);
+      first.cancel();
+      vi.advanceTimersByTime(200);
+      expect(closeFirst).not.toHaveBeenCalled();
+      expect(closeSecond).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("delivers the opening gesture to a sheet that mounts after pointer up", () => {
+    const drag = createSheetDrag();
+    const receive = vi.fn();
+    drag.move(40);
+    drag.finish(50, 0.2);
+    drag.attach(receive);
+    expect(receive).toHaveBeenCalledExactlyOnceWith(40, { distance: 50, velocity: 0.2 });
+    drag.attach(null);
+    drag.attach(receive);
+    expect(receive).toHaveBeenCalledOnce();
   });
 });
