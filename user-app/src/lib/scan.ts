@@ -1,6 +1,6 @@
 import { normalizeClaimCode } from "./logic.js";
 
-export type Scanner = () => Promise<string | null>;
+export type Scanner = () => Promise<string | null | undefined>;
 let scanner: Scanner | null = null;
 export const setScanner = (s: Scanner | null) => { scanner = s; };
 export const getScanner = () => scanner;
