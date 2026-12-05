@@ -147,7 +147,7 @@ async function answer(lineUserId, c) {
   const devices = await devicesOf(linked.uid);
   if (!devices.length) return C.T.noDevice;
   const id = devices[0];   // one unit per account for now
-  if (c.cmd === "status") return status(id);
+  if (c.cmd === "status") { showLoading(lineUserId); return status(id); }
   if (c.cmd === "cause") return line.formatCause(await val("devices/" + id + "/cause/latest"), Date.now() / 1000);
   if (c.cmd === "fan") {
     await db().ref("devices/" + id + "/config").update(line.fanConfig(c.arg, linked.uid, Date.now() / 1000));
