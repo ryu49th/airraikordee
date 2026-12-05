@@ -11,7 +11,9 @@ const { getStorage } = require("firebase-admin/storage");
 const { alertPhotoUrl } = require("./alert-photo");
 const { deleteExpiredAlertPhotos } = require("./alert-photo-cleanup");
 const line = require("./line");
-const { activeDeviceOf, sendAlertToMembers } = require("./devices");
+const { activeDeviceOf } = require("./devices");
+const { createPushBudget } = require("./push-budget");
+const { deliverAlert } = require("./alert-delivery");
 const accounts = require("./device-accounts");
 const C = require("./copy");
 
@@ -56,7 +58,20 @@ async function lineApi(path, body, method = "POST") {
 const showLoading = (chatId) => lineApi("chat/loading/start", { chatId, loadingSeconds: 10 });
 const asMessages = (x) => (typeof x === "string" ? [{ type: "text", text: x }] : Array.isArray(x) ? x : [x]);
 const reply = (replyToken, m) => lineApi("message/reply", { replyToken, messages: asMessages(m) });
-const push = (to, m) => lineApi("message/push", { to, messages: asMessages(m) });
+async function lineGet(path) {
+  try {
+    const r = await fetch(LINE_API() + "/v2/bot/" + path, { headers: { Authorization: "Bearer " + TOKEN.value() }, signal: AbortSignal.timeout(3000) });
+    if (r.ok) return await r.json();
+    console.error("line api", path, r.status);
+  } catch (e) {
+    console.error("line api", path, e.message);
+  }
+  return null;
+}
+const pushBudget = () => createPushBudget({
+  ref: (path) => db().ref(path), lineGet, log: logger, now: nowS,
+  send: (to, m) => lineApi("message/push", { to, messages: asMessages(m) }),
+});
 
 async function link(lineUserId, code) {
   const bad = C.T.codeBad;
@@ -93,7 +108,7 @@ async function link(lineUserId, code) {
     await db().ref().update({ ["users/" + uid + "/linkcode"]: code, ["users/" + uid + "/linkcode_ts"]: ts }).catch(() => {});   // give the code back
     return C.T.linkFailed;
   }
-  if (old && old.userId !== lineUserId) await push(old.userId, C.T.linkedElsewhere);
+  if (old && old.userId !== lineUserId) await pushBudget().session(false)(old.userId, C.T.linkedElsewhere);
   if (id && menuAfter()) await lineApi("user/" + lineUserId + "/richmenu/" + menuAfter(), {});
   return id
     ? C.T.linkedWithDevice
@@ -226,17 +241,14 @@ exports.lineWebhook = onRequest({ secrets: [SECRET, TOKEN, GEMINI_KEY], region: 
 
 exports.lineAlert = onValueCreated({ ref: "/devices/{deviceId}/alerts/{key}", secrets: [TOKEN], region: DB_REGION }, async (event) => {
   const a = event.data.val();
-  const { deviceId } = event.params;
-  if (!a || typeof a.title !== "string" || !line.isFresh(a, Date.now() / 1000)) return;
-  if ((await val("devices/" + deviceId + "/config/notify/line/enabled")) === false) return;
-  if (a.level !== "crit" && line.snoozed(await val("devices/" + deviceId + "/config/notify/line/snooze_until"), nowS())) return;
-  // reads every link: fine for a handful of users; add a device -> users index if that grows
-  const [cause, photoUrl] = await Promise.all([
-    a.type === "pm_high" ? val("devices/" + deviceId + "/cause/latest") : null,
-    alertPhotoUrl(() => getStorage().bucket(), deviceId, a),
-  ]);
-  const message = line.flexAlert(a, "https://liff.line.me/" + LIFF_ID.value(), { cause, photoUrl });
-  await sendAlertToMembers(val, push, deviceId, message);
+  const { deviceId, key } = event.params;
+  await deliverAlert({ val, budget: pushBudget(), now: nowS }, deviceId, key, a, async () => {
+    const [cause, photoUrl] = await Promise.all([
+      a.type === "pm_high" ? val("devices/" + deviceId + "/cause/latest") : null,
+      alertPhotoUrl(() => getStorage().bucket(), deviceId, a),
+    ]);
+    return line.flexAlert(a, "https://liff.line.me/" + LIFF_ID.value(), { cause, photoUrl });
+  });
 });
 
 exports.cleanAlertPhotos = onSchedule({ schedule: "every 60 minutes", region: REGION }, async () => {

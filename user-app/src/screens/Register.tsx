@@ -6,6 +6,7 @@ import { normalizeClaimCode } from "../lib/logic.js";
 import { SignOutButton } from "../ui/SignOutButton";
 import { Avatar } from "../ui/kit";
 import { codeFromQr, codeOf, getScanner } from "../lib/scan";
+import { Mark } from "../ui/Mark";
 
 type Step = "login" | "code" | "name" | "join";
 const field = "min-h-12 w-full rounded-xl border border-glass-line bg-black/25 px-4 text-[18px] tracking-wider";
@@ -45,7 +46,8 @@ export function Register({ be, onDone, initial = "login", notice, onCancel }: { 
 
         {step === "login" && (
           <div className="flex flex-1 flex-col">
-            <div className="mt-6 text-[13px] text-ink-dim">ขั้นที่ 1 จาก 3</div>
+            <Mark size={56} className="mt-4" />
+            <div className="mt-3 text-[13px] text-ink-dim">ขั้นที่ 1 จาก 3</div>
             <h1 className="mt-1 text-[28px] font-semibold leading-tight">ลงทะเบียน<br />พัดลมฟอกอากาศ</h1>
             <p className="mt-3 text-[16px] text-ink-dim">ผูกเครื่องกับบัญชีนี้ด้วยรหัสบนสติกเกอร์</p>
             <div className="mt-8 flex items-center gap-3 rounded-2xl border border-glass-line bg-glass p-3"><Avatar p={me} size={44} /><div><div className="text-[13px] text-ink-dim">เข้าสู่ระบบในชื่อ</div><div className="text-[17px] font-semibold">{me.name}</div></div></div>
