@@ -29,7 +29,7 @@ from common.protocol import (TOPIC_GW_ALERT, TOPIC_GW_CONFIG, TOPIC_GW_HEALTH, T
 log = logging.getLogger("health")
 
 NODES = ("node1", "node2")
-NODE_NAMES = {"node1": "เครื่องฟอก (Node 1)", "node2": "กล่องชาร์จ (Node 2)"}
+NODE_NAMES = {"node1": "เครื่องฟอกอากาศ", "node2": "ที่ชาร์จ"}
 
 
 # --- system readings (Linux / Jetson; None where a file is missing, e.g. on a Mac) --------------------
