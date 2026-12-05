@@ -172,6 +172,7 @@ function alertParts(a, opts = {}) {
     if (c && typeof c.ts === "number" && now - c.ts < 1800 && A.reasonCause[c.cause]) reason = A.reasonCause[c.cause];
     else if (n != null) reason = `PM2.5 ${n} µg/m³ อยู่ในระดับ${band.word}`;
   } else if (a.type === "node_offline") { head = A.offlineHead(room); }
+  else if (a.type === "pm_recovered") { head = `${room} ${head}`; }
   else if (a.type === "filter_clogged") { head = A.filterHead; }
   return { level, head, reason, action, time: A.at(hhmm(typeof a.ts === "number" ? a.ts : now)) };
 }

@@ -232,15 +232,26 @@ exports.lineWebhook = onRequest({ secrets: [SECRET, TOKEN, GEMINI_KEY], region: 
   res.status(200).send("ok");
 });
 
+async function alertRoom(deviceId) {
+  const read = (path) => val(path).catch(() => null);
+  const room = await read(`devices/${deviceId}/meta/room`);
+  if (typeof room === "string" && room.trim()) return room.trim();
+  const uid = await read(`devices/${deviceId}/owner_uid`);
+  if (typeof uid !== "string" || !uid) return;
+  const saved = await read(`users/${uid}/devices/${deviceId}/room`);
+  return typeof saved === "string" ? saved.trim() : undefined;
+}
+
 exports.lineAlert = onValueCreated({ ref: "/devices/{deviceId}/alerts/{key}", secrets: [TOKEN], region: DB_REGION }, async (event) => {
   const a = event.data.val();
   const { deviceId, key } = event.params;
   await deliverAlert({ val, budget: pushBudget(), now: nowS }, deviceId, key, a, async () => {
-    const [cause, photoUrl] = await Promise.all([
+    const [cause, photoUrl, room] = await Promise.all([
       a.type === "pm_high" ? val("devices/" + deviceId + "/cause/latest") : null,
       alertPhotoUrl(() => getStorage().bucket(), deviceId, a),
+      alertRoom(deviceId),
     ]);
-    return line.flexAlert(a, "https://liff.line.me/" + LIFF_ID.value(), { cause, photoUrl });
+    return line.flexAlert(a, "https://liff.line.me/" + LIFF_ID.value(), { cause, photoUrl, room });
   });
 });
 
