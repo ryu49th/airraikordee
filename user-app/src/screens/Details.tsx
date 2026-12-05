@@ -6,18 +6,18 @@ import { boxMode } from "../lib/logic.js";
 import * as Tabs from "@radix-ui/react-tabs";
 import * as Switch from "@radix-ui/react-switch";
 import * as Slider from "@radix-ui/react-slider";
-import { Area, AreaChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { BatteryCharging, Cpu, Filter } from "lucide-react";
-import type { AlertRow, Backend, HistoryPoint, House, Range } from "../lib/backend";
-import { clockLabel, groupAlerts } from "../lib/alerts";
+import type { Backend, House, Range } from "../lib/backend";
+import { clockLabel, groupAlerts, useAlertHistory } from "../lib/alerts";
 import { Card, Row, Seg, timeAgo } from "../ui/kit";
 import { bandStyle } from "../ui/theme";
 import { useNow } from "../lib/useHouse";
 import { LoadState, ActionToast } from "../ui/states";
-import { staleAge, withTimeout } from "../lib/loading";
+import { staleAge } from "../lib/loading";
 import { reportFetch } from "../lib/online";
+import type { DetailsTab } from "../lib/layout";
+import { HistoryChart, useHistory, type Metric } from "./HistoryChart";
 
-type Metric = "pm25" | "tempC" | "rh" | "fanPct";
 const METRICS: { id: Metric; label: string; unit: string }[] = [
   { id: "pm25", label: "ฝุ่น", unit: "µg/m³" }, { id: "tempC", label: "อุณหภูมิ", unit: "°C" },
   { id: "rh", label: "ความชื้น", unit: "%" }, { id: "fanPct", label: "พัดลม", unit: "%" },
@@ -27,8 +27,8 @@ const FAULTS: Record<string, string> = { over_current: "กระแสสูง
 const SLOTS = Array.from({ length: 48 }, (_, i) => String(Math.floor(i / 2)).padStart(2, "0") + ":" + (i % 2 ? "30" : "00"));
 const tab = "min-h-11 flex-1 border-b-2 border-transparent px-2 text-[15px] text-ink-dim data-[state=active]:border-white data-[state=active]:font-semibold data-[state=active]:text-ink";
 
-export default function Details({ be, house, onDetach }: { be: Backend; house: House; onDetach: Detach }) {
-  const [activeTab, setActiveTab] = useState("history");
+export default function Details({ be, house, initialTab = "history", onDetach }: { be: Backend; house: House; initialTab?: DetailsTab; onDetach: Detach }) {
+  const [activeTab, setActiveTab] = useState<string>(initialTab);
   return (
     <Tabs.Root value={activeTab} onValueChange={setActiveTab} className="flex min-h-0 flex-1 flex-col">
       <Tabs.List className="mx-5 mt-2 flex border-b border-glass-line" aria-label="หมวดรายละเอียด">
@@ -50,20 +50,12 @@ export default function Details({ be, house, onDetach }: { be: Backend; house: H
 function History({ be, house }: { be: Backend; house: House }) {
   const [range, setRange] = useState<Range>("24h");
   const [metric, setMetric] = useState<Metric>("pm25");
-  const [rows, setRows] = useState<HistoryPoint[] | null>(null);
-  const [failed, setFailed] = useState(false);
-  const [tries, setTries] = useState(0);
-  useEffect(() => {
-    let on = true; setRows(null); setFailed(false);
-    withTimeout(be.history(house.id, range), 20000).then((r) => { if (on) { setRows(r); reportFetch(true); } }, () => { if (on) { setFailed(true); reportFetch(false); } });
-    return () => { on = false; };
-  }, [be, house.id, range, tries]);
+  const { rows, failed, retry } = useHistory(be, house.id, range);
   const m = METRICS.find((x) => x.id === metric)!;
   const vals = useMemo(() => (rows ?? []).map((r) => r[metric]).filter((v): v is number => v != null), [rows, metric]);
   const stat = vals.length ? { min: Math.min(...vals), max: Math.max(...vals), avg: vals.reduce((a, b) => a + b, 0) / vals.length } : null;
   const c = metric === "pm25" ? bandStyle(house.reading.pm25).color : "#8fb4ff";
   const cause = house.device.cause;
-  const gid = "g" + useId().replace(/:/g, "");
   const feedback = useCommand(be, house.id, `cause:${cause?.ts ?? ""}`);
   const answered = feedback.status === "saved" || feedback.status === "acknowledged";
   const answer = (correct: boolean) => {
@@ -81,20 +73,9 @@ function History({ be, house }: { be: Backend; house: House }) {
       <Card className="!p-2">
         <p className="px-2 pt-1 text-[13px] text-ink-dim">{m.label} ({m.unit})</p>
         <div className="chart-frame relative h-52">
-          <LoadState loading={!rows && !failed} failed={failed} hasData={!!rows} label="กำลังโหลดประวัติ" errorText="โหลดประวัติฝุ่นไม่ได้" onRetry={() => setTries((n) => n + 1)} className="h-full">
-          {rows && (
-            <div className="h-full" role="img" aria-label={`กราฟ${m.label}ย้อนหลัง`}><ResponsiveContainer>
-              <AreaChart data={rows} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
-                <defs><linearGradient id={gid} x1="0" x2="0" y1="0" y2="1"><stop offset="0" stopColor={c} stopOpacity=".45" /><stop offset="1" stopColor={c} stopOpacity="0" /></linearGradient></defs>
-                <CartesianGrid stroke="rgb(255 255 255 / .1)" vertical={false} />
-                <XAxis dataKey="ts" tickFormatter={fmtT} stroke="#8fa0b0" tick={{ fontSize: 11 }} minTickGap={40} />
-                <YAxis stroke="#8fa0b0" tick={{ fontSize: 11 }} width={44} />
-                <Tooltip contentStyle={{ background: "#1b2836", border: "1px solid #3b4b5c", borderRadius: 10, color: "#eef3f7" }} labelFormatter={(t) => fmtT(Number(t))} formatter={(v) => [`${typeof v === "number" ? Math.round(v * 10) / 10 : v} ${m.unit}`, m.label]} />
-                {metric === "pm25" && <ReferenceLine y={house.device.pmAlert} stroke="#f0a04b" strokeDasharray="5 4" label={{ value: `เตือนที่ ${house.device.pmAlert}`, fill: "#f0a04b", fontSize: 11, position: "insideTopRight" }} />}
-                <Area dataKey={metric} type="monotone" stroke={c} strokeWidth={2} fill={`url(#${gid})`} isAnimationActive={false} connectNulls={false} />
-              </AreaChart>
-            </ResponsiveContainer></div>
-          )}
+          <LoadState loading={!rows && !failed} failed={failed} hasData={!!rows} label="กำลังโหลดประวัติ" errorText="โหลดประวัติฝุ่นไม่ได้" onRetry={retry} className="h-full">
+            {rows && <HistoryChart rows={rows} metric={metric} label={m.label} unit={m.unit} color={c}
+              threshold={metric === "pm25" ? house.device.pmAlert : undefined} fmtT={fmtT} />}
           </LoadState>
           {rows && rows.length === 0 && <div className="chart-placeholder absolute inset-0 grid place-items-center px-6 text-center text-ink-dim">ยังไม่มีข้อมูลช่วงนี้</div>}
         </div>
@@ -185,13 +166,8 @@ function DeviceTab({ be, house }: { be: Backend; house: House }) {
 }
 
 function Alerts({ be, house }: { be: Backend; house: House }) {
-  const [rows, setRows] = useState<AlertRow[] | null>(null);
-  const [err, setErr] = useState(false);
-  const [okAt, setOkAt] = useState(0);
-  const [tries, setTries] = useState(0);
+  const { rows, err, okAt, retry } = useAlertHistory(be, house.id);
   const now = useNow(5000);
-  useEffect(() => { let on = true; const load = () => be.alerts(house.id).then((r) => { if (on) { setRows(r); setErr(false); setOkAt(Date.now()); reportFetch(true); } }, () => { if (on) { setErr(true); reportFetch(false); } }); load(); const t = setInterval(load, 4000); return () => { on = false; clearInterval(t); }; }, [be, house.id, tries]);
-  const retry = () => setTries((n) => n + 1);
   const empty = <Card><p className="text-[16px] font-semibold">ยังไม่มีแจ้งเตือน</p><p className="mt-1 text-[14px] text-ink-dim">เมื่อฝุ่นสูงกว่า {house.device.pmAlert} µg/m³ จะแจ้งทาง LINE และเก็บไว้ที่นี่</p></Card>;
   const col = { warn: "#f0a04b", bad: "#ef6a5b", info: "#8fb4ff" };
   const list = rows && <div className="space-y-2">{groupAlerts(rows).map((a) => (

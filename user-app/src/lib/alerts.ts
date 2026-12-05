@@ -1,4 +1,31 @@
-import type { AlertRow } from "./backend";
+import { useEffect, useState } from "react";
+import type { AlertRow, Backend } from "./backend";
+import { reportFetch } from "./online";
+
+export function useAlertHistory(be: Backend, houseId: string, refreshMs = 4000) {
+  const [rows, setRows] = useState<AlertRow[] | null>(null);
+  const [err, setErr] = useState(false);
+  const [okAt, setOkAt] = useState(0);
+  const [tries, setTries] = useState(0);
+  useEffect(() => {
+    let active = true;
+    const load = () => be.alerts(houseId).then((result) => {
+      if (!active) return;
+      setRows(result);
+      setErr(false);
+      setOkAt(Date.now());
+      reportFetch(true);
+    }, () => {
+      if (!active) return;
+      setErr(true);
+      reportFetch(false);
+    });
+    void load();
+    const timer = setInterval(load, refreshMs);
+    return () => { active = false; clearInterval(timer); };
+  }, [be, houseId, tries, refreshMs]);
+  return { rows, err, okAt, retry: () => setTries((n) => n + 1) };
+}
 
 // gateway text for these types is a diagnostic, so it only appears in the collapsed detail
 const PLAIN: Record<string, { title: string; text: string }> = {

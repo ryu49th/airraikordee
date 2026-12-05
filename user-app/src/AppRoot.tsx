@@ -6,7 +6,7 @@ import { activeDeviceOf } from "./lib/activeDevice";
 import { DETACHED_NOTICE } from "./lib/detachDevice";
 import { useHouse } from "./lib/useHouse";
 import { Register } from "./screens/Register";
-import { useWideLayout, visiblePanel, type Panel } from "./lib/layout";
+import { useControlCentre, useWideLayout, visiblePanel, type DetailsTab, type Panel } from "./lib/layout";
 import { isLinkedAddRoute, type Route } from "./lib/route";
 import { Home } from "./screens/Home";
 import { Members } from "./screens/Members";
@@ -37,9 +37,12 @@ export function AppRoot({ be, modal = true, phone = false, start = null }: { be:
   const [detached, setDetached] = useState(false);
   const [removed, setRemoved] = useState(false);
   const [selection, setSelection] = useState<Panel | null>();
+  const [detailsTab, setDetailsTab] = useState<DetailsTab>("history");
   const wide = useWideLayout(phone);
+  const desktop = useControlCentre(phone);
+  const inline = wide && !desktop;
   const [drag] = useState(createSheetDrag);
-  const panel = visiblePanel(wide, selection);
+  const panel = visiblePanel(inline, selection);
   const [host, setHost] = useState<HTMLElement | null>(null);
   const opener = useRef<HTMLButtonElement>(null);
   const openPanel = (next: Panel, trigger: HTMLButtonElement) => {
@@ -54,13 +57,13 @@ export function AppRoot({ be, modal = true, phone = false, start = null }: { be:
     });
   }, [host]);
   useEffect(() => {
-    if (!wide || !panel || !host) return;
+    if (!inline || !panel || !host) return;
     const onEscape = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !e.defaultPrevented) closePanel();
     };
     window.addEventListener("keydown", onEscape);
     return () => window.removeEventListener("keydown", onEscape);
-  }, [wide, panel, host, closePanel]);
+  }, [inline, panel, host, closePanel]);
   const leaving = useRef(false);   // our own leave also makes the listener say "denied": that is not "removed"
   const { house, error } = useHouse(be, houseId ?? null);
   useEffect(() => {
@@ -128,13 +131,17 @@ export function AppRoot({ be, modal = true, phone = false, start = null }: { be:
                   onDone={(h) => { setDetached(false); setHouseId(h.id); }} />)
           : !house ? <div className={shell}><LoadState loading failed={false} hasData={false} label="กำลังโหลดข้อมูลเครื่อง" errorText="" onRetry={retry} /></div>
           : (
-            <SheetHost.Provider value={{ el: host, modal, inline: wide, focusOnOpen: selection != null, drag }}>
-              <div ref={setHost} className={wide ? "dashboard" : "relative h-full overflow-hidden"}
-                data-split={wide && panel !== null}>
-                <Home be={be} house={house} paused={!wide && panel !== null} panel={panel}
-                  onDetails={(trigger) => panel === "details" && wide ? closePanel() : openPanel("details", trigger)}
-                  onMembers={(trigger) => panel === "members" && wide ? closePanel() : openPanel("members", trigger)} />
-                {panel === "details" && <DetailsSheet be={be} house={house} onClose={closePanel} onDetach={detach} />}
+            <SheetHost.Provider value={{ el: host, modal, inline, desktop, focusOnOpen: selection != null, drag: desktop ? undefined : drag }}>
+              <div ref={setHost} className={desktop ? "control-centre-host" : wide ? "dashboard" : "relative h-full overflow-hidden"}
+                data-split={inline && panel !== null}>
+                <Home be={be} house={house} desktop={desktop} paused={!wide && panel !== null} panel={panel}
+                  onDetails={(trigger, tab = "history") => {
+                    setDetailsTab(tab);
+                    if (panel === "details" && inline) closePanel();
+                    else openPanel("details", trigger);
+                  }}
+                  onMembers={(trigger) => panel === "members" && inline ? closePanel() : openPanel("members", trigger)} />
+                {panel === "details" && <DetailsSheet be={be} house={house} initialTab={desktop ? detailsTab : undefined} onClose={closePanel} onDetach={detach} />}
                 {panel === "members" && <Members be={be} house={house} onClose={closePanel} onDetach={detach} />}
               </div>
             </SheetHost.Provider>
