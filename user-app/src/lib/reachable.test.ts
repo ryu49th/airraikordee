@@ -40,3 +40,18 @@ it("clears a browser offline state when the online event never comes", async () 
   expect(store.get()).toBe(true);
   stop();
 });
+
+it("ignores a good answer that was asked for before the connection dropped", async () => {
+  const win = new EventTarget();
+  vi.stubGlobal("window", win);
+  let answer = (_: boolean) => {};
+  const report = vi.fn();
+  const stop = watchReachable(() => new Promise<boolean>((r) => { answer = r; }), report, 100);
+  await vi.advanceTimersByTimeAsync(100);
+  win.dispatchEvent(new Event("offline"));
+  answer(true);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(report).not.toHaveBeenCalled();
+  stop();
+  vi.unstubAllGlobals();
+});
