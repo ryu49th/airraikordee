@@ -133,3 +133,13 @@ it("asks to confirm a code from the address, then claims at once", async () => {
   expect(onDone).not.toHaveBeenCalled();
   expect(host.textContent).toContain("ขั้นที่ 3 จาก 3");
 });
+
+it("mentions LINE only for a picture that comes from LINE", () => {
+  for (const [photo, line] of [["https://profile.line-scdn.net/a", true], ["https://lh3.googleusercontent.com/a", false]] as const) {
+    const base = mockBackend(new World({ tickMs: 0 }), PEOPLE[0].id);
+    act(() => root.render(h(Register, { be: { ...base, me: () => ({ ...base.me(), photo }) }, onDone: vi.fn() })));
+    expect(host.textContent).toContain("คนในบ้านจะเห็นชื่อและรูป");
+    expect(host.textContent!.includes("รูป LINE")).toBe(line);
+    act(() => root.unmount()); root = createRoot(host);
+  }
+});
