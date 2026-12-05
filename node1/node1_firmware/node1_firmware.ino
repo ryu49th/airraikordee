@@ -9,6 +9,9 @@
 //   telemetry every 1 s : {"node_id":"node1","seq":N,"ts":<unix s>,"pm1","pm25","pm10","fan_rpm","fan_pct",
 //                          "pan_deg","tilt_deg","button","batt_temp_c"}
 //   events              : {"node_id":"node1","seq":N,"ts":..,"type":"stop_pressed"|"servo_timeout"|"wake"}
+//   voice clip after a wake (VoiceStream.h, gateway/voice/voice.py): {"audio":sid,"i":k,"pcm":"<base64>"} ...
+//                         then {"audio":sid,"end":n,"rate":16000,"reason":".."}; no seq, no ack. The Jetson answers
+//                         {"cmd":"audio_ack","sid":..,"missing":[..]} (acked like any command) to get lost frames again.
 //   ack                 : {"ack":<seq of the command>}            (within a few ms)
 //   diag (on request)   : {"type":"diag","heap_free":..,"heap_min":..,"tasks":[...],"wake":{...}}  (no seq, no ack)
 // Jetson -> Node 1:
@@ -75,6 +78,7 @@
 #if ENABLE_WAKE
 #include <Kittipich-project-1_inferencing.h>
 #include <ESP_I2S.h>
+#include "VoiceStream.h"           // spoken command after the wake word -> Jetson (needs OPI PSRAM)
 #endif
 
 // ---------- pins (agreed table) ----------
@@ -106,8 +110,8 @@ const uint32_t WAKE_COOLDOWN_MS = 1500;
 
 // ---------- task stacks (bytes) / priorities ----------
 const uint32_t STK_STOP = 3072, STK_MOTOR = 2048, STK_RX = 4096, STK_ACT = 3072, STK_SENS = 3072,
-               STK_TELEM = 4096, STK_MIC = 3072, STK_WAKE = 8192;
-enum { PRIO_TELEM = 1, PRIO_SENS = 2, PRIO_ACT = 3, PRIO_RX = 3, PRIO_MOTOR = 4, PRIO_STOP = 5 };
+               STK_TELEM = 4096, STK_MIC = 3072, STK_WAKE = 8192, STK_VOICE = 3072;
+enum { PRIO_TELEM = 1, PRIO_VOICE = 1, PRIO_SENS = 2, PRIO_ACT = 3, PRIO_RX = 3, PRIO_MOTOR = 4, PRIO_STOP = 5 };
 enum { PRIO_WAKE = 1, PRIO_MIC = 4 };   // core 0
 
 // ---------- commands: rxTask / stopTask / sensorTask -> cmdQueue -> actuatorTask ----------
@@ -247,6 +251,9 @@ volatile uint32_t wakeDropped = 0;
 volatile uint32_t wakeCount = 0;
 volatile bool wakeOk = false;
 volatile float wakeMaxScore = 0;    // highest score since the last diag
+VoiceStream voice;                  // records the command after "hellofoon" and streams it (PSRAM clip buffer)
+bool voiceOk = false;
+TaskHandle_t hVoice;
 #endif
 
 void sendDiag() {
@@ -264,6 +271,9 @@ void sendDiag() {
   addTaskDiag(t, "telemetry", hTelem, STK_TELEM);
   addTaskDiag(t, "mic", hMic, STK_MIC);
   addTaskDiag(t, "wake", hWake, STK_WAKE);
+#if ENABLE_WAKE
+  addTaskDiag(t, "voice", hVoice, STK_VOICE);
+#endif
   doc["queue_waiting"] = uxQueueMessagesWaiting(cmdQueue);
 #if ENABLE_WAKE
   JsonObject w = doc["wake"].to<JsonObject>();
@@ -271,6 +281,7 @@ void sendDiag() {
   w["wakes"] = wakeCount;
   w["dropped_slices"] = wakeDropped;
   w["max_score"] = round(wakeMaxScore * 100) / 100.0;
+  w["voice"] = voiceOk;              // false: no PSRAM (Tools -> PSRAM -> OPI PSRAM), clips are not sent
   wakeMaxScore = 0;
 #else
   doc["wake"] = nullptr;
@@ -304,6 +315,9 @@ void handleLine(const char *line) {
   if (hasSeq) lastCmdSeq = seq;
 
   if (strcmp(cmd, "stop") == 0) { queueUrgent(CMD_STOP); return; }   // always works, overtakes queued moves
+#if ENABLE_WAKE
+  if (strcmp(cmd, "audio_ack") == 0) { voice.handleLine(line); return; }   // resend missing clip frames or free it
+#endif
   if (buttonDown) return;                        // stop button held: ignore everything else (already acked)
 
   Cmd c = {CMD_FAN, false, false, 0, 0, 0};
@@ -529,6 +543,7 @@ int wakeIdx = -1;
 // Mic -> 250 ms slices (double buffer). Notifies wakeTask for every full slice.
 void micTask(void *) {
   static int32_t raw[256];
+  static int16_t pcm[256];
   int16_t *fill = bufA;
   size_t pos = 0;
   for (;;) {
@@ -537,7 +552,11 @@ void micTask(void *) {
       int32_t v = raw[i] >> WAKE_SHIFT;
       if (v > 32767) v = 32767;
       if (v < -32768) v = -32768;
-      fill[pos++] = (int16_t)v;
+      pcm[i] = (int16_t)v;
+    }
+    if (voiceOk) voice.feed(pcm, n);           // the same samples the model hears; only kept while a clip records
+    for (size_t i = 0; i < n; i++) {
+      fill[pos++] = pcm[i];
       if (pos == EI_CLASSIFIER_SLICE_SIZE) {
         pos = 0;
         if (sliceBusy) wakeDropped++;            // inference too slow: the previous slice is overwritten
@@ -576,8 +595,18 @@ void wakeTask(void *) {
       lastWake = millis();
       hits = 0;
       wakeCount++;
+      if (voiceOk && voice.busy()) continue;      // still sending (or waiting on) the last command
       sendEvent("wake");                         // same sendJson path (txMutex) as everything else
+      if (voiceOk) voice.startClip();            // the command spoken right after the wake word
     }
+  }
+}
+
+// Sends each 50 ms clip frame as soon as it is recorded, ends the clip on silence, keeps it for audio_ack.
+void voiceTask(void *) {
+  for (;;) {
+    voice.loop();
+    vTaskDelay(pdMS_TO_TICKS(5));
   }
 }
 
@@ -592,6 +621,8 @@ void startWake() {
     return;
   }
   run_classifier_init();
+  voiceOk = voice.begin(Serial, txMutex);      // false without PSRAM: wake events still go out, clips do not
+  if (voiceOk) xTaskCreatePinnedToCore(voiceTask, "voice", STK_VOICE, nullptr, PRIO_VOICE, &hVoice, 1);
   xTaskCreatePinnedToCore(wakeTask, "wake", STK_WAKE, nullptr, PRIO_WAKE, &hWake, 0);   // before micTask: it notifies hWake
   xTaskCreatePinnedToCore(micTask, "mic", STK_MIC, nullptr, PRIO_MIC, &hMic, 0);
   wakeOk = true;
@@ -600,6 +631,7 @@ void startWake() {
 
 // ---------- setup / loop ----------
 void setup() {
+  Serial.setTxBufferSize(8192);      // a voice frame line is ~2.2 kB; set before begin()
   Serial.begin(115200);
   txMutex = xSemaphoreCreateMutex();
   stopSem = xSemaphoreCreateBinary();
