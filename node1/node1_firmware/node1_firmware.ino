@@ -3,7 +3,7 @@
 //
 // Arduino IDE: Board "ESP32S3 Dev Module", PSRAM "OPI PSRAM", USB CDC On Boot "Enabled" (cable in the "USB" port)
 // Libraries (Library Manager): ArduinoJson (v7), ESP32Servo 3.0.8 (NOT 3.2.x: with it the board sends nothing over USB)
-// Wake word: Edge Impulse library "Kittipich-project-1_inferencing" (zip from the EI project). ENABLE_WAKE 0 drops it.
+// Wake word: Edge Impulse library "hello_inferencing" (zip from the EI project). ENABLE_WAKE 0 drops it.
 //
 // Node 1 -> Jetson, one JSON object per line:
 //   telemetry every 1 s : {"node_id":"node1","seq":N,"ts":<unix s>,"pm1","pm25","pm10","fan_rpm","fan_pct",
@@ -70,11 +70,12 @@
 #include <ArduinoJson.h>
 #include <ESP32Servo.h>
 
-#define ENABLE_WAKE 1              // 0 = build without the wake-word model (I2S pins 16/17/18 stay free)
+#define ENABLE_WAKE 1              // 1 = wake-word model on core 0 (I2S pins 16/17/18)
 
 #if ENABLE_WAKE
-#include <Kittipich-project-1_inferencing.h>
+#include <hello_inferencing.h>
 #include <ESP_I2S.h>
+#include <mbedtls/base64.h>
 #endif
 
 // ---------- pins (agreed table) ----------
@@ -100,9 +101,21 @@ const float NTC_SERIES = 10000, NTC_R0 = 10000, NTC_BETA = 3950;
 
 // wake word (same values as wakeword.ino)
 const int WAKE_SHIFT = 12;              // MUST match the value used when recording the training clips
-const float WAKE_THRESHOLD = 0.85;
+const float WAKE_THRESHOLD = 0.77;        // tuned on the device 5 Dec: 0.85 missed some "hello"s
 const int WAKE_NEED_HITS = 2;           // consecutive slices above threshold
 const uint32_t WAKE_COOLDOWN_MS = 1500;
+
+// voice clip after the wake word -> Jetson (voice/voice.py: Gemini speech-to-text, LLM, spoken reply)
+const int FRAME_SAMPLES = 800;            // 50 ms at 16 kHz: 1600 bytes -> 2136 base64 chars per line
+const int CLIP_MAX_FRAMES = 200;          // 10 s in PSRAM (320 KB)
+const int CLIP_WAIT_FRAMES = 160;         // no speech within 8 s (the greeting plays first) -> give up
+const int CLIP_SPEECH_FRAMES = 3;         // 150 ms above the threshold = speech started
+const int CLIP_QUIET_END_FRAMES = 16;     // 0.8 s quiet after speech = sentence finished
+const int CLIP_PREROLL_FRAMES = 6;        // send 300 ms from before the speech started
+const int CLIP_MAX_SPEECH_FRAMES = 120;   // at most 6 s from speech start
+const int VAD_MIN_RMS = 300;              // never call quieter than this speech
+const float VAD_FACTOR = 3.0;             // speech = RMS above 3x the room noise
+const uint32_t CLIP_KEEP_MS = 15000;      // keep the clip this long for resends (audio_ack)
 
 // ---------- task stacks (bytes) / priorities ----------
 const uint32_t STK_STOP = 3072, STK_MOTOR = 2048, STK_RX = 4096, STK_ACT = 3072, STK_SENS = 3072,
@@ -247,6 +260,9 @@ volatile uint32_t wakeDropped = 0;
 volatile uint32_t wakeCount = 0;
 volatile bool wakeOk = false;
 volatile float wakeMaxScore = 0;    // highest score since the last diag
+void clipService();                  // rxTask: stream the recorded clip (wake section below)
+void clipAudioAck(JsonDocument &doc);
+void clipDiag(JsonObject w);
 #endif
 
 void sendDiag() {
@@ -271,6 +287,7 @@ void sendDiag() {
   w["wakes"] = wakeCount;
   w["dropped_slices"] = wakeDropped;
   w["max_score"] = round(wakeMaxScore * 100) / 100.0;
+  clipDiag(w);
   wakeMaxScore = 0;
 #else
   doc["wake"] = nullptr;
@@ -304,6 +321,9 @@ void handleLine(const char *line) {
   if (hasSeq) lastCmdSeq = seq;
 
   if (strcmp(cmd, "stop") == 0) { queueUrgent(CMD_STOP); return; }   // always works, overtakes queued moves
+#if ENABLE_WAKE
+  if (strcmp(cmd, "audio_ack") == 0) { clipAudioAck(doc); return; }  // voice.py: frames to resend / free
+#endif
   if (buttonDown) return;                        // stop button held: ignore everything else (already acked)
 
   Cmd c = {CMD_FAN, false, false, 0, 0, 0};
@@ -343,6 +363,14 @@ void rxTask(void *) {
         n = 0;                                   // line too long: drop it
       }
     }
+#if ENABLE_WAKE
+    static uint32_t wakesSent = 0;
+    if (wakesSent != wakeCount) {                // 32-bit read is atomic; only wakeTask writes it
+      wakesSent = wakeCount;
+      sendEvent("wake");
+    }
+    clipService();
+#endif
     vTaskDelay(pdMS_TO_TICKS(2));
   }
 }
@@ -526,17 +554,67 @@ static int16_t *volatile readyBuf = nullptr;
 static volatile bool sliceBusy = false;          // wakeTask has not copied the last slice yet
 int wakeIdx = -1;
 
+// Clip states. ARM: wakeTask asks for a recording. REC: micTask records (core 0). SEND: rxTask streams it
+// (core 1: USB CDC writes from core 0 lose bytes). HOLD: kept for resends until audio_ack [] or CLIP_KEEP_MS.
+enum ClipState : uint8_t { CLIP_IDLE, CLIP_ARM, CLIP_REC, CLIP_SEND, CLIP_HOLD };
+volatile ClipState clipState = CLIP_IDLE;
+int16_t *clipBuf = nullptr;                      // PSRAM, CLIP_MAX_FRAMES * FRAME_SAMPLES
+volatile int clipFirst = 0, clipCount = 0;       // frames to send: clipFirst .. clipFirst + clipCount - 1
+volatile int clipSid = 0;
+volatile const char *clipReason = "max";
+volatile float noiseRms = 200;                   // room noise, tracked while not recording
+volatile uint32_t clipsSent = 0;
+
 // Mic -> 250 ms slices (double buffer). Notifies wakeTask for every full slice.
 void micTask(void *) {
   static int32_t raw[256];
   int16_t *fill = bufA;
   size_t pos = 0;
+  int fpos = 0;                                  // sample index inside the current 50 ms frame
+  double fsum = 0, fsq = 0;
+  int recFrames = 0, speechRun = 0, quietRun = 0, speechStart = -1;
+  float thresh = VAD_MIN_RMS;
   for (;;) {
     size_t n = i2s.readBytes((char *)raw, sizeof(raw)) / 4;
     for (size_t i = 0; i < n; i++) {
       int32_t v = raw[i] >> WAKE_SHIFT;
       if (v > 32767) v = 32767;
       if (v < -32768) v = -32768;
+
+      if (clipState == CLIP_ARM && fpos == 0) {  // start on a frame boundary
+        recFrames = 0; speechRun = 0; quietRun = 0; speechStart = -1;
+        thresh = max((float)VAD_MIN_RMS, noiseRms * VAD_FACTOR);
+        clipState = CLIP_REC;
+      }
+      if (clipState == CLIP_REC) clipBuf[recFrames * FRAME_SAMPLES + fpos] = (int16_t)v;
+      fsum += v; fsq += (double)v * v;
+      if (++fpos == FRAME_SAMPLES) {             // one 50 ms frame done: loudness without the DC offset
+        double mean = fsum / FRAME_SAMPLES;
+        float rms = sqrt(max(0.0, fsq / FRAME_SAMPLES - mean * mean));
+        fpos = 0; fsum = 0; fsq = 0;
+        if (clipState == CLIP_REC) {
+          recFrames++;
+          bool loud = rms > thresh;
+          speechRun = loud ? speechRun + 1 : 0;
+          quietRun = loud ? 0 : quietRun + 1;
+          if (speechStart < 0 && speechRun >= CLIP_SPEECH_FRAMES) speechStart = recFrames - CLIP_SPEECH_FRAMES;
+          const char *why = nullptr;
+          if (speechStart < 0 && recFrames >= CLIP_WAIT_FRAMES) why = "no_speech";
+          else if (speechStart >= 0 && quietRun >= CLIP_QUIET_END_FRAMES) why = "silence";
+          else if (speechStart >= 0 && recFrames - speechStart >= CLIP_MAX_SPEECH_FRAMES) why = "max";
+          else if (recFrames >= CLIP_MAX_FRAMES) why = "max";
+          if (why) {
+            int first = speechStart < 0 ? 0 : max(0, speechStart - CLIP_PREROLL_FRAMES);
+            clipFirst = first;
+            clipCount = speechStart < 0 ? 0 : recFrames - first;
+            clipReason = why;
+            clipSid = clipSid + 1;
+            clipState = CLIP_SEND;               // rxTask takes over
+          }
+        } else if (clipState == CLIP_IDLE) {
+          noiseRms = (rms < noiseRms * 2) ? noiseRms * 0.95f + rms * 0.05f : noiseRms;   // ignore loud bursts
+        }
+      }
       fill[pos++] = (int16_t)v;
       if (pos == EI_CLASSIFIER_SLICE_SIZE) {
         pos = 0;
@@ -572,18 +650,19 @@ void wakeTask(void *) {
     float score = (wakeIdx >= 0) ? result.classification[wakeIdx].value : 0;
     if (score > wakeMaxScore) wakeMaxScore = score;
     hits = (score >= WAKE_THRESHOLD) ? hits + 1 : 0;
-    if (hits >= WAKE_NEED_HITS && millis() - lastWake > WAKE_COOLDOWN_MS) {
+    if (hits >= WAKE_NEED_HITS && millis() - lastWake > WAKE_COOLDOWN_MS && clipState == CLIP_IDLE) {
       lastWake = millis();
       hits = 0;
-      wakeCount++;
-      sendEvent("wake");                         // same sendJson path (txMutex) as everything else
+      if (clipBuf) clipState = CLIP_ARM;         // record what is said next
+      wakeCount++;                               // rxTask (core 1) sends the "wake" event: USB CDC writes
+                                                 // from core 0 lost bytes mid-line (seen 5 Dec)
     }
   }
 }
 
 void startWake() {
   for (int i = 0; i < EI_CLASSIFIER_LABEL_COUNT; i++)
-    if (strcmp(ei_classifier_inferencing_categories[i], "hellofoon") == 0) wakeIdx = i;
+    if (strcmp(ei_classifier_inferencing_categories[i], "hello") == 0) wakeIdx = i;
   i2s.setPins(MIC_SCK, MIC_WS, -1, MIC_SD);
   if (wakeIdx < 0 ||
       !i2s.begin(I2S_MODE_STD, EI_CLASSIFIER_FREQUENCY, I2S_DATA_BIT_WIDTH_32BIT, I2S_SLOT_MODE_MONO,
@@ -592,14 +671,97 @@ void startWake() {
     return;
   }
   run_classifier_init();
+  clipBuf = (int16_t *)ps_malloc(CLIP_MAX_FRAMES * FRAME_SAMPLES * sizeof(int16_t));   // NULL: wake only
   xTaskCreatePinnedToCore(wakeTask, "wake", STK_WAKE, nullptr, PRIO_WAKE, &hWake, 0);   // before micTask: it notifies hWake
   xTaskCreatePinnedToCore(micTask, "mic", STK_MIC, nullptr, PRIO_MIC, &hMic, 0);
   wakeOk = true;
+}
+
+// ---- clip streaming: rxTask only (core 1) ----
+// Frame: {"audio":sid,"i":k,"pcm":"<base64 16-bit LE mono>"}   End: {"audio":sid,"end":n,"rate":16000,"reason":..}
+static int clipNext = 0;                         // next frame to stream in CLIP_SEND
+static uint32_t clipHoldSince = 0;
+static uint8_t clipResend[CLIP_MAX_FRAMES];      // 1 = asked for again
+static int clipResendLeft = 0;
+const int FRAME_LINE_BYTES = 2200;               // {"audio":..,"pcm":"<2136 chars>"}\n
+
+// USB CDC drops what does not fit in its TX buffer (seen 5 Dec: 34 of 37 frames lost when sending 4 per 2 ms),
+// so a frame goes out only when the whole line fits. The host's read speed sets the pace.
+static bool frameFits() { return Serial.availableForWrite() >= FRAME_LINE_BYTES; }
+
+static void sendClipFrame(int i) {
+  static unsigned char b64[2200];
+  size_t olen = 0;
+  const int16_t *src = clipBuf + (size_t)(clipFirst + i) * FRAME_SAMPLES;
+  mbedtls_base64_encode(b64, sizeof(b64), &olen, (const unsigned char *)src, FRAME_SAMPLES * sizeof(int16_t));
+  char head[48];
+  int hn = snprintf(head, sizeof(head), "{\"audio\":%d,\"i\":%d,\"pcm\":\"", (int)clipSid, i);
+  xSemaphoreTake(txMutex, portMAX_DELAY);
+  Serial.write((const uint8_t *)head, hn);
+  Serial.write(b64, olen);
+  Serial.print("\"}\n");
+  xSemaphoreGive(txMutex);
+}
+
+static void sendClipEnd() {
+  JsonDocument doc;
+  doc["audio"] = (int)clipSid;
+  doc["end"] = (int)clipCount;
+  doc["rate"] = EI_CLASSIFIER_FREQUENCY;
+  doc["reason"] = (const char *)clipReason;
+  sendJson(doc);
+}
+
+void clipService() {
+  if (clipState == CLIP_SEND) {
+    for (int k = 0; k < 2 && clipNext < clipCount && frameFits(); k++) sendClipFrame(clipNext++);
+    if (clipNext >= clipCount) {
+      sendClipEnd();
+      clipNext = 0;
+      clipResendLeft = 0;
+      clipHoldSince = millis();
+      clipsSent++;
+      clipState = CLIP_HOLD;
+    }
+  } else if (clipState == CLIP_HOLD) {
+    if (clipResendLeft > 0) {
+      for (int i = 0, sent = 0; i < clipCount && sent < 2 && frameFits(); i++) {
+        if (!clipResend[i]) continue;
+        clipResend[i] = 0;
+        clipResendLeft--;
+        sendClipFrame(i);
+        sent++;
+      }
+      if (clipResendLeft == 0) sendClipEnd();    // tells voice.py the resend round is complete
+    } else if (millis() - clipHoldSince > CLIP_KEEP_MS) {
+      clipState = CLIP_IDLE;                     // voice.py never answered: free it anyway
+    }
+  }
+}
+
+void clipAudioAck(JsonDocument &doc) {
+  if (clipState != CLIP_HOLD || (doc["sid"] | -1) != clipSid) return;
+  JsonArray miss = doc["missing"].as<JsonArray>();
+  if (miss.isNull() || miss.size() == 0) { clipState = CLIP_IDLE; return; }   // got it all: free the clip
+  for (JsonVariant v : miss) {
+    int i = v | -1;
+    if (i >= 0 && i < clipCount && !clipResend[i]) { clipResend[i] = 1; clipResendLeft++; }
+  }
+  clipHoldSince = millis();
+}
+
+void clipDiag(JsonObject w) {
+  static const char *names[] = {"idle", "arm", "rec", "send", "hold"};
+  w["clip_state"] = names[clipState];
+  w["clips_sent"] = clipsSent;
+  w["clip_ok"] = clipBuf != nullptr;
+  w["noise_rms"] = (int)noiseRms;
 }
 #endif
 
 // ---------- setup / loop ----------
 void setup() {
+  Serial.setTxBufferSize(8192);              // HWCDC: before begin(); voice frames are ~2.2 KB lines
   Serial.begin(115200);
   txMutex = xSemaphoreCreateMutex();
   stopSem = xSemaphoreCreateBinary();
