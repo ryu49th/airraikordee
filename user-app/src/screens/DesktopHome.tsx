@@ -146,7 +146,7 @@ export function DesktopHome({ be, house, now, online, band, panel, options, pend
             </div>
           </section>
 
-          <section className="cc-card cc-air" aria-labelledby="cc-air-title">
+          <section className="cc-card cc-air" aria-labelledby="cc-air-title" style={online ? { "--cc-band": band.color, "--cc-glow": band.glow } as CSSProperties : undefined}>
             <h2 id="cc-air-title">อากาศในห้อง</h2>
             <p className="cc-muted cc-pm-label">{online ? "PM2.5 ตอนนี้" : "PM2.5 ค่าล่าสุด"}</p>
             <div className="cc-pm-reading">
