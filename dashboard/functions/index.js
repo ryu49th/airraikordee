@@ -239,7 +239,6 @@ exports.lineAlert = onValueCreated({ ref: "/devices/{deviceId}/alerts/{key}", se
   await sendAlertToMembers(val, push, deviceId, message);
 });
 
-// The deploy host lacks gcloud to apply the bucket lifecycle rule.
 exports.cleanAlertPhotos = onSchedule({ schedule: "every 60 minutes", region: REGION }, async () => {
   let counts;
   try {
