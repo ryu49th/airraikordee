@@ -213,7 +213,7 @@ def test_minute_history_ignores_late_records():
 def test_health_every_10s_with_uploader_counts_and_node_online(outbox):
     fb = FakeFirebase()
     up, clock = make(outbox, fb)
-    up.on_message(TOPIC_GW_HEALTH, {"ts": clock.t, "cpu_temp_c": 52, "filter_hours": 312, "ram_pct": 61,
+    up.on_message(TOPIC_GW_HEALTH, {"ts": clock.t, "cpu_temp_c": 52, "filter_hours": 312, "ram_pct": 61, "disk_pct": 38, "fan_rpm_ratio": 0.97, "node1_last_seen": 1790000000,
                                     "nodes": {"node2": {"online": False}}})
     up.on_message(TOPIC_NODE1_TELEMETRY, {"ts": clock.t, "pm25": 5})
     up.tick()
@@ -224,8 +224,9 @@ def test_health_every_10s_with_uploader_counts_and_node_online(outbox):
     drain(up)
     health = fb.stored["health"]
     assert health["node1_online"] is True and health["node2_online"] is False
-    assert health["cpu_temp_c"] == 52 and health["filter_hours"] == 312 and "ram_pct" not in health
+    assert health["cpu_temp_c"] == 52 and health["filter_hours"] == 312 and health["ram_pct"] == 61   # health.py fields that the dashboard rules already accept
     assert "pending_rows" in health and "last_upload_ts" in health
+    assert health["disk_pct"] == 38 and health["fan_rpm_ratio"] == 0.97 and health["node1_last_seen"] == 1790000000
 
 
 def test_nan_becomes_null(outbox):

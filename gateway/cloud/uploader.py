@@ -42,7 +42,7 @@ STATE_FIELDS = ("mode", "fan_pct", "target", "alerts")
 CAUSE_FIELDS = ("ts", "cause", "confidence", "source", "advice_th")
 ALERT_FIELDS = ("ts", "type", "level", "title", "text", "sent_to")
 HEALTH_FIELDS = ("node1_online", "node2_online", "cpu_temp_c", "pending_rows", "last_upload_ts", "filter_hours",
-                 "pms_hours")
+                 "pms_hours", "node1_last_seen", "node2_last_seen", "ram_pct", "disk_pct", "fan_rpm_ratio")
 
 DEFAULT_RATES = {"telemetry/node1/latest": 2, "telemetry/node2/latest": 2, "env/latest": 2, "state": 2}
 ALERT_TITLES = {
