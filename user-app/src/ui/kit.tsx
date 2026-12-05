@@ -35,9 +35,9 @@ export function Avatar({ p, size = 28, ring, all }: { p: Person; size?: number; 
   );
 }
 
-export function Seg<T extends string>({ value, onChange, options, label, disabled }: { value: T | null; onChange: (v: T) => void; options: { id: T; label: string }[]; label: string; disabled?: boolean }) {
+export function Seg<T extends string>({ value, onChange, options, label, disabled, pills = false }: { value: T | null; onChange: (v: T) => void; options: { id: T; label: string }[]; label: string; disabled?: boolean; pills?: boolean }) {
   return (
-    <div role="radiogroup" aria-label={label} className="flex rounded-full bg-black/25 p-1"
+    <div role="radiogroup" aria-label={label} className={pills ? "metric-options flex gap-2 overflow-x-auto" : "flex rounded-full bg-black/25 p-1"}
       onKeyDown={(e) => {
         const i = Math.max(0, options.findIndex((o) => o.id === value));
         const d = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
@@ -49,7 +49,10 @@ export function Seg<T extends string>({ value, onChange, options, label, disable
       }}>
       {options.map((o) => (
         <button key={o.id} data-id={o.id} role="radio" aria-checked={value === o.id} tabIndex={value === o.id || (value === null && o.id === options[0].id) ? 0 : -1} disabled={disabled} onClick={() => onChange(o.id)}
-          className={clsx("min-h-11 flex-1 rounded-full px-2 text-[15px] transition-colors", value === o.id ? "bg-white font-semibold text-[#12222e]" : "text-ink-dim", disabled && "opacity-50")}>{o.label}</button>
+          className={clsx("min-h-11 rounded-full text-[15px] transition-colors",
+            pills ? "shrink-0 border px-4" : "flex-1 px-2",
+            value === o.id ? "border-white bg-white font-semibold text-[#12222e]" : "border-glass-line text-ink-dim",
+            disabled && "opacity-50")}>{o.label}</button>
       ))}
     </div>
   );

@@ -24,13 +24,17 @@ const SLOTS = Array.from({ length: 48 }, (_, i) => String(Math.floor(i / 2)).pad
 const tab = "min-h-11 flex-1 border-b-2 border-transparent px-2 text-[15px] text-ink-dim data-[state=active]:border-white data-[state=active]:font-semibold data-[state=active]:text-ink";
 
 export default function Details({ be, house, onClose }: { be: Backend; house: House; onClose: () => void }) {
+  const [activeTab, setActiveTab] = useState("history");
   return (
     <Sheet label="รายละเอียด" onClose={onClose}>
       <header className="flex items-center justify-between px-5 pt-[max(14px,env(safe-area-inset-top))]">
-        <h2 className="text-[18px] font-semibold">{house.device.room}</h2>
-        <button onClick={onClose} aria-label="ปิดรายละเอียด" className="grid size-11 place-items-center rounded-full bg-glass"><X size={20} /></button>
+        <h2 className="min-w-0 break-words text-[18px] font-semibold">
+          <span className="details-room">{house.device.room}</span>
+          <span className="details-title hidden">รายละเอียด</span>
+        </h2>
+        <button onClick={onClose} aria-label="ปิดรายละเอียด" className="panel-close grid size-11 place-items-center rounded-full bg-glass"><X size={20} /></button>
       </header>
-      <Tabs.Root defaultValue="history" className="flex min-h-0 flex-1 flex-col">
+      <Tabs.Root value={activeTab} onValueChange={setActiveTab} className="flex min-h-0 flex-1 flex-col">
         <Tabs.List className="mx-5 mt-2 flex border-b border-glass-line" aria-label="หมวดรายละเอียด">
           <Tabs.Trigger className={tab} value="history">ประวัติ</Tabs.Trigger>
           <Tabs.Trigger className={tab} value="device">เครื่อง</Tabs.Trigger>
@@ -69,15 +73,10 @@ function History({ be, house }: { be: Backend; house: House }) {
   return (
     <div className="space-y-4">
       <Seg label="ช่วงเวลา" value={range} onChange={setRange} options={RANGES} />
-      <div className="flex gap-2 overflow-x-auto" role="radiogroup" aria-label="ค่าที่ดู">
-        {METRICS.map((x) => (
-          <button key={x.id} role="radio" aria-checked={metric === x.id} onClick={() => setMetric(x.id)}
-            className={"min-h-11 shrink-0 rounded-full border px-4 text-[15px] " + (metric === x.id ? "border-white bg-white font-semibold text-[#12222e]" : "border-glass-line text-ink-dim")}>{x.label}</button>
-        ))}
-      </div>
+      <Seg label="ค่าที่ดู" value={metric} onChange={setMetric} options={METRICS} pills />
       <Card className="!p-2">
         <p className="px-2 pt-1 text-[13px] text-ink-dim">{m.label} ({m.unit})</p>
-        <div className="h-52" role="img" aria-label={`กราฟ${m.label}ย้อนหลัง`}>
+        <div className="chart-frame relative h-52" role="img" aria-label={`กราฟ${m.label}ย้อนหลัง`}>
           {rows ? (
             <ResponsiveContainer>
               <AreaChart data={rows} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
@@ -91,7 +90,7 @@ function History({ be, house }: { be: Backend; house: House }) {
               </AreaChart>
             </ResponsiveContainer>
           ) : <div className="grid h-full place-items-center text-ink-dim">กำลังโหลด</div>}
-          {rows && rows.length === 0 && <div className="-mt-52 grid h-52 place-items-center px-6 text-center text-ink-dim">{failed ? "โหลดประวัติไม่สำเร็จ ลองเปลี่ยนช่วงเวลาหรือเปิดใหม่" : "ยังไม่มีข้อมูลช่วงนี้"}</div>}
+          {rows && rows.length === 0 && <div className="chart-placeholder absolute inset-0 grid place-items-center px-6 text-center text-ink-dim">{failed ? "โหลดประวัติไม่สำเร็จ ลองเปลี่ยนช่วงเวลาหรือเปิดใหม่" : "ยังไม่มีข้อมูลช่วงนี้"}</div>}
         </div>
       </Card>
       {stat && (
@@ -100,6 +99,27 @@ function History({ be, house }: { be: Backend; house: House }) {
             <Card key={l} className="!p-3"><div className="text-[13px] text-ink-dim">{l}</div><div className="text-[20px] font-semibold tabular-nums">{v.toFixed(metric === "pm25" ? 0 : 1)}</div></Card>
           ))}
         </div>
+      )}
+      {rows && rows.length > 0 && (
+        <Card className="history-table hidden !p-3">
+          <table className="w-full table-fixed text-right text-[13px] tabular-nums">
+            <caption className="mb-2 text-left text-[15px] font-semibold">ค่าที่บันทึกล่าสุด</caption>
+            <thead className="text-ink-dim">
+              <tr>
+                <th scope="col" className="w-[24%] text-left font-normal">วันและเวลา</th>
+                {METRICS.map(({ id, label, unit }) => <th key={id} scope="col" className="font-normal">{label} <span className="block">{unit}</span></th>)}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.slice(-5).reverse().map((row) => (
+                <tr key={row.ts} className="border-t border-glass-line">
+                  <td className="py-1.5 text-left text-ink-dim">{new Date(row.ts * 1000).toLocaleString("th-TH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</td>
+                  {METRICS.map(({ id }) => <td key={id}>{row[id] ?? "–"}</td>)}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Card>
       )}
       {cause && (
         <Card>
@@ -127,7 +147,7 @@ function DeviceTab({ be, house }: { be: Backend; house: House }) {
   const fp = d.filterPct ?? 100;
   const fc = fp > 30 ? "#5fd4a0" : fp > 10 ? "#e8d36a" : "#ef6a5b";
   return (
-    <div className="space-y-4">
+    <div className="device-grid space-y-4">
       <Card>
         <div className="mb-1 flex items-center gap-2 text-[16px] font-semibold"><Filter size={18} aria-hidden /> ไส้กรอง</div>
         {d.filterPct == null ? <p className="text-[14px] text-ink-dim">ยังไม่มีข้อมูลอายุไส้กรอง</p> : <>
