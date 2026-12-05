@@ -11,6 +11,8 @@ import { isLinkedAddRoute, type Route } from "./lib/route";
 import { Home } from "./screens/Home";
 import { Members } from "./screens/Members";
 import { SignOutButton } from "./ui/SignOutButton";
+import { LoadState, OfflineBanner } from "./ui/states";
+import { reportFetch, useOnline } from "./lib/online";
 import { createSheetDrag } from "./lib/swipe";
 import { SheetHost } from "./ui/Sheet";
 import { DetailsSheet, preloadDetails } from "./screens/DetailsSheet";
@@ -69,7 +71,8 @@ export function AppRoot({ be, modal = true, phone = false, start = null }: { be:
       if (!active) return;
       setMissing(device.status === "missing");
       setHouseId(device.status === "found" ? device.id : null);
-    }, () => { if (active) setLoadErr(true); });
+      reportFetch(true);
+    }, () => { if (active) { setLoadErr(true); reportFetch(false); } });
     return () => { active = false; };
   }, [be, reload]);
   useEffect(() => { if (error?.code === "denied" && !leaving.current) { setRemoved(true); setSelection(undefined); setHouseId(null); } }, [error]);
@@ -103,11 +106,16 @@ export function AppRoot({ be, modal = true, phone = false, start = null }: { be:
     }
   };
 
+  const online = useOnline();
+  const lost = error && error.code !== "denied";
+  const retry = () => setReload((n) => n + 1);
+  const offline = !online || (!!house && !!lost);
   return (
     <MotionConfig reducedMotion="user">
-      <div className={wide ? "web-layout h-full" : "mx-auto h-full max-w-[480px]"}>
-        {loadErr || (error && error.code !== "denied") ? <Notice title="เชื่อมต่อไม่ได้" text="ตรวจอินเทอร์เน็ตแล้วลองใหม่อีกครั้ง" action="ลองใหม่" onAction={() => setReload((n) => n + 1)} />
-          : houseId === undefined ? <div className={shell}>กำลังเปิด…</div>
+      <div className={(wide ? "web-layout h-full" : "mx-auto h-full max-w-[480px]") + (offline ? " has-banner" : "")}>
+        <OfflineBanner show={offline} text={online ? "เชื่อมต่อไม่สำเร็จ กำลังแสดงค่าล่าสุด" : undefined} />
+        {loadErr || (lost && !house) ? <div className={shell}><LoadState loading={false} failed hasData={false} label="" errorText="เชื่อมต่อไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่" onRetry={retry} /></div>
+          : houseId === undefined ? <div className={shell}><LoadState loading failed={false} hasData={false} label="กำลังเปิดแอป" errorText="" onRetry={retry} /></div>
           : missing ? <Notice title="ไม่พบเครื่อง" signOut={be.signOut} text="เครื่องที่ผูกกับบัญชีนี้อาจถูกถอดแล้ว" action="ลองใหม่" onAction={() => setReload((n) => n + 1)} />
           : isLinkedAddRoute(route, houseId) ? (
             <Notice title={ALREADY_HAS_DEVICE} signOut={be.signOut} text={be.householdEditing ? "ใช้เครื่องร่วมกันได้ด้วยรหัสเชิญ" : "เปิดเครื่องที่ผูกกับบัญชีนี้"} action={be.householdEditing ? "ชวนคนในบ้าน" : "เปิดเครื่อง"} onAction={() => {
@@ -118,7 +126,7 @@ export function AppRoot({ be, modal = true, phone = false, start = null }: { be:
           : houseId === null ? (removed ? <Notice title="คุณไม่ได้อยู่ในบ้านนี้แล้ว" text={be.householdEditing ? "เจ้าของเชิญคุณออก ถ้าเป็นความผิดพลาด ขอรหัสเชิญใหม่จากเจ้าของ" : "บัญชีนี้เข้าใช้เครื่องเดิมไม่ได้แล้ว"} action="ตกลง" onAction={() => setRemoved(false)} />
               : <Register be={be} initial={detached ? "code" : "login"} notice={detached ? DETACHED_NOTICE : undefined}
                   onDone={(h) => { setDetached(false); setHouseId(h.id); }} />)
-          : !house ? <div className={shell}>กำลังโหลดข้อมูล…</div>
+          : !house ? <div className={shell}><LoadState loading failed={false} hasData={false} label="กำลังโหลดข้อมูลเครื่อง" errorText="" onRetry={retry} /></div>
           : (
             <SheetHost.Provider value={{ el: host, modal, inline: wide, focusOnOpen: selection != null, drag }}>
               <div ref={setHost} className={wide ? "dashboard" : "relative h-full overflow-hidden"}

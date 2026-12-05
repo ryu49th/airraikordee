@@ -1,4 +1,4 @@
-import { useContext, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { useSwipeUp } from "../lib/swipe";
 import { ChevronUp, ChevronRight, WifiOff, Users } from "lucide-react";
@@ -13,7 +13,9 @@ import { Airflow } from "../ui/Airflow";
 import { Avatar, Seg, Card, timeAgo } from "../ui/kit";
 import { topMembers } from "../lib/members";
 import { bandStyle, hintFor, OFFLINE_BG } from "../ui/theme";
-import { ErrorNote } from "../ui/ErrorNote";
+import { ActionToast } from "../ui/states";
+import { commandAck } from "../lib/loading";
+import { reportFetch } from "../lib/online";
 
 const FAN: { id: FanMode; label: string }[] = [{ id: "quiet", label: "เงียบ" }, { id: "auto", label: "อัตโนมัติ" }, { id: "strong", label: "แรง" }];
 const FAN_NOTE: Record<FanMode, string> = { auto: "ปรับเองตามฝุ่น", quiet: "ลมเบา เสียงเงียบ", strong: "ลมแรงสุด" };
@@ -38,23 +40,34 @@ export function Home({ be, house, paused, panel, onDetails, onMembers }: {
     { label: "อุณหภูมิ", value: tempC, unit: "°C" },
     { label: "ความชื้น", value: rh, unit: "%" },
   ];
-  const [pending, setPending] = useState<FanMode | null>(null);
-  const [fanErr, setFanErr] = useState(false);
+  // a fan command stays "sent" until the device reports the same mode; silence for a minute is its own message
+  const [sent, setSent] = useState<{ mode: FanMode; at: number } | null>(null);
+  const [fanErr, setFanErr] = useState<"failed" | "silent" | null>(null);
   const fan = useCommand(be, house.id, "fan");
+  const pending = sent?.mode ?? null;
   const setFan = (mode: FanMode) => {
     if (!online) return;
+    setFanErr(null);
     void fan.run(async () => {
-      setPending(mode);
-      setFanErr(false);
       try {
         await be.setFan(house.id, mode);
+        reportFetch(true);
+        setSent({ mode, at: Date.now() });
       } catch {
-        setFanErr(true);
-      } finally {
-        setPending(null);
+        reportFetch(false);
+        setSent(null);
+        setFanErr("failed");
+        setRetryMode(mode);
       }
     });
   };
+  const [retryMode, setRetryMode] = useState<FanMode>("auto");
+  useEffect(() => {
+    if (!sent) return;
+    const ack = commandAck(sent.at, now * 1000, d.fanMode === sent.mode);
+    if (ack === "confirmed") setSent(null);
+    else if (ack === "silent") { setSent(null); setFanErr("silent"); setRetryMode(sent.mode); }
+  }, [sent, now, d.fanMode]);
 
   const last = house.activity[0];
   const showAct = last && last.personId !== me.id && now - last.ts < 12;
@@ -109,14 +122,14 @@ export function Home({ be, house, paused, panel, onDetails, onMembers }: {
       </AnimatePresence>
 
       <div className="live-fan relative px-5">
+        {fanErr && <ActionToast text={fanErr === "silent" ? "เครื่องยังไม่ตอบ" : "ส่งคำสั่งไม่สำเร็จ"} onRetry={() => setFan(retryMode)} onHide={() => setFanErr(null)} hideAfterMs={10000} />}
         <Card className="fan-card">
           <div className="fan-heading mb-3 flex items-baseline justify-between">
             <span className="text-[16px] font-semibold">พัดลม</span>
-            <span className="text-[14px] text-ink-dim tabular-nums">{online ? `${d.fanPct == null ? "–" : Math.round(d.fanPct) + "%"} · ${FAN_NOTE[pending ?? d.fanMode]}` : "ไม่ทราบสถานะ"}</span>
+            <span className="text-[14px] text-ink-dim tabular-nums">{online ? `${d.fanPct == null ? "–" : Math.round(d.fanPct) + "%"} · ${pending ? "รอเครื่องยืนยัน" : FAN_NOTE[d.fanMode]}` : "ไม่ทราบสถานะ"}</span>
           </div>
-          <Seg label="โหมดพัดลม" value={online ? pending ?? d.fanMode : null} options={FAN} disabled={!online || fan.status === "pending"} onChange={setFan} />
+          <Seg label="โหมดพัดลม" value={online ? pending ?? d.fanMode : null} options={FAN} disabled={!online || fan.status === "pending" || !!sent} onChange={setFan} />
           {!online && <p className="mt-2 text-[13px] text-ink-dim">ปรับพัดลมไม่ได้ขณะเครื่องออฟไลน์</p>}
-          {fanErr && <ErrorNote text="ส่งคำสั่งไม่สำเร็จ ลองใหม่อีกครั้ง" className="mt-2" />}
         </Card>
       </div>
 

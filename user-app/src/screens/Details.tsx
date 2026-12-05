@@ -12,6 +12,9 @@ import type { AlertRow, Backend, HistoryPoint, House, Range } from "../lib/backe
 import { Card, Row, Seg, timeAgo } from "../ui/kit";
 import { bandStyle } from "../ui/theme";
 import { useNow } from "../lib/useHouse";
+import { LoadState, ActionToast } from "../ui/states";
+import { staleAge, withTimeout } from "../lib/loading";
+import { reportFetch } from "../lib/online";
 
 type Metric = "pm25" | "tempC" | "rh" | "fanPct";
 const METRICS: { id: Metric; label: string; unit: string }[] = [
@@ -48,7 +51,12 @@ function History({ be, house }: { be: Backend; house: House }) {
   const [metric, setMetric] = useState<Metric>("pm25");
   const [rows, setRows] = useState<HistoryPoint[] | null>(null);
   const [failed, setFailed] = useState(false);
-  useEffect(() => { let on = true; setRows(null); setFailed(false); be.history(house.id, range).then((r) => on && setRows(r), () => { if (on) { setFailed(true); setRows([]); } }); return () => { on = false; }; }, [be, house.id, range]);
+  const [tries, setTries] = useState(0);
+  useEffect(() => {
+    let on = true; setRows(null); setFailed(false);
+    withTimeout(be.history(house.id, range), 20000).then((r) => { if (on) { setRows(r); reportFetch(true); } }, () => { if (on) { setFailed(true); reportFetch(false); } });
+    return () => { on = false; };
+  }, [be, house.id, range, tries]);
   const m = METRICS.find((x) => x.id === metric)!;
   const vals = useMemo(() => (rows ?? []).map((r) => r[metric]).filter((v): v is number => v != null), [rows, metric]);
   const stat = vals.length ? { min: Math.min(...vals), max: Math.max(...vals), avg: vals.reduce((a, b) => a + b, 0) / vals.length } : null;
@@ -71,9 +79,10 @@ function History({ be, house }: { be: Backend; house: House }) {
       <Seg label="ค่าที่ดู" value={metric} onChange={setMetric} options={METRICS} pills />
       <Card className="!p-2">
         <p className="px-2 pt-1 text-[13px] text-ink-dim">{m.label} ({m.unit})</p>
-        <div className="chart-frame relative h-52" role="img" aria-label={`กราฟ${m.label}ย้อนหลัง`}>
-          {rows ? (
-            <ResponsiveContainer>
+        <div className="chart-frame relative h-52">
+          <LoadState loading={!rows && !failed} failed={failed} hasData={!!rows} label="กำลังโหลดประวัติ" errorText="โหลดประวัติฝุ่นไม่ได้" onRetry={() => setTries((n) => n + 1)} className="h-full">
+          {rows && (
+            <div className="h-full" role="img" aria-label={`กราฟ${m.label}ย้อนหลัง`}><ResponsiveContainer>
               <AreaChart data={rows} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
                 <defs><linearGradient id={gid} x1="0" x2="0" y1="0" y2="1"><stop offset="0" stopColor={c} stopOpacity=".45" /><stop offset="1" stopColor={c} stopOpacity="0" /></linearGradient></defs>
                 <CartesianGrid stroke="rgb(255 255 255 / .1)" vertical={false} />
@@ -83,9 +92,10 @@ function History({ be, house }: { be: Backend; house: House }) {
                 {metric === "pm25" && <ReferenceLine y={house.device.pmAlert} stroke="#f0a04b" strokeDasharray="5 4" label={{ value: `เตือนที่ ${house.device.pmAlert}`, fill: "#f0a04b", fontSize: 11, position: "insideTopRight" }} />}
                 <Area dataKey={metric} type="monotone" stroke={c} strokeWidth={2} fill={`url(#${gid})`} isAnimationActive={false} connectNulls={false} />
               </AreaChart>
-            </ResponsiveContainer>
-          ) : <div className="grid h-full place-items-center text-ink-dim">กำลังโหลด</div>}
-          {rows && rows.length === 0 && <div className="chart-placeholder absolute inset-0 grid place-items-center px-6 text-center text-ink-dim">{failed ? "โหลดประวัติไม่สำเร็จ ลองเปลี่ยนช่วงเวลาหรือเปิดใหม่" : "ยังไม่มีข้อมูลช่วงนี้"}</div>}
+            </ResponsiveContainer></div>
+          )}
+          </LoadState>
+          {rows && rows.length === 0 && <div className="chart-placeholder absolute inset-0 grid place-items-center px-6 text-center text-ink-dim">ยังไม่มีข้อมูลช่วงนี้</div>}
         </div>
       </Card>
       {stat && (
@@ -176,15 +186,17 @@ function DeviceTab({ be, house }: { be: Backend; house: House }) {
 function Alerts({ be, house }: { be: Backend; house: House }) {
   const [rows, setRows] = useState<AlertRow[] | null>(null);
   const [err, setErr] = useState(false);
+  const [okAt, setOkAt] = useState(0);
+  const [tries, setTries] = useState(0);
   const now = useNow(5000);
-  useEffect(() => { let on = true; const load = () => be.alerts(house.id).then((r) => { if (on) { setRows(r); setErr(false); } }, () => on && setErr(true)); load(); const t = setInterval(load, 4000); return () => { on = false; clearInterval(t); }; }, [be, house.id]);
-  if (err && !rows) return <Card><p className="text-[16px] font-semibold">โหลดแจ้งเตือนไม่สำเร็จ</p><p className="mt-1 text-[14px] text-ink-dim">ตรวจอินเทอร์เน็ต แล้วจะลองใหม่ให้เอง</p></Card>;
-  if (!rows) return <p className="text-ink-dim">กำลังโหลด</p>;
-  if (!rows.length) return <Card><p className="text-[16px] font-semibold">ยังไม่มีแจ้งเตือน</p><p className="mt-1 text-[14px] text-ink-dim">เมื่อฝุ่นสูงกว่า {house.device.pmAlert} µg/m³ จะแจ้งทาง LINE และเก็บไว้ที่นี่</p></Card>;
+  useEffect(() => { let on = true; const load = () => be.alerts(house.id).then((r) => { if (on) { setRows(r); setErr(false); setOkAt(Date.now()); reportFetch(true); } }, () => { if (on) { setErr(true); reportFetch(false); } }); load(); const t = setInterval(load, 4000); return () => { on = false; clearInterval(t); }; }, [be, house.id, tries]);
+  const retry = () => setTries((n) => n + 1);
+  const empty = <Card><p className="text-[16px] font-semibold">ยังไม่มีแจ้งเตือน</p><p className="mt-1 text-[14px] text-ink-dim">เมื่อฝุ่นสูงกว่า {house.device.pmAlert} µg/m³ จะแจ้งทาง LINE และเก็บไว้ที่นี่</p></Card>;
   const col = { warn: "#f0a04b", bad: "#ef6a5b", info: "#8fb4ff" };
-  return <div className="space-y-2">{rows.map((a) => (
+  const list = rows && <div className="space-y-2">{rows.map((a) => (
     <Card key={a.id} className="!p-3"><div className="flex items-baseline justify-between gap-2"><b className="text-[16px]" style={{ color: col[a.level] }}>{a.title}</b><span className="text-[12px] text-ink-dim">{timeAgo(a.ts, now)}</span></div><p className="text-[14px] text-ink-dim">{a.text}</p></Card>
   ))}</div>;
+  return <LoadState loading={!rows && !err} failed={err} hasData={!!rows} label="กำลังโหลดแจ้งเตือน" errorText="โหลดแจ้งเตือนไม่ได้" onRetry={retry} age={staleAge(okAt / 1000, Date.now() / 1000)} className="min-h-40">{rows && !rows.length ? empty : list}</LoadState>;
 }
 
 function Settings({ be, house, onDetach }: { be: Backend; house: House; onDetach: Detach }) {
@@ -194,11 +206,11 @@ function Settings({ be, house, onDetach }: { be: Backend; house: House; onDetach
   const [room, setRoom] = useState(d.room), [name, setName] = useState(house.name);
   const [pm, setPm] = useState(d.pmAlert);
   const [confirmFilter, setConfirmFilter] = useState(false);
-  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const [note, setNote] = useState<{ ok: boolean; text: string; retry?: () => void } | null>(null);
   useEffect(() => setPm(d.pmAlert), [d.pmAlert]);
   useEffect(() => setRoom(d.room), [d.room]);
   useEffect(() => setName(house.name), [house.name]);
-  useEffect(() => { if (!note) return; const t = setTimeout(() => setNote(null), 2500); return () => clearTimeout(t); }, [note]);
+  useEffect(() => { if (!note?.ok) return; const t = setTimeout(() => setNote(null), 2500); return () => clearTimeout(t); }, [note]);
   const roomCommand = useCommand(be, house.id, "room");
   const nameCommand = useCommand(be, house.id, "name");
   const pmCommand = useCommand(be, house.id, "pm-alert");
@@ -211,10 +223,12 @@ function Settings({ be, house, onDetach }: { be: Backend; house: House; onDetach
     void command.run(async () => {
       try {
         await write();
+        reportFetch(true);
         setNote({ ok: true, text: "บันทึกแล้ว" });
       } catch {
+        reportFetch(false);
         revert?.();
-        setNote({ ok: false, text: "บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง" });
+        setNote({ ok: false, text: "บันทึกไม่สำเร็จ", retry: () => { setNote(null); save(command, write, revert); } });
       }
     });
   const field = "min-h-11 w-full rounded-xl border border-glass-line bg-black/25 px-3 text-[16px] disabled:opacity-70";
@@ -266,8 +280,12 @@ function Settings({ be, house, onDetach }: { be: Backend; house: House; onDetach
       </Card>}
       <DetachDevice house={house} uid={be.me().id} onDetach={onDetach} label="ถอดพัดลมฟอกอากาศนี้ออกจากบัญชี" />
       {be.signOut && <SignOutButton signOut={be.signOut} />}
-      <div role="status" aria-live="polite" className="pointer-events-none sticky bottom-2 flex min-h-9 justify-center">
-        {note && <span className={"rounded-full bg-[#1b2836] px-4 py-2 text-[14px] shadow-lg " + (note.ok ? "text-[#5fd4a0]" : "text-danger")}>{note.text}</span>}
+      <div className="sticky bottom-2 z-10">
+        {note && !note.ok && note.retry && <ActionToast text={note.text} onRetry={note.retry} onHide={() => setNote(null)} hideAfterMs={10000} className="mb-0" />}
+        <div role="status" aria-live="polite" className="pointer-events-none flex min-h-9 justify-center">
+          {note?.ok && <span className="rounded-full bg-[#1b2836] px-4 py-2 text-[14px] text-[#5fd4a0] shadow-lg">{note.text}</span>}
+          {note && !note.ok && !note.retry && <span className="rounded-full bg-[#1b2836] px-4 py-2 text-[14px] text-danger shadow-lg">{note.text}</span>}
+        </div>
       </div>
     </div>
   );
