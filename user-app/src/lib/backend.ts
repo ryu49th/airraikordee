@@ -73,7 +73,8 @@ export interface Backend {
   me(): Person;
   houses(): Promise<{ id: string }[]>;
   deviceExists(id: string): Promise<boolean>;
-  claimDevice(code: string, room: string): Promise<{ id: string }>;
+  claimDevice(code: string, room: string): Promise<{ id: string; canName?: boolean }>;
+  nameDevice(id: string, code: string, v: { house: string; room: string }): Promise<void>;
   joinHouse(inviteCode: string): Promise<House>;
   watchHouse(houseId: string, cb: (h: House) => void, onError?: (e: BackendError) => void): Unsub;
   history(houseId: string, range: Range): Promise<HistoryPoint[]>;

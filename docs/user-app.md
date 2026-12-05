@@ -20,7 +20,7 @@ End-user app for normal home users: one air-quality status and the fan on the fi
 ## Registering a device
 - Two steps: sign in, then the code on the device (typed, scanned, or `?code=` in the address). The button "ลงทะเบียน" claims the device right there, with place "บ้านของเรา" and room "ห้องนั่งเล่น", and the app opens Home. A wrong or used code stays on that step with the message under the field and the typed code kept.
 - A scanned or linked code first asks "ลงทะเบียนเครื่อง V2LM-5EN8?" and claims on confirm.
-- "ตั้งชื่อห้อง" (skippable with "ข้าม") follows only when room names can be saved, i.e. multi-user rules are live (`householdEditing`). On the current rules it is not shown.
+- Step 3 names the place and room (skippable, keeping "บ้านของเรา" and "ห้องนั่งเล่น"). The names are saved by calling `claimDevice` again with `house`; the step is not shown to someone who is not the owner.
 - `?view=states` (demo build only) shows every error and waiting state on one page.
 
 ## Layers
