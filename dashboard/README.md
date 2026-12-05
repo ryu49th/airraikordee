@@ -61,7 +61,7 @@ Blaze plan needed):
 
 | Function | Trigger | What it does |
 |---|---|---|
-| `lineWebhook` | HTTPS, signed by LINE | `เชื่อม <code>`, `ข้อมูล`, `สาเหตุ`, `พัดลม 60` / `พัดลม ออโต้`, `แดชบอร์ด`, `ยกเลิก`; other text goes to a free-tier LLM (Gemini), 15 questions a day per user |
+| `lineWebhook` | HTTPS, signed by LINE | `เชื่อม <code>`, `ข้อมูล`, `สาเหตุ`, `พัดลม 60` / `พัดลม ออโต้`, `แดชบอร์ด`, `ยกเลิก`; other text goes to a free-tier LLM (Gemini), 15 questions a day per user and 200 a day for the whole project (`ops/ai/dailyCap`; `ops/ai/enabled = false` switches the assistant off; today's count is in `ops/ai/count`) |
 | `lineAlert` | new `devices/{id}/alerts/{key}` | pushes the alert with Thai advice to every linked owner of the unit; records older than 15 minutes are not pushed; `config.notify.line.enabled = false` turns it off |
 | `lineLogin` | HTTPS from the LIFF page | checks the LINE ID token and returns a Firebase custom token for the linked account |
 
@@ -78,6 +78,14 @@ Blaze plan needed):
 6. Put the `lineWebhook` URL in the Messaging API channel and turn "Use webhook" on.
 7. The service account that runs `lineLogin` needs the role "Service Account Token Creator" (custom tokens).
 8. Rich menu: `LINE_CHANNEL_TOKEN=... LIFF_ID=... node line/richmenu.mjs`
+
+To regenerate the rich menu PNGs and their documentation copies, run these commands from `dashboard/`.
+
+```bash
+npm ci --prefix emulator
+npm exec --prefix emulator -- playwright-core install chromium
+./line/render-richmenu.sh
+```
 
 **Test:** `node --test test/*.test.mjs` (pure parts), and `emulator/` (the three functions against the Firebase
 emulators with a local stand-in for LINE and Gemini; needs Java 21).
