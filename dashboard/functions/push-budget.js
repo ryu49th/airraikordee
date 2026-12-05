@@ -1,20 +1,26 @@
 const ROOT = "ops/linePush";
 const DEFAULT_CAP = 250;
+const DEFAULT_DAILY_CAP = 50;
 const CRIT_RESERVE = 50;
 const DAY_S = 24 * 3600;
 const WINDOW_S = { pm_high: 3600, filter_clogged: DAY_S, node_offline: DAY_S };
 const RECOVERED_AFTER_S = 5 * 60;
 
-const monthKey = (sec) => new Date((sec + 7 * 3600) * 1000).toISOString().slice(0, 7);
+const dayKey = (sec) => new Date((sec + 7 * 3600) * 1000).toISOString().slice(0, 10);
+const monthKey = (sec) => dayKey(sec).slice(0, 7);
 const count = (x) => (Number.isInteger(x) && x >= 0 ? x : null);
 
 function createPushBudget({ ref, lineGet, send, log, now }) {
   const read = async (path) => (await ref(path).get()).val();
   const add = (path, n) => ref(path).transaction((c) => (c || 0) + n);
 
+  const releaseCount = (path) => ref(path).transaction((c) => (c === null ? null : Math.max(0, c - 1)))
+    .catch((e) => log.error("line push release", e.message));
+
   async function settings() {
-    const [enabled, cap] = await Promise.all([read(ROOT + "/enabled"), read(ROOT + "/monthlyCap")]);
-    return { enabled: enabled !== false, cap: count(cap) ?? DEFAULT_CAP };
+    const [enabled, cap, dailyCap] = await Promise.all(["enabled", "monthlyCap", "dailyCap"]
+      .map((field) => read(ROOT + "/" + field)));
+    return { enabled: enabled !== false, cap: count(cap) ?? DEFAULT_CAP, dailyCap: count(dailyCap) ?? DEFAULT_DAILY_CAP };
   }
 
   async function lineUsage() {
@@ -38,11 +44,22 @@ function createPushBudget({ ref, lineGet, send, log, now }) {
   function session(critical) {
     let usage;
     return async function push(to, message) {
-      const month = monthKey(now());
+      const day = dayKey(now());
+      const month = day.slice(0, 7);
       const path = ROOT + "/count/" + month;
+      const dailyPath = ROOT + "/dayCount/" + day;
+      let dailyReserved = false;
+      let monthlyReserved = false;
+      let sent = false;
       try {
-        const { enabled, cap } = await settings();
+        const { enabled, cap, dailyCap } = await settings();
         if (!enabled) { await skip("disabled", month); return false; }
+        const daily = await ref(dailyPath).transaction((c) => {
+          const used = count(c) ?? 0;
+          return critical || used < dailyCap ? used + 1 : undefined;
+        });
+        if (!daily.committed) { await skip("daily", month); return false; }
+        dailyReserved = true;
         const line = await (usage ??= lineUsage());
         const limit = Math.min(cap, line.limit ?? cap);
         const stopAt = critical ? limit : limit - CRIT_RESERVE;
@@ -57,18 +74,18 @@ function createPushBudget({ ref, lineGet, send, log, now }) {
           await logStop(reason, month, limit);
           return false;
         }
-      } catch (e) {
-        log.error("line push budget", e.message);
-        return false;
-      }
-      let sent = false;
-      try {
+        monthlyReserved = true;
         sent = (await send(to, message)) === true;
+        return sent;
       } catch (e) {
-        log.error("line push", e.message);
+        log.error(monthlyReserved ? "line push" : "line push budget", e.message);
+        return false;
+      } finally {
+        if (!sent) await Promise.all([
+          dailyReserved && releaseCount(dailyPath),
+          monthlyReserved && releaseCount(path),
+        ]);
       }
-      if (!sent) await ref(path).transaction((c) => (c === null ? null : Math.max(0, c - 1))).catch((e) => log.error("line push release", e.message));
-      return sent;
     };
   }
 
@@ -105,4 +122,4 @@ function createPushBudget({ ref, lineGet, send, log, now }) {
   return { session, claim, skip, settings };
 }
 
-module.exports = { createPushBudget, monthKey, DEFAULT_CAP, CRIT_RESERVE };
+module.exports = { createPushBudget, monthKey, DEFAULT_CAP, DEFAULT_DAILY_CAP, CRIT_RESERVE };

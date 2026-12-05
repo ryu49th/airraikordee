@@ -33,7 +33,7 @@ export function demoSnapshot(): Snapshot {
     at: now, devices, accounts,
     budgets: {
       ai: { period: '2026-12-05', count: 42, enabled: true, cap: 200, configured: true },
-      line: { period: '2026-12', count: 87, enabled: true, cap: 250, configured: true },
+      line: { period: '2026-12', count: 87, enabled: true, cap: 250, configured: true, daily: { period: '2026-12-05', count: 12, cap: 50 } },
     },
     audit: [
       { id: 'a2', ts: now - 12 * minute, uid: 'demo-admin', who: 'team-admin@airraikordee.example', by: 'Cho', action: 'createClaim', target: 'airraikordee-01', status: 'done', shared: true },
@@ -93,7 +93,13 @@ export function demoBackend() {
         return { ok: true }
       }
       if (input.action === 'setBudget') {
-        Object.assign(data.budgets[input.budget], { cap: input.cap, enabled: input.enabled })
+        const budget = data.budgets[input.budget]
+        budget.cap = input.cap
+        if (budget.daily && input.dailyCap !== undefined) budget.daily.cap = input.dailyCap
+        return { ok: true }
+      }
+      if (input.action === 'toggleBudget') {
+        data.budgets[input.budget].enabled = input.enabled
         return { ok: true }
       }
       const device = data.devices.find((item) => item.id === input.deviceId)

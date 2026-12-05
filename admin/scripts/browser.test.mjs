@@ -134,6 +134,33 @@ test('requires the typed phrase before releasing a last link or stopping a devic
   await page.getByRole('button', { name: 'เปิดใช้เครื่อง', exact: true }).waitFor()
 })
 
+test('switches LINE and AI directly and edits the daily LINE cap', async (t) => {
+  const page = await demo(t, { width: 384, height: 844 })
+  await page.getByRole('button', { name: 'โควตา', exact: true }).click()
+  const line = page.getByRole('region', { name: /ข้อความ LINE push/ })
+  const ai = page.getByRole('region', { name: /AI ทั้งระบบ/ })
+  await line.getByText('ปิดแล้วแอปยังแสดงแจ้งเตือนตามปกติ').waitFor()
+  await line.getByText('12 / 50').waitFor()
+  await line.getByText('87 / 250').waitFor()
+  for (const card of [line, ai]) {
+    const control = card.getByRole('switch')
+    assert.equal(await control.getAttribute('aria-checked'), 'true')
+    await control.focus()
+    await page.keyboard.press('Space')
+    await card.getByRole('switch', { checked: false }).waitFor()
+    assert.equal(await page.getByRole('dialog').count(), 0)
+    await control.click()
+    await card.getByRole('switch', { checked: true }).waitFor()
+  }
+  await line.getByRole('button', { name: 'ตั้งเพดาน' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('spinbutton', { name: 'เพดานรายวัน' }).fill('25')
+  await dialog.getByRole('button', { name: 'ยืนยัน' }).click()
+  await line.getByText('12 / 25').waitFor()
+  await line.getByText('87 / 250').waitFor()
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 384)
+})
+
 test('resets a project counter only after the typed phrase', async (t) => {
   const page = await demo(t, { width: 384, height: 844 })
   await page.getByRole('button', { name: 'โควตา', exact: true }).click()

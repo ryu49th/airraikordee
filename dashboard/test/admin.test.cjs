@@ -463,7 +463,7 @@ test("project counters and settings need an admin and the typed phrase, and audi
   const db = fixture({ ops: { linePush: { count: { "2026-12": 120, "2026-11": 9 } }, ai: { count: { [TODAY]: 40 }, dailyCap: 100 } } });
   assert.deepEqual((await db.list()).budgets, {
     ai: { period: TODAY, count: 40, enabled: true, cap: 100, configured: true },
-    line: { period: "2026-12", count: 120, enabled: true, cap: 250, configured: true },
+    line: { period: "2026-12", count: 120, enabled: true, cap: 250, configured: true, daily: { period: TODAY, count: 0, cap: 50 } },
   });
   for (const budget of ["ai", "line"]) {
     const reset = { action: "resetBudget", budget, confirmation: `reset ${budget}` };
@@ -482,6 +482,31 @@ test("project counters and settings need an admin and the typed phrase, and audi
     { period: TODAY, value: 40 }, { enabled: "unset", cap: 100 },
     { period: "2026-12", value: 120 }, { enabled: "unset", cap: "unset" },
   ]);
+});
+
+test("budget switches require an admin and audit the applied state without a typed phrase", async () => {
+  const db = fixture({ ops: { linePush: { dailyCap: 20, dayCount: { [TODAY]: 7 } } } });
+  for (const budget of ["line", "ai"]) {
+    const toggle = { action: "toggleBudget", budget, enabled: false };
+    await assert.rejects(db.operation(toggle, "b"), { code: "permission-denied" });
+    await assert.rejects(db.operation({ ...toggle, enabled: "false" }), { code: "invalid-argument" });
+    await db.operation(toggle);
+    await db.operation({ ...toggle, enabled: true });
+  }
+  assert.deepEqual(Object.values(db.read().admin_audit).map(({ uid, before, after }) => ({ uid, before, after })), [
+    { uid: "key", before: { enabled: true }, after: { enabled: false } },
+    { uid: "key", before: { enabled: false }, after: { enabled: true } },
+    { uid: "key", before: { enabled: true }, after: { enabled: false } },
+    { uid: "key", before: { enabled: false }, after: { enabled: true } },
+  ]);
+  const set = { action: "setBudget", budget: "line", cap: 220, dailyCap: 0 };
+  await assert.rejects(db.operation({ ...set, dailyCap: -1 }), { code: "invalid-argument" });
+  await db.operation(set);
+  const { line } = (await db.list()).budgets;
+  assert.equal(line.enabled, true);
+  assert.equal(line.cap, 220);
+  assert.deepEqual(line.daily, { period: TODAY, count: 7, cap: 0 });
+  assert.deepEqual(Object.values(db.read().admin_audit).at(-1).before, { cap: "unset", dailyCap: 20 });
 });
 
 const SHARED_END = Date.UTC(2026, 11, 8, 16, 59, 59);
