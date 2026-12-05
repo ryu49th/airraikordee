@@ -5,6 +5,19 @@ import { test } from 'node:test'
 const read = (path) => readFileSync(new URL('../' + path, import.meta.url), 'utf8')
 const css = read('src/styles.css')
 
+test('the shared-account name prompt offers the live sign-out action', () => {
+  const main = read('src/main.tsx')
+  const prompt = main.slice(main.indexOf('function Who('), main.indexOf('function Workspace('))
+  assert.match(prompt, /\{logout && <button type="button"[^>]*onClick=\{logout\}>ออกจากระบบ<\/button>\}/)
+  assert.match(main, /<Who\b[^>]*logout=\{logout\}/)
+})
+
+test('the auth listener clears the tab operator name when it reports sign-out', () => {
+  const main = read('src/main.tsx')
+  const listener = main.slice(main.indexOf('onAuthStateChanged(store.auth,'), main.indexOf('}).catch((error)'))
+  assert.match(listener, /if \(!user\) sessionStorage\.removeItem\(whoKey\)/)
+})
+
 const channel = (value) => {
   const unit = value / 255
   return unit <= 0.03928 ? unit / 12.92 : ((unit + 0.055) / 1.055) ** 2.4

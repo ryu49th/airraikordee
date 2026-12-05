@@ -64,7 +64,7 @@ function SignIn({ store }: { store: Connection }) {
 }
 
 const whoKey = 'airraikordee-admin-who'
-function Who({ done }: { done: (name: string) => void }) {
+function Who({ done, logout }: { done: (name: string) => void; logout?: () => void }) {
   const [typed, setTyped] = useState('')
   const name = cleanName(typed)
   return <Gate title="ใครกำลังใช้">
@@ -72,6 +72,7 @@ function Who({ done }: { done: (name: string) => void }) {
     <form className="gate-form" onSubmit={(event) => { event.preventDefault(); if (name) done(name) }}>
       <label>ชื่อของคุณ<input value={typed} maxLength={40} required onChange={(event) => setTyped(event.target.value)} /></label>
       <button className="primary" disabled={!name}>เริ่มใช้งาน</button>
+      {logout && <button type="button" className="secondary" onClick={logout}>ออกจากระบบ</button>}
     </form>
   </Gate>
 }
@@ -144,7 +145,7 @@ function Workspace({ store, scope, demo, logout, startedAt }: { store: Store; sc
       {logout && <button className="secondary" onClick={logout}>ออกจากระบบ</button>}
     </div>
   </Gate>
-  if (snapshot.me.shared && !by) return <Who done={(name) => { sessionStorage.setItem(whoKey, name); setBy(name) }} />
+  if (snapshot.me.shared && !by) return <Who logout={logout} done={(name) => { sessionStorage.setItem(whoKey, name); setBy(name) }} />
   return <App snapshot={snapshot} demo={demo} scope={scope} offline={offline} warning={error} logout={logout} refresh={refresh} mutate={mutate} />
 }
 
@@ -163,7 +164,10 @@ function Live({ session }: { session: Promise<Connection> }) {
     session.then((store) => {
       if (active) unsubscribe = onAuthStateChanged(store.auth, async (user) => {
         const startedAt = user ? await signedInAt(user) : 0
-        if (active && store.auth.currentUser === user) setState({ store, user, startedAt })
+        if (active && store.auth.currentUser === user) {
+          if (!user) sessionStorage.removeItem(whoKey)
+          setState({ store, user, startedAt })
+        }
       })
     }).catch((error) => { if (active) setFailure(explain(error)) })
     return () => { active = false; unsubscribe?.() }
