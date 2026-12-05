@@ -52,13 +52,15 @@ function tidy(text) {
 
 const RUNNABLE = ["status", "cause", "dashboard", "fan"];
 const FAN_TOPIC = /พัดลม|ลม|แรง|เบา|เงียบ|ออโต้|อัตโนมัติ|fan/i;
-const ORDER = /เปิด|ปิด|เร่ง|ลด|เพิ่ม|ปรับ|ตั้ง|เบา|แรง|เงียบ|หยุด|คุม|ออโต้|อัตโนมัติ|ช่วย|ขอ|\d/;
+const ORDER = /เปิด|ปิด|เร่ง|ลด|เพิ่ม|ปรับ|ตั้ง|หยุด|คุม|ช่วย|ขอ|รบกวน|ให้|โหมด|ออโต้|อัตโนมัติ|(?:เบา|แรง|เงียบ)(?:ลง|ขึ้น|หน่อย|สุด|ๆ)|\d/;
+// a remark about the fan is not an order
+const COMPLAINT = /จัง|เกินไป|ไปแล้ว|ไปนะ/;
 const POLITE_REQUEST = /^((?:ช่วย|ขอ|รบกวน).*?)\s*ได้(?:ไหม|มั้ย|มั๊ย)[\s?]*(?:ครับ|ค่ะ|คะ)?$/;
 const NOT_AN_ORDER = /ไหม|มั้ย|มั๊ย|หรือ|ควร|ทำไม|ยัง|กี่|เท่าไ|อยู่|อย่า|ไม่|\?/;
 
 function ordersTheFan(question) {
   const said = question.replace(POLITE_REQUEST, "$1");
-  return FAN_TOPIC.test(said) && ORDER.test(said) && !NOT_AN_ORDER.test(said);
+  return FAN_TOPIC.test(said) && ORDER.test(said) && !NOT_AN_ORDER.test(said) && !COMPLAINT.test(said);
 }
 
 // room names reach the model too, so the fan changes only when the user's own words ask for it

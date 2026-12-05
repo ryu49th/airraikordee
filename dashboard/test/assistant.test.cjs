@@ -163,3 +163,11 @@ test("a polite sentence around a command runs without the model", () => {
   for (const q of ["พัดลม 60 ดีไหม", "ช่วยเปิดพัดลม 1ๆ0", "ช่วย เปิดพัดลม 100 " + "ๆ".repeat(290) + " แต่ไม่เปิดนะ"])
     assert.equal(parseCommand(q).cmd, "ask", q);
 });
+
+test("a remark about the fan never changes it, a clear order does", async () => {
+  const { chosenCommand } = require("../functions/guard.js");
+  for (const q of ["พัดลมแรงจัง", "พัดลมเสียงดังเกินไป", "พัดลมแรง", "ลมเบาจัง", "พัดลมเปิดแรงไปแล้ว"])
+    assert.ok(chosenCommand("CMD: พัดลม 100", q).suggest, q);
+  for (const q of ["เปิดพัดลมแรงสุด", "พัดลมเบาลงหน่อย", "ช่วยเร่งพัดลมที", "ปรับพัดลมเป็น 60", "พัดลมแรงขึ้น"])
+    assert.ok(chosenCommand("CMD: พัดลม 100", q).command, q);
+});
