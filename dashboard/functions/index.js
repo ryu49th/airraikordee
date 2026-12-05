@@ -6,6 +6,7 @@ const { initializeApp } = require("firebase-admin/app");
 const { getDatabase } = require("firebase-admin/database");
 const { getAuth } = require("firebase-admin/auth");
 const line = require("./line");
+const C = require("./copy");
 
 initializeApp();
 const REGION = "asia-southeast1";   // same region as the database
@@ -52,14 +53,14 @@ const reply = (replyToken, m) => lineApi("message/reply", { replyToken, messages
 const push = (to, m) => lineApi("message/push", { to, messages: asMessages(m) });
 
 async function link(lineUserId, code) {
-  const bad = "รหัสนี้ใช้ไม่ได้ สร้างรหัสใหม่ในแดชบอร์ด (ตั้งค่า > LINE) แล้วลองอีกครั้ง";
+  const bad = C.T.codeBad;
   const found = (await db().ref("users").orderByChild("linkcode").equalTo(code).get()).val();
   const uids = Object.keys(found || {});
   if (uids.length !== 1) return bad;
   const uid = uids[0];
   const madeAt = await val("users/" + uid + "/linkcode_ts");
   if (!line.codeFresh(madeAt, nowS(), LINK_CODE_TTL_S)) {
-    return "รหัสนี้หมดอายุแล้ว (ใช้ได้ 10 นาที) สร้างรหัสใหม่ในแดชบอร์ด (ตั้งค่า > LINE)";
+    return C.T.codeExpired;
   }
   let used = false;
   const res = await db().ref("users/" + uid + "/linkcode").transaction((c) => {
@@ -84,13 +85,13 @@ async function link(lineUserId, code) {
   } catch (e) {
     console.error("link failed", e.message);
     await db().ref().update({ ["users/" + uid + "/linkcode"]: code, ["users/" + uid + "/linkcode_ts"]: ts }).catch(() => {});   // give the code back
-    return "เชื่อมไม่สำเร็จ ลองส่งรหัสเดิมอีกครั้ง";
+    return C.T.linkFailed;
   }
-  if (old && old.userId !== lineUserId) await push(old.userId, "บัญชีนี้ถูกเชื่อมกับ LINE อื่นแล้ว แจ้งเตือนจะไม่ส่งมาที่แชตนี้อีก ถ้าไม่ใช่คุณ ให้เปลี่ยนรหัสผ่านและเชื่อมใหม่");
+  if (old && old.userId !== lineUserId) await push(old.userId, C.T.linkedElsewhere);
   if (devices.length && menuAfter()) await lineApi("user/" + lineUserId + "/richmenu/" + menuAfter(), {});
   return devices.length
-    ? "เชื่อมเรียบร้อย จะส่งแจ้งเตือนมาที่แชตนี้\nพิมพ์ \"ข้อมูล\" เพื่อดูค่าฝุ่นตอนนี้"
-    : "เชื่อมเรียบร้อย บัญชีนี้ยังไม่มีเครื่อง เพิ่มเครื่องในแดชบอร์ดด้วยรหัสบนสติกเกอร์";
+    ? C.T.linkedWithDevice
+    : C.T.linkedNoDevice;
 }
 
 async function status(deviceId) {
@@ -104,8 +105,8 @@ async function ask(lineUserId, deviceId, question) {
   const day = new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10);   // Bangkok date
   // one node per user holding only today's count, so old days do not pile up
   const used = await db().ref("aiUse/" + lineUserId).transaction((cur) => ({ [day]: ((cur && cur[day]) || 0) + 1 }));
-  if (used.snapshot.val()[day] > AI_PER_DAY) return "วันนี้ถามครบ " + AI_PER_DAY + " ข้อแล้ว พิมพ์ \"ข้อมูล\" เพื่อดูค่าล่าสุดได้เลย";
-  const fallback = "ตอนนี้ AI ตอบไม่ได้ ลองพิมพ์ \"ข้อมูล\" แทน";
+  if (used.snapshot.val()[day] > AI_PER_DAY) return C.T.quota(AI_PER_DAY);
+  const fallback = C.T.aiDown;
   const [snapshot, cause] = await Promise.all([status(deviceId), val("devices/" + deviceId + "/cause/latest")]);
   const context = (typeof snapshot === "string" ? snapshot : snapshot.altText) + "\n" + line.formatCause(cause, Date.now() / 1000);
   showLoading(lineUserId);   // not awaited: the answer must not wait for it (lineApi never throws)
@@ -120,7 +121,7 @@ async function ask(lineUserId, deviceId, question) {
     const body = await r.json();
     const text = line.extractAnswer(body);
     if (!text) console.error("llm empty answer", line.finishReason(body));
-    return text || "ไม่แน่ใจ ลองพิมพ์ \"ข้อมูล\" เพื่อดูค่าล่าสุด";
+    return text || C.T.aiUnsure;
   } catch (e) {
     console.error("llm", e.message);
     return fallback;
@@ -129,28 +130,28 @@ async function ask(lineUserId, deviceId, question) {
 
 async function unlink(lineUserId, uid) {
   await db().ref().update({ ["lineLinks/" + lineUserId]: null, ["users/" + uid + "/line"]: null });
-  return "เลิกเชื่อมแล้ว จะไม่ส่งแจ้งเตือนมาอีก เชื่อมใหม่ได้ด้วยรหัสจากแดชบอร์ด";
+  return C.T.unlinked;
 }
 
 async function answer(lineUserId, c) {
   if (c.cmd === "link") return link(lineUserId, c.arg);
-  if (c.cmd === "bad_code") return "รูปแบบรหัสไม่ถูกต้อง รหัสมี 8 ตัว คัดลอกจากแดชบอร์ด (ตั้งค่า > LINE)";
-  if (c.cmd === "dashboard") return "เปิดแดชบอร์ด: https://liff.line.me/" + LIFF_ID.value();
+  if (c.cmd === "bad_code") return C.T.codeFormat;
+  if (c.cmd === "dashboard") return C.T.openApp("https://liff.line.me/" + LIFF_ID.value());
   const linked = await val("lineLinks/" + lineUserId);
   if (!linked) return line.HOW_TO_LINK;
-  if (c.cmd === "signup") return "บัญชีนี้เชื่อมแล้ว\n" + line.HELP;
+  if (c.cmd === "signup") return C.T.alreadyLinked + "\n\n" + line.HELP;
   if (c.cmd === "help") return line.HELP;
   if (c.cmd === "ask_prompt") return line.ASK_PROMPT;
-  if (c.cmd === "unlink") return unlink(lineUserId, linked.uid);
-  if (c.cmd === "bad_fan") return "พัดลมตั้งได้ 0 ถึง 100 เช่น \"พัดลม 60\"";
+  if (c.cmd === "unlink") return line.confirmUnlink();
+  if (c.cmd === "bad_fan") return C.T.fanRange;
   const devices = await devicesOf(linked.uid);
-  if (!devices.length) return "บัญชีนี้ยังไม่มีเครื่อง เพิ่มเครื่องในแดชบอร์ดก่อน";
+  if (!devices.length) return C.T.noDevice;
   const id = devices[0];   // one unit per account for now
   if (c.cmd === "status") return status(id);
   if (c.cmd === "cause") return line.formatCause(await val("devices/" + id + "/cause/latest"), Date.now() / 1000);
   if (c.cmd === "fan") {
     await db().ref("devices/" + id + "/config").update(line.fanConfig(c.arg, linked.uid, Date.now() / 1000));
-    return c.arg === "auto" ? "ตั้งพัดลมเป็นอัตโนมัติแล้ว" : `ตั้งพัดลม ${c.arg}% แล้ว พิมพ์ "พัดลม ออโต้" เพื่อกลับไปอัตโนมัติ`;
+    return c.arg === "auto" ? C.T.fanAuto : C.T.fanSet(c.arg);
   }
   return ask(lineUserId, id, c.arg);
 }
@@ -176,17 +177,22 @@ async function firstDelivery(ev) {
 async function handlePostback(ev) {
   const pb = line.parsePostback(ev.postback && ev.postback.data);
   if (!pb || !(await firstDelivery(ev))) return;
+  if (pb.cmd === "unlink") {
+    if (!pb.yes) return reply(ev.replyToken, line.withQuickReplies(C.T.unlinkKeep));
+    const who = await val("lineLinks/" + ev.source.userId);
+    return reply(ev.replyToken, who ? await unlink(ev.source.userId, who.uid) : line.HOW_TO_LINK);
+  }
   const linked = await val("lineLinks/" + ev.source.userId);
   const devices = linked ? await devicesOf(linked.uid) : [];
   if (!devices.length) return reply(ev.replyToken, line.HOW_TO_LINK);
   const until = nowS() + pb.seconds;
   await db().ref("devices/" + devices[0] + "/config/notify/line").update({ snooze_until: until });
   const t = new Date((until + 7 * 3600) * 1000).toISOString().slice(11, 16);
-  return reply(ev.replyToken, `เงียบการแจ้งเตือนฝุ่น 1 ชั่วโมงแล้ว (ถึง ${t}) พิมพ์ "ข้อมูล" เพื่อดูค่าล่าสุดได้ตลอด`);
+  return reply(ev.replyToken, line.withQuickReplies(C.T.muted(t)));
 }
 
 async function handleEvent(ev) {
-  if (ev.type === "follow") return reply(ev.replyToken, "ยินดีต้อนรับสู่ AirRaiKorDee\n" + line.HOW_TO_LINK);
+  if (ev.type === "follow") return reply(ev.replyToken, C.WELCOME);
   // one-to-one chats only: in a group, anyone could read the unit or change the fan
   if (ev.source.type !== "user") return;
   if (ev.type === "postback") return handlePostback(ev);
@@ -199,10 +205,10 @@ async function handleEvent(ev) {
   try {
     const cmd = line.parseCommand(ev.message.text);
     text = await answer(ev.source.userId, cmd);
-    if (cmd.cmd === "ask" && typeof text === "string") text = line.withQuickReplies(text);
+    if (typeof text === "string") text = line.withQuickReplies(text, cmd.cmd === "fan" ? C.FAN_QUICK : C.MENU_QUICK);
   } catch (e) {
     console.error("event failed", e.message);
-    text = "ระบบมีปัญหา ลองใหม่อีกครั้ง";
+    text = C.T.error;
   }
   return reply(ev.replyToken, text);
 }

@@ -60,20 +60,20 @@ test("pm bands", () => { assert.equal(pmBand(4), "ดีมาก"); assert.equa
 test("formatStatus: online, offline, empty", () => {
   const snap = { n1: { ts: 1000, pm25_corrected: 21.4, fan_pct: 25 }, env: { temp_c: 28.7, rh: 68 }, state: { mode: "aim_person" }, n2: { mode: "CHARGING", est_percent: 62 } };
   const t = formatStatus(snap, 1010);
-  assert.match(t, /PM2\.5 21 .*ดี/); assert.match(t, /28\.7 °C/); assert.match(t, /หันหาคน/); assert.match(t, /กำลังชาร์จ · แบต 62%/);
+  assert.match(t, /PM2\.5 21 .*ดี/); assert.match(t, /28\.7 °C/); assert.match(t, /หันหาคน/); assert.match(t, /ที่ชาร์จ กำลังชาร์จ แบต 62%/);
   assert.match(formatStatus(snap, 2000), /ออฟไลน์/);
   assert.match(formatStatus({}, 5), /ยังไม่มีข้อมูล/);
 });
 
 test("formatCause", () => {
   const t = formatCause({ ts: 1000, cause: "cooking", confidence: 0.74, advice_th: "เปิดพัดลมดูดควัน" }, 1010);
-  assert.match(t, /ทำอาหาร \(มั่นใจ 74%\)\nเปิดพัดลมดูดควัน/);
+  assert.match(t, /ทำอาหาร มั่นใจ 74%\nเปิดพัดลมดูดควัน/);
   assert.match(formatCause(null, 5), /ยังไม่มี/);
 });
 
 test("every alert type has Thai advice", () => {
   for (const type of Object.keys(ALERT_TITLES)) assert.ok(ADVICE_TH[type], type);
-  assert.match(formatAlert({ type: "pm_high", level: "warn", title: "PM2.5 สูง", text: "PM2.5 60" }), /^\[เตือน\] PM2\.5 สูง\nPM2\.5 60\nควรทำ: /);
+  assert.match(formatAlert({ type: "pm_high", level: "warn", title: "PM2.5 สูง", text: "PM2.5 60" }), /^เตือน: PM2\.5 สูง\nPM2\.5 60\nควรทำ: /);
   assert.equal(formatAlert({ level: "info", title: "x", text: "" }), "x");
 });
 
@@ -179,7 +179,7 @@ test("flexStatus: colour bar by band, big number, falls back to text when offlin
   assert.equal(f.contents.header.backgroundColor, "#9bd96b");
   assert.equal(f.contents.body.contents[1].contents[0].text, "17");
   assert.equal(f.contents.footer.contents[0].action.uri, APP);
-  assert.equal(f.contents.footer.contents[1].action.text, "พัดลม ออโต้");
+  assert.equal(f.contents.footer.contents[1].action.text, "พัดลมอัตโนมัติ");
   assert.ok(f.altText.includes("ดี"));
   assert.equal(flexStatus({ n1: { ts: now - 500, pm25: 17 } }, now, APP), null);
   assert.equal(flexStatus({ n1: { ts: now - 5 } }, now, APP), null);
@@ -198,5 +198,5 @@ test("flexAlert: critical alerts have no snooze button, others do; postback pars
 test("snoozed and quick replies", () => {
   assert.equal(snoozed(2000, 1000), true); assert.equal(snoozed(900, 1000), false); assert.equal(snoozed(undefined, 1000), false);
   const q = withQuickReplies("ตอบ");
-  assert.deepEqual(q.quickReply.items.map((i) => i.action.text), ["ข้อมูล", "สาเหตุ", "พัดลม ออโต้"]);
+  assert.deepEqual(q.quickReply.items.map((i) => i.action.text), ["ข้อมูล", "สาเหตุ", "พัดลมอัตโนมัติ", "วิธีใช้"]);
 });
