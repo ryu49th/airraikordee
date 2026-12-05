@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 
-/** online = the browser says so and the last request did not fail on the network */
+// requests can fail even when the browser reports a connection
 export function createOnlineStore(nav: { onLine: boolean } = navigator) {
   let failed = false, browser = nav.onLine;
   const listeners = new Set<() => void>();

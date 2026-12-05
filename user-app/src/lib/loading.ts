@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 
-/** Shared timing for every loading indicator, so nothing flashes and nothing waits silently. */
 export const SHOW_AFTER_MS = 300;
 export const SHOW_MIN_MS = 400;
 export const SLOW_AT_MS = 4000;
@@ -9,7 +8,7 @@ export const DEVICE_ACK_MS = 60000;
 
 export type Wait = "fast" | "slow" | "long";
 
-/** true only once `active` has lasted SHOW_AFTER_MS, and stays true for at least SHOW_MIN_MS after that. */
+// delay the spinner and keep it visible briefly to avoid flicker
 export function createDelayed(onChange: (visible: boolean) => void, after = SHOW_AFTER_MS, min = SHOW_MIN_MS) {
   let visible = false, shownAt = 0;
   let showT: ReturnType<typeof setTimeout> | undefined, hideT: ReturnType<typeof setTimeout> | undefined;
@@ -28,7 +27,6 @@ export function createDelayed(onChange: (visible: boolean) => void, after = SHOW
   };
 }
 
-/** fast, then slow after SLOW_AT_MS, then long after LONG_AT_MS; back to fast when `active` ends. */
 export function createSlow(onChange: (w: Wait) => void, slow = SLOW_AT_MS, long = LONG_AT_MS) {
   let t1: ReturnType<typeof setTimeout> | undefined, t2: ReturnType<typeof setTimeout> | undefined;
   const clear = () => { clearTimeout(t1); clearTimeout(t2); t1 = t2 = undefined; };
@@ -46,7 +44,7 @@ export function createSlow(onChange: (w: Wait) => void, slow = SLOW_AT_MS, long 
 
 export function useDelayed(active: boolean, after = SHOW_AFTER_MS, min = SHOW_MIN_MS): boolean {
   const [visible, setVisible] = useState(false);
-  // one controller for the whole life of the component, so it remembers when it was shown
+  // keep one controller across active changes so the spinner's start time survives
   const ctl = useRef<ReturnType<typeof createDelayed>>(undefined);
   useEffect(() => {
     ctl.current = createDelayed(setVisible, after, min);
@@ -66,7 +64,6 @@ export function useSlow(active: boolean, slow = SLOW_AT_MS, long = LONG_AT_MS): 
   return wait;
 }
 
-/** rejects with a "timeout" error so a hung request ends in a failure state instead of waiting forever */
 export function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
   return new Promise((resolve, reject) => {
     const t = setTimeout(() => reject(new Error("timeout")), ms);
@@ -74,13 +71,11 @@ export function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
   });
 }
 
-/** a fan command is sent until the device's own report matches it; silence for DEVICE_ACK_MS means the device did not answer */
 export function commandAck(sentAt: number, now: number, confirmed: boolean): "confirmed" | "waiting" | "silent" {
   if (confirmed) return "confirmed";
   return now - sentAt >= DEVICE_ACK_MS ? "silent" : "waiting";
 }
 
-/** age of data kept on screen while a refresh fails or runs; both arguments in seconds */
 export function staleAge(updatedAt: number, now: number): string {
   const s = Math.max(0, Math.round(now - updatedAt));
   if (s < 60) return "เมื่อสักครู่";

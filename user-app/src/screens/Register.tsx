@@ -31,7 +31,7 @@ export function Register({ be, onDone, initial = "login", notice, onCancel }: { 
   const fail = (e: unknown) => setErr(e instanceof BackendError ? e.message : "ทำไม่สำเร็จ ลองใหม่อีกครั้ง");
   const back = step === "code" ? "login" : step === "join" ? "login" : null;
 
-  // The claim happens here. The room name is an optional follow-up, and only when it can be saved.
+  // claim first so a room name error doesn't undo the registration
   const claim = async (value = code) => {
     setBusy(true); setErr(null); setConfirm(null);
     try {

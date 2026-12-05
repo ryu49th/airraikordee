@@ -40,7 +40,7 @@ export function Home({ be, house, paused, panel, onDetails, onMembers }: {
     { label: "อุณหภูมิ", value: tempC, unit: "°C" },
     { label: "ความชื้น", value: rh, unit: "%" },
   ];
-  // a fan command stays "sent" until the device reports the same mode; silence for a minute is its own message
+  // saving a fan command only means it was sent, not that the device got it
   const [sent, setSent] = useState<{ mode: FanMode; at: number } | null>(null);
   const [fanErr, setFanErr] = useState<"failed" | "silent" | null>(null);
   const fan = useCommand(be, house.id, "fan");

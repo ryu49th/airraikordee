@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { CircleAlert } from "lucide-react";
 
-/** Field error: sits under the field, the input and its value stay. Link it with aria-describedby={id}. */
+// link the input to this note so screen readers announce the error
 export function ErrorNote({ text, id, className = "" }: { text: string; id?: string; className?: string }) {
   const el = useRef<HTMLParagraphElement>(null);
   useEffect(() => { el.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" }); }, [text]);
@@ -12,5 +12,4 @@ export function ErrorNote({ text, id, className = "" }: { text: string; id?: str
   );
 }
 
-/** props for an input whose error text is rendered with the same id */
 export const invalidProps = (id: string, on: boolean) => on ? { "aria-invalid": true as const, "aria-describedby": id } : {};
