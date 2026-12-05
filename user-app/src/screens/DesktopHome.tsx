@@ -1,9 +1,9 @@
-import { lazy, Suspense, type CSSProperties, type MouseEvent } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent } from "react";
 import { Bell, Check, ChevronRight, Droplet, Filter, House as HouseIcon, RefreshCw, Thermometer, Users, Wind } from "lucide-react";
 import type { Backend, FanMode, House } from "../lib/backend";
 import type { DetailsTab, Panel } from "../lib/layout";
 import { clockLabel, groupAlerts, useAlertHistory } from "../lib/alerts";
-import { FAN_TARGET_PCT } from "../lib/fan";
+import { FAN_TARGET_PCT, fanRotationDurationMs } from "../lib/fan";
 import { topMembers } from "../lib/members";
 import { Avatar } from "../ui/kit";
 import { ActionToast } from "../ui/states";
@@ -20,13 +20,49 @@ const fanReason: Record<FanMode, string> = {
 };
 
 function FanGauge({ speed }: { speed: number | null }) {
+  const gauge = useRef<HTMLDivElement>(null);
+  const blades = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(false);
+  const duration = fanRotationDurationMs(speed);
+  const previousDuration = useRef<number | null>(null);
   const turn = speed == null ? 0 : Math.min(100, Math.max(0, speed)) * 2.7;
+  useEffect(() => {
+    if (!gauge.current || typeof IntersectionObserver === "undefined") return;
+    let inView = false;
+    const updateVisibility = () => setVisible(inView && !document.hidden);
+    const observer = new IntersectionObserver(([entry]) => {
+      inView = entry.isIntersecting;
+      updateVisibility();
+    });
+    observer.observe(gauge.current);
+    document.addEventListener("visibilitychange", updateVisibility);
+    return () => {
+      observer.disconnect();
+      document.removeEventListener("visibilitychange", updateVisibility);
+    };
+  }, []);
+  useLayoutEffect(() => {
+    const previous = previousDuration.current;
+    previousDuration.current = duration;
+    if (previous == null || duration == null) return;
+    const animation = blades.current?.getAnimations?.()[0];
+    if (animation && typeof animation.currentTime === "number") {
+      // Keep the blade angle when CSS changes the length of a turn.
+      animation.currentTime = animation.currentTime / previous * duration;
+    }
+  }, [duration]);
+
   return (
-    <div className="cc-gauge" aria-hidden="true" style={{ "--cc-speed": `${turn}deg` } as CSSProperties}>
+    <div ref={gauge} className="cc-gauge" aria-hidden="true" style={{
+      "--cc-speed": `${turn}deg`,
+      "--cc-fan-duration": duration == null ? undefined : `${duration}ms`,
+    } as CSSProperties}>
       <div className="cc-gauge-ticks" />
       <div className="cc-gauge-arc" />
       <div className="cc-gauge-cage">
-        <div className="cc-gauge-blades"><i /><i /><i /><i /></div>
+        <div ref={blades} className="cc-gauge-blades" data-spinning={duration != null} data-running={duration != null && visible}>
+          <i /><i /><i /><i />
+        </div>
         <div className="cc-gauge-hub" />
       </div>
     </div>
