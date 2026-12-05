@@ -57,9 +57,9 @@
 // | sensMux       | spinlock                     | pm1/pm25/pm10/pmsLastMs/fanRpm published as ONE struct, so  |
 // |               |                              | telemetry never reads half-updated values                   |
 // | clockMux      | spinlock                     | tsOffset is a 64-bit double: no torn read while hb writes it |
-// | tachMux       | spinlock (ISR-safe)          | fan tach counter: ISR increments, sensorTask reads + clears  |
+// | (tach)        | none: PCNT hardware counter   | fan tach counted in hardware, sensorTask reads + clears      |
 // | wake notify   | direct-to-task notification  | micTask -> wakeTask "a slice is ready" (cheapest signal)    |
-// ISRs (IRAM_ATTR): onStopISR (PIN_STOP FALLING -> give stopSem + yield), onTach (FAN_TACH FALLING -> count++).
+// ISRs (IRAM_ATTR): onStopISR (PIN_STOP FALLING -> give stopSem + yield), fan tach counted by PCNT hardware (glitch filter), no ISR.
 // =====================================================================================================
 //
 // Test without the Jetson: Serial Monitor 115200, "Newline", paste lines such as
@@ -70,6 +70,7 @@
 #include <ArduinoJson.h>
 #include <ESP32Servo.h>
 #include <OneWire.h>
+#include <driver/pulse_cnt.h>
 #include <DallasTemperature.h>
 
 #define ENABLE_WAKE 1              // 1 = wake-word model on core 0 (I2S pins 16/17/18)
@@ -147,7 +148,6 @@ SemaphoreHandle_t stopSem;         // button ISR -> stopTask
 portMUX_TYPE stateMux = portMUX_INITIALIZER_UNLOCKED;   // panSteps / panTargetSteps
 portMUX_TYPE sensMux = portMUX_INITIALIZER_UNLOCKED;    // SensorShared
 portMUX_TYPE clockMux = portMUX_INITIALIZER_UNLOCKED;   // tsOffset / timeSynced
-portMUX_TYPE tachMux = portMUX_INITIALIZER_UNLOCKED;    // tachCount (ISR)
 
 TaskHandle_t hStop, hMotor, hRx, hAct, hSens, hTelem, hMic, hWake;
 
@@ -158,7 +158,6 @@ volatile int tiltDeg = 0;          // written by actuatorTask only
 volatile int fanPct = 0;           // written by actuatorTask only
 volatile bool buttonDown = false;  // written by stopTask only
 volatile uint32_t lastRxMs = 0;    // written by rxTask only (32-bit store = atomic)
-volatile uint32_t tachCount = 0;
 
 struct SensorShared {              // written by sensorTask as one unit, read by telemetryTask as one unit
   uint16_t pm1, pm25, pm10;
@@ -459,10 +458,28 @@ void stopTask(void *) {
   }
 }
 
-void IRAM_ATTR onTach() {
-  portENTER_CRITICAL_ISR(&tachMux);
-  tachCount++;
-  portEXIT_CRITICAL_ISR(&tachMux);
+// Fan tach on the PCNT hardware counter with its glitch filter. The 25 kHz PWM couples into the tach wire: a GPIO
+// interrupt counted every spike (~280 000 "rpm" at 35-60 %, clean only at 100 % where the PWM stops switching).
+// A real tach pulse is low for milliseconds; the spikes are far shorter than the 10 us filter (5 Dec 2026).
+pcnt_unit_handle_t tachUnit = nullptr;
+
+void startTach() {                               // setup() only
+  pcnt_unit_config_t unit = {};
+  unit.low_limit = -1;
+  unit.high_limit = 32767;                       // 1 s at 1650 rpm = 55 pulses: never near the limit
+  pcnt_new_unit(&unit, &tachUnit);
+  pcnt_glitch_filter_config_t filter = {};
+  filter.max_glitch_ns = 10000;                  // hardware max ~12.7 us (1023 APB cycles)
+  pcnt_unit_set_glitch_filter(tachUnit, &filter);
+  pcnt_chan_config_t ch = {};
+  ch.edge_gpio_num = FAN_TACH;                   // input with pull-up
+  ch.level_gpio_num = -1;
+  pcnt_channel_handle_t chan = nullptr;
+  pcnt_new_channel(tachUnit, &ch, &chan);
+  pcnt_channel_set_edge_action(chan, PCNT_CHANNEL_EDGE_ACTION_HOLD, PCNT_CHANNEL_EDGE_ACTION_INCREASE);  // falling
+  pcnt_unit_enable(tachUnit);
+  pcnt_unit_clear_count(tachUnit);
+  pcnt_unit_start(tachUnit);
 }
 
 // PMS5003 frames, fan RPM, Jetson watchdog.
@@ -494,12 +511,12 @@ void sensorTask(void *) {
 
     // fan RPM once a second (2 tach pulses per revolution)
     if (millis() - lastRpmMs >= 1000) {
-      portENTER_CRITICAL(&tachMux);
-      uint32_t c = tachCount;
-      tachCount = 0;
-      portEXIT_CRITICAL(&tachMux);
+      int c = 0;
+      pcnt_unit_get_count(tachUnit, &c);
+      pcnt_unit_clear_count(tachUnit);
+      uint32_t ms = millis() - lastRpmMs;
       portENTER_CRITICAL(&sensMux);
-      sensors.fanRpm = c * 30;
+      sensors.fanRpm = (uint32_t)c * 30000UL / ms;  // pulses / 2 per turn * 60 s, over the real interval
       portEXIT_CRITICAL(&sensMux);
       lastRpmMs = millis();
     }
@@ -808,7 +825,7 @@ void setup() {
   ledcAttach(FAN_PWM, 25000, 8);              // core picks the next free channel + its own timer
   setFan(0);
   pinMode(FAN_TACH, INPUT_PULLUP);
-  attachInterrupt(FAN_TACH, onTach, FALLING);
+  startTach();
 
   Serial1.begin(9600, SERIAL_8N1, PMS_RX, PMS_TX);
   analogReadResolution(12);
