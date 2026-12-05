@@ -15,6 +15,7 @@ const { activeDeviceOf } = require("./devices");
 const { createPushBudget } = require("./push-budget");
 const { deliverAlert } = require("./alert-delivery");
 const accounts = require("./device-accounts");
+const { cutoffUpdates } = require("./sessions");
 const C = require("./copy");
 
 initializeApp();
@@ -96,6 +97,7 @@ async function link(lineUserId, code) {
   if (before && before.uid !== uid) up["users/" + before.uid + "/line"] = null;
   if (old && old.userId !== lineUserId) up["lineLinks/" + old.userId] = null;
   up["users/" + uid + "/linkcode_ts"] = null;
+  Object.assign(up, cutoffUpdates(lineUserId, [before && before.uid !== uid && before.uid, old && old.userId !== lineUserId && uid], ts));
   const id = await activeDeviceOf(uid, val);
   // The switch belongs to the device, so linking must preserve an existing setting.
   if (id && !(await val("devices/" + id + "/config/notify/line"))) {
@@ -150,7 +152,7 @@ async function ask(lineUserId, deviceId, question) {
 }
 
 async function unlink(lineUserId, uid) {
-  await db().ref().update({ ["lineLinks/" + lineUserId]: null, ["users/" + uid + "/line"]: null });
+  await db().ref().update({ ["lineLinks/" + lineUserId]: null, ["users/" + uid + "/line"]: null, ...cutoffUpdates(lineUserId, [uid], nowS()) });
   return C.T.unlinked;
 }
 
@@ -303,7 +305,7 @@ exports.lineLogin = onRequest({ cors: line.LOGIN_ORIGINS, region: REGION, maxIns
     if (typeof sub !== "string" || !sub) return void res.status(401).send("invalid token");
     const uid = await accountFor(sub, name);
     const deviceId = await activeDeviceOf(uid, val);
-    res.json({ token: await getAuth().createCustomToken(uid), deviceId });
+    res.json({ token: await getAuth().createCustomToken(uid, { line_sub: sub }), deviceId });
   } catch (e) {
     console.error("lineLogin", e.message);
     res.status(502).send("sign-in unavailable");
