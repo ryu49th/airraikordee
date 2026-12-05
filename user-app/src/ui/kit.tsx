@@ -78,6 +78,7 @@ export function timeAgo(ts: number, now: number) {
   const s = Math.max(0, now - ts);
   if (s < 10) return "เมื่อสักครู่";
   if (s < 60) return `${s} วินาทีที่แล้ว`;
+  if (s < 600) return `${Math.floor(s / 60)} นาที ${s % 60} วินาทีที่แล้ว`;
   if (s < 3600) return `${Math.floor(s / 60)} นาทีที่แล้ว`;
   if (s < 86400) return `${Math.floor(s / 3600)} ชั่วโมงที่แล้ว`;
   return `${Math.floor(s / 86400)} วันที่แล้ว`;

@@ -41,6 +41,7 @@ export function Home({ be, house, paused, panel, onDetails, onMembers }: {
   const showAct = last && last.personId !== me.id && now - last.ts < 12;
   const who = last ? house.people[last.personId] : undefined;
 
+  const hint = online ? hintFor(band, house.reading.pm25, house.reading.outdoorPm25) : "ตรวจปลั๊กและ Wi-Fi ของเครื่อง";
   return (
     <section className="live-home relative flex h-full flex-col overflow-hidden" style={{ background: online ? band.bg : OFFLINE_BG, transition: "background 1s" }} aria-label="หน้าหลัก">
       <Airflow speed={online ? d.fanPct ?? 0 : 0} color={band.color} paused={paused} />
@@ -66,7 +67,7 @@ export function Home({ be, house, paused, panel, onDetails, onMembers }: {
       <div className="live-reading relative mt-3 min-h-0 flex-1 overflow-hidden">
         <Ring value={house.reading.pm25} color={band.color} dim={!online} size={ringSize} />
         <h2 className="mt-3 text-center text-[24px] font-semibold">{online ? band.word : "ไม่มีสัญญาณ"}</h2>
-        <p className="mx-8 mt-1 text-center text-[16px] text-ink-dim">{online ? hintFor(band, house.reading.pm25, house.reading.outdoorPm25) : "ตรวจปลั๊กและ Wi-Fi ของเครื่อง"}</p>
+        {hint && <p className="mx-8 mt-1 text-center text-[16px] text-ink-dim">{hint}</p>}
         <p className="live-mobile-metrics mt-2 text-center text-[13px] text-ink-dim">{house.reading.outdoorPm25 != null ? `ฝุ่นข้างนอก ${Math.round(house.reading.outdoorPm25)} · ` : ""}{house.reading.tempC != null ? house.reading.tempC.toFixed(0) : "–"}° · ชื้น {house.reading.rh == null ? "–" : Math.round(house.reading.rh)}%</p>
       </div>
 
