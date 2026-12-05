@@ -18,7 +18,7 @@ function verifySignature(rawBody, signature, channelSecret) {
 
 // NFKC would split Thai sara am (ำ) in two, so only full-width ASCII and Thai digits are converted by hand
 function shownCommand(x) {
-  const t = String(x || "").trim(), m = t.match(/^(?:->\s*)?["“”]([^"“”]+)["“”](?:\s+[–-]\s+.*)?$/);
+  const t = String(x || "").trim(), m = t.match(/^(?:[^"“”]*->\s*)?["“”]([^"“”]+)["“”]$/);
   return m ? m[1] : t;
 }
 const thaiDigits = (x) => x.replace(/[\uFF01-\uFF5E]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).replace(/\u3000/g, " ").replace(/[๐-๙]/g, (d) => String(d.charCodeAt(0) - 0x0e50));

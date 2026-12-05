@@ -11,14 +11,14 @@ export const RULES = {
   "no-double-space": ["ไม่มีช่องว่างซ้อน", (x) => /[^\S\n]{2,}/.test(x.text)],
   "no-particles": ["ไม่ใช้ ครับ/ค่ะ/คะ (เสียงกลาง ไม่ระบุเพศ)", (x) => /(ครับ|ค่ะ|คะ|นะครับ|นะคะ)(\s|$)/.test(x.text)],
   "no-parentheses": ["ไม่มีวงเล็บ () หรือ [] ในข้อความถึงผู้ใช้", (x) => /[()\[\]（）]/.test(x.text)],
-  "no-or-between-commands": ["ไม่ใช้ \"หรือ\" ต่อสองคำสั่งในบรรทัดเดียว", (x) => /^->.*หรือ/m.test(x.text.split("\n").filter((l) => l.startsWith("->") && / – /.test(l)).map((l) => l.split(" – ")[0]).join("\n"))],
+  "no-or-between-commands": ["ไม่ใช้ \"หรือ\" ต่อสองคำสั่งในบรรทัดเดียว", (x) => x.text.split("\n").some((l) => /->.*หรือ/.test(l))],
   "glossary": ["ใช้คำในพจนานุกรม: แอป (ไม่ใช่ แดชบอร์ด), ผู้ช่วย (ไม่ใช่ AI), ไม่มีคำว่า Node", (x) => /แดชบอร์ด|dashboard|\bAI\b|\bNode\b|token/i.test(x.text)],
   "unit-format": ["หน่วยติดตัวเลข 60% และไม่มีช่องว่างก่อน ? ! %", (x) => /\d\s%|\s[?!]/.test(x.text)],
   "length": ["ยาวไม่เกิน 230 ตัวอักษร (วิธีใช้ไม่เกิน 330)", (x) => x.text.length > (x.kind === "help" ? 330 : 230)],
   "quick-label": ["ปุ่มลัดไม่เกิน 20 ตัวอักษร", (x) => (x.kind === "quick" || x.kind === "label") && x.text.length > 20],
   "alert-card": ["การ์ดแจ้งเตือนทุกแบบมีหัวข้อ เหตุผล ข้อแนะนำ และเวลา", () => ["pm-warn", "pm-danger", "offline", "filter"].some((k) => all.filter((x) => x.id.startsWith("flex.alert." + k + ".text")).length < 4)],
   "command-in-quotes": ["คำสั่งที่ให้พิมพ์ต้องอยู่ในเครื่องหมายคำพูด \"...\" (พิมพ์ \"ข้อมูล\")", (x) => x.kind !== "term" && /พิมพ์(?!คำ|ถาม| ?")/.test(x.text)],
-  "command-list-arrow": ["รายการหลายคำสั่ง: บรรทัดละหนึ่งคำสั่ง ขึ้นต้น -> แล้วคำสั่งใน \"...\" และ – คำอธิบาย", (x) => x.text.split("\n").some((l) => l.startsWith("->") && !/^-> "[^"]+"( – .+)?$/.test(l))],
+  "command-list-arrow": ["รายการคำสั่ง: บรรทัดละหนึ่งคำสั่ง บอกว่าทำอะไรก่อน แล้ว -> และคำสั่งใน \"...\" ปิดท้ายบรรทัด", (x) => x.text.split("\n").some((l) => l.includes("->") && !/^(?:[^">]+ )?-> "[^"]+"$/.test(l))],
   "no-trailing-space": ["ไม่มีช่องว่างท้ายบรรทัด", (x) => x.id !== "T.adviceLabel" && /[ \t]\n|[ \t]$/.test(x.text)],
 };
 
@@ -34,8 +34,8 @@ test("copy: every command in the help list is exactly parseable and one canonica
   assert.equal(new Set(cmds).size, cmds.length);
   for (const say of cmds) assert.notEqual(parseCommand(say).cmd, "ask", say + " must be a command, not a question for the assistant");
   for (const q of [...C.MENU_QUICK, ...C.FAN_QUICK]) assert.notEqual(parseCommand(q).cmd, "ask", "quick reply " + q);
-  assert.equal(C.HELP.split("\n").filter((l) => / – /.test(l)).length, C.COMMANDS.length);
-  for (const l of C.HELP.split("\n").filter((l) => l.startsWith("->"))) assert.match(l, /^-> "[^"]+"/);
+  assert.equal(C.HELP.split("\n").filter((l) => C.COMMANDS.some((c) => l === `${c.does} -> "${c.say}"`)).length, C.COMMANDS.length);
+  for (const l of C.HELP.split("\n").filter((l) => l.includes("->"))) assert.match(l, /-> "[^"]+"$/);
 });
 
 test("tolerant parsing: variants, spacing, full-width and Thai digits, polite endings", () => {
@@ -76,7 +76,7 @@ test("alert cards: tone by PM2.5 band, snooze only for non-critical, reason from
   for (const f of [warn, danger, off, rec]) assert.ok(f.altText.length <= 400 && f.contents.header.contents[0].url.startsWith("https://"));
 });
 test("a copied help line is understood", () => {
-  assert.deepEqual(parseCommand('-> "พัดลม 60" – ตั้งพัดลมเป็น 60%'), { cmd: "fan", arg: 60 });
+  assert.deepEqual(parseCommand('ตั้งพัดลมเป็น 60% -> "พัดลม 60"'), { cmd: "fan", arg: 60 });
   assert.equal(parseCommand('"ข้อมูล"').cmd, "status");
   assert.equal(parseCommand('-> "ห้องฝุ่นเยอะไหม"').cmd, "ask");
 });
