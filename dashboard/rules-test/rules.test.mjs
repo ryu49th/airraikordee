@@ -116,7 +116,6 @@ test("link code must be a short string", async () => {
 });
 test("signed-out cannot touch link codes", () => assertFails(set(ref(anon(), "users/owner1/linkcode"), "K7Q2M9XR")));
 
-// Session checks on human paths: verified email, LINE link still in place, custom-token cutoff.
 const as = (uid, token) => env.authenticatedContext(uid, token).database();
 const lineSession = (sub, authTime = 2000) => ({ line_sub: sub, auth_time: authTime, firebase: { sign_in_provider: "custom" } });
 const legacyLine = (authTime) => ({ auth_time: authTime, firebase: { sign_in_provider: "custom" } });
@@ -150,7 +149,7 @@ test("custom-token session after the cutoff is allowed", () => expectAll(true, "
 test("cutoff does not touch the member's email/password session", () => expectAll(true, "mail5", { ...password("m5@example.com"), auth_time: 10 }));
 test("LINE session for a non-member still reads nothing", () => assertFails(get(ref(as("mail1", lineSession("Ulinked")), `devices/${OTHER}/telemetry/node1/latest`))));
 
-// Hardware: same paths and results as before, also for a device uid with a cutoff stamp and the emulator's default token.
+// the device also gets a cutoff stamp, to show it can still upload
 for (const [name, ctx] of [["password device", () => device()], ["custom-token device", () => as("devuid", { email: DEVMAIL })]]) {
   test(`hardware unchanged (${name}): writes every uploader path, reads config/ui_cmd/feedback/secrets, deletes ui_cmd`, async () => {
     const d = ctx();

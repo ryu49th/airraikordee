@@ -2,7 +2,6 @@
 //   auth:  onAuth(cb), signIn(email, pw), signUp(email, pw), signOut()
 //   data:  listen(path, cb) / listenLast(path, n, cb) -> unsubscribe,
 //          get(path), set(path, value), update(path, obj), push(path, value)
-//   calls: call(name, data) -> data returned by the Cloud Function
 // firebaseStore talks to the real project; demoStore keeps a fake tree in memory.
 
 const SDK = "https://www.gstatic.com/firebasejs/10.12.2/";

@@ -1,4 +1,4 @@
-// Claims through the callable only, email verification, and LINE sessions after unlink or relink. Run: npm run sessions   (needs Java 21)
+// Run: npm run sessions (needs Java 21)
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import http from "node:http";

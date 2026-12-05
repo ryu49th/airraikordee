@@ -3,8 +3,8 @@ const { HttpsError } = require("firebase-functions/v2/https");
 const DEVICE_EMAIL = /^device-.*@devices\.airraikordee\.example$/;
 const CUTOFF = "session_cutoff";
 
-// Custom-token sessions without line_sub (minted before it existed) for these uids and issued before ts stop working; database.rules.json checks the same value.
-// The LINE user's own line: account stays theirs after an unlink, so it is never cut off.
+// older custom tokens carry no LINE user id, so they need a cutoff time that database.rules.json also checks
+// the LINE user's own line: account stays usable after an unlink
 function cutoffUpdates(lineUserId, uids, ts) {
   const cut = uids.filter((uid) => uid && uid !== "line:" + lineUserId);
   return Object.fromEntries([...new Set(cut)].map((uid) => [`${CUTOFF}/${uid}`, ts]));
