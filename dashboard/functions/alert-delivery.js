@@ -14,7 +14,7 @@ async function deliverAlert({ val, budget, now }, deviceId, key, a, buildMessage
   let delivered = false;
   try {
     const message = await buildMessage();
-    const push = budget.session(critical);
+    const push = budget.session();
     await sendAlertToMembers(val, async (to, m) => { if (await push(to, m)) delivered = true; }, deviceId, message);
   } finally {
     if (!delivered) await release();

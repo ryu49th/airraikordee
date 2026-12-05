@@ -466,7 +466,7 @@ test("project counters and settings need an admin and the typed phrase, and audi
   const db = fixture({ ops: { linePush: { count: { "2026-12": 120, "2026-11": 9 } }, ai: { count: { [TODAY]: 40 }, dailyCap: 100 } } });
   assert.deepEqual((await db.list()).budgets, {
     ai: { period: TODAY, count: 40, enabled: true, cap: 100, configured: true },
-    line: { period: "2026-12", count: 120, enabled: true, cap: 250, configured: true, daily: { period: TODAY, count: 0, cap: 50 } },
+    line: { period: "2026-12", count: 120, enabled: true, cap: 250, configured: true, daily: { period: TODAY, count: 0, cap: 60 } },
   });
   for (const budget of ["ai", "line"]) {
     const reset = { action: "resetBudget", budget, confirmation: `reset ${budget}` };

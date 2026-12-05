@@ -92,7 +92,7 @@ test("the month key follows Bangkok time", () => {
 });
 
 test("missing settings mean enabled with monthly and daily defaults", async () => {
-  assert.deepEqual(await setup().budget.settings(), { enabled: true, cap: 250, dailyCap: 50 });
+  assert.deepEqual(await setup().budget.settings(), { enabled: true, cap: 250, dailyCap: 60 });
 });
 
 test("the global switch stops every push and counts each recipient", async () => {
@@ -118,20 +118,20 @@ test("disabled and capped pushes leave the gateway alert unchanged", async () =>
   }
 });
 
-test("concurrent recipients share the Bangkok daily cap and critical pushes can exceed it", async () => {
+test("concurrent recipients share the Bangkok daily cap, critical ones included", async () => {
   const w = setup({ seed: { "ops/linePush/dailyCap": 2 }, users: 4 });
   w.time = Date.parse("2026-12-10T16:59:59Z") / 1000;
   const normal = w.budget.session(false);
   await w.alert("charge_fault");
   assert.equal(w.sent.length, 2);
   assert.deepEqual(w.skipped(), { daily: 2 });
-  assert.equal(await w.budget.session(true)("U1", "x"), true);
-  assert.equal(w.db.get("ops/linePush/dayCount/2026-12-10"), 3);
-  assert.equal(w.count(), 3);
+  assert.equal(await w.budget.session()("U1", "x"), false);
+  assert.equal(w.db.get("ops/linePush/dayCount/2026-12-10"), 2);
+  assert.equal(w.count(), 2);
   w.time += 1;
   assert.equal(await normal("U1", "x"), true);
   assert.equal(w.db.get("ops/linePush/dayCount/2026-12-11"), 1);
-  assert.equal(w.count(), 4);
+  assert.equal(w.count(), 3);
 });
 
 test("a monthly rejection releases the daily reservation", async () => {
@@ -157,23 +157,18 @@ test("each recipient is counted and a failed send is released", async () => {
   assert.equal(w.db.get("ops/linePush/dayCount/2026-12-10"), 2);
 });
 
-test("non-critical stops at cap - 50, critical at cap, each logged once a month", async () => {
-  const w = setup({ seed: at(199) });
-  const normal = w.budget.session(false), urgent = w.budget.session(true);
-  assert.equal(await normal("U1", "x"), true);
-  assert.equal(await normal("U1", "x"), false);
-  assert.equal(await normal("U1", "x"), false);
+test("every push stops at the monthly cap, logged once a month", async () => {
+  const w = setup({ seed: at(248) });
+  const push = w.budget.session();
+  assert.equal(await push("U1", "x"), true);
+  assert.equal(await push("U1", "x"), true);
+  assert.equal(await push("U1", "x"), false);
+  assert.equal(await push("U1", "x"), false);
   assert.equal(w.logs.length, 1);
-  w.db.put("ops/linePush/count/" + MONTH, 249);
-  assert.equal(await urgent("U1", "x"), true);
-  assert.equal(await urgent("U1", "x"), false);
-  assert.equal(await urgent("U1", "x"), false);
-  assert.equal(await normal("U1", "x"), false);
-  assert.equal(w.logs.length, 2);
   assert.equal(w.count(), 250);
-  assert.deepEqual(w.skipped(), { reserve: 2, cap: 3 });
+  assert.deepEqual(w.skipped(), { cap: 2 });
   w.time = Date.parse("2027-01-02T00:00:00Z") / 1000;
-  assert.equal(await normal("U1", "x"), true);
+  assert.equal(await push("U1", "x"), true);
 });
 
 test("concurrent reservations never pass the limit, also when LINE reports more than we counted", async () => {
@@ -187,9 +182,9 @@ test("concurrent reservations never pass the limit, also when LINE reports more 
 });
 
 test("the higher usage and the lower limit win", async () => {
-  const lineHigher = setup({ seed: at(3), consumption: { totalUsage: 200 } });
+  const lineHigher = setup({ seed: at(3), consumption: { totalUsage: 250 } });
   assert.equal(await lineHigher.budget.session(false)("U1", "x"), false);
-  const oursHigher = setup({ seed: at(200), consumption: { totalUsage: 3 } });
+  const oursHigher = setup({ seed: at(250), consumption: { totalUsage: 3 } });
   assert.equal(await oursHigher.budget.session(false)("U1", "x"), false);
   const lowLimit = setup({ seed: at(100), quota: { type: "limited", value: 100 } });
   assert.equal(await lowLimit.budget.session(true)("U1", "x"), false);
@@ -207,17 +202,16 @@ test("a failed LINE read falls back to our count, and LINE is read once per even
   assert.deepEqual(w.lineReads.sort(), ["message/quota", "message/quota/consumption"]);
 });
 
-test("a card shown as urgent is critical: it uses the reserve and ignores snooze", async () => {
+test("a card shown as urgent is critical: it ignores snooze", async () => {
   const urgent = { text: "PM2.5 96 µg/m³" };
   assert.equal(line.flexAlert({ type: "pm_high", level: "warn", title: "t", ...urgent }, "u").contents.header.backgroundColor, line.C.ALERT.color.crit);
   const seed = { ...at(220), "devices/unit/config/notify/line/snooze_until": T0 + 3600 };
   const w = setup({ seed });
   await w.alert("pm_high", urgent);
   assert.equal(w.sent.length, 1);
-  const calm = setup({ seed: at(220) });
+  const calm = setup({ seed: { ...at(220), "devices/unit/config/notify/line/snooze_until": T0 + 3600 } });
   await calm.alert("pm_high");
   assert.equal(calm.sent.length, 0);
-  assert.deepEqual(calm.skipped(), { reserve: 1 });
   assert.equal(calm.db.get("ops/linePush/dedupe"), null);
 });
 
