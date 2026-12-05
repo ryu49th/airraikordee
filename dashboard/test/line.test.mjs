@@ -60,7 +60,7 @@ test("pm bands", () => { assert.equal(pmBand(4), "ดีมาก"); assert.equa
 test("formatStatus: online, offline, empty", () => {
   const snap = { n1: { ts: 1000, pm25_corrected: 21.4, fan_pct: 25 }, env: { temp_c: 28.7, rh: 68 }, state: { mode: "aim_person" }, n2: { mode: "CHARGING", est_percent: 62 } };
   const t = formatStatus(snap, 1010);
-  assert.match(t, /PM2\.5 21 .*ดี/); assert.match(t, /28\.7 °C/); assert.match(t, /หันหาคน/); assert.match(t, /ที่ชาร์จ กำลังชาร์จ แบต 62%/);
+  assert.match(t, /PM2\.5 21 .*ดี/); assert.match(t, /28\.7 °C/); assert.match(t, /หันไปทางคน/); assert.match(t, /ที่ชาร์จ กำลังชาร์จ แบต 62%/);
   assert.match(formatStatus(snap, 2000), /ออฟไลน์/);
   assert.match(formatStatus({}, 5), /ยังไม่มีข้อมูล/);
 });
@@ -188,7 +188,7 @@ test("flexAlert: critical alerts have no snooze button, others do; postback pars
   const warn = flexAlert({ type: "pm_high", level: "warn", title: "PM2.5 สูง", text: "62" }, APP);
   const crit = flexAlert({ type: "node_offline", level: "crit", title: "ออฟไลน์", text: "x" }, APP);
   assert.equal(warn.contents.footer.contents.length, 2);
-  assert.deepEqual(warn.contents.footer.contents[1].action, { type: "postback", label: "เงียบ 1 ชม.", data: "mute=3600", displayText: "เงียบ 1 ชม." });
+  assert.deepEqual(warn.contents.footer.contents[1].action, { type: "postback", label: "พักแจ้งเตือน 1 ชม.", data: "mute=3600", displayText: "พักแจ้งเตือน 1 ชม." });
   assert.equal(crit.contents.footer.contents.length, 1);
   assert.equal(crit.contents.header.backgroundColor, "#ef6a5b");
   assert.deepEqual(parsePostback("mute=3600"), { cmd: "mute", seconds: 3600 });
