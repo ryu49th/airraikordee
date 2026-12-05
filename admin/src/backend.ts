@@ -1,6 +1,6 @@
 import { initializeApp, type FirebaseOptions } from 'firebase/app'
 import {
-  browserSessionPersistence, connectAuthEmulator, getAuth, setPersistence,
+  browserLocalPersistence, connectAuthEmulator, getAuth, setPersistence,
   signInWithEmailAndPassword, signInWithPopup, signOut, GoogleAuthProvider,
 } from 'firebase/auth'
 import { connectFunctionsEmulator, getFunctions, httpsCallable } from 'firebase/functions'
@@ -32,7 +32,7 @@ export async function connect() {
     connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true })
     connectFunctionsEmulator(functions, '127.0.0.1', 5001)
   }
-  await setPersistence(auth, browserSessionPersistence)
+  await setPersistence(auth, browserLocalPersistence)
   const read = httpsCallable<Record<string, never>, Snapshot>(functions, 'adminSnapshot')
   const write = httpsCallable<Mutation, MutationResult>(functions, 'adminMutate', { timeout: 65000 })
   return {
