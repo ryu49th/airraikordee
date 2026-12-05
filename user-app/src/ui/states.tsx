@@ -4,7 +4,6 @@ import { useDelayed, useSlow } from "../lib/loading";
 
 const ghost = "min-h-11 rounded-full border border-glass-line px-6 text-[15px] disabled:opacity-60";
 
-/** One part of a screen could not load; the rest keeps working. */
 export function SectionError({ text, onRetry, busy = false, className = "" }: { text: string; onRetry: () => void; busy?: boolean; className?: string }) {
   return (
     <div role="alert" className={"mx-auto grid w-full max-w-[420px] justify-items-center gap-3 rounded-2xl border border-glass-line px-4 py-6 text-center " + className}>
@@ -15,7 +14,7 @@ export function SectionError({ text, onRetry, busy = false, className = "" }: { 
   );
 }
 
-/** An action failed. Sits in the flow above the controls, so it never covers the primary button. */
+// keep the toast in the layout so the action button stays reachable
 export function ActionToast({ text, onRetry, onHide, hideAfterMs, className = "" }: { text: string; onRetry: () => void; onHide?: () => void; hideAfterMs?: number; className?: string }) {
   const hide = useRef(onHide);
   hide.current = onHide;
@@ -32,7 +31,6 @@ export function ActionToast({ text, onRetry, onHide, hideAfterMs, className = ""
   );
 }
 
-/** Slim and persistent while the connection is down; the app stays usable behind it. */
 export function OfflineBanner({ show, text = "ไม่มีอินเทอร์เน็ต กำลังแสดงค่าล่าสุด" }: { show: boolean; text?: string }) {
   if (!show) return null;
   return (
@@ -44,11 +42,7 @@ export function OfflineBanner({ show, text = "ไม่มีอินเทอ�
 
 function Spin() { return <LoaderCircle size={20} aria-hidden className="spin shrink-0" />; }
 
-/**
- * Waiting, failed or ready for one block of data.
- * No data yet: nothing for 300 ms, then a spinner with text; at 4 s a longer-than-usual note; at 10 s retry/cancel.
- * Data already on screen: it stays, with a quiet note while refreshing or when the refresh failed.
- */
+// keep the last good data visible so it can still be read after a failed refresh
 export function LoadState({ loading, failed, hasData, label, errorText, onRetry, onCancel, age, className = "", children }: {
   loading: boolean; failed: boolean; hasData: boolean; label: string; errorText: string;
   onRetry: () => void; onCancel?: () => void; age?: string; className?: string; children?: ReactNode;

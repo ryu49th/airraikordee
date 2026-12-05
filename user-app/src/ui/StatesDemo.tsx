@@ -8,7 +8,6 @@ function Block({ title, children }: { title: string; children: React.ReactNode }
   return <section className="mb-8"><h2 className="mb-3 text-[15px] text-ink-dim">{title}</h2>{children}</section>;
 }
 
-/** every error and waiting state in one place, for review; opened with ?view=states in the demo build */
 export function StatesDemo() {
   const [offline, setOffline] = useState(true);
   return (
