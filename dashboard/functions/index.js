@@ -6,6 +6,7 @@ const { initializeApp } = require("firebase-admin/app");
 const { getDatabase } = require("firebase-admin/database");
 const { getAuth } = require("firebase-admin/auth");
 const line = require("./line");
+const { activeDeviceOf } = require("./devices");
 const C = require("./copy");
 
 initializeApp();
@@ -30,7 +31,6 @@ const LLM_API = () => line.apiBase(process.env, "LLM_API_BASE", "https://generat
 const db = () => getDatabase();
 const val = async (path) => (await db().ref(path).get()).val();
 const nowS = () => Math.floor(Date.now() / 1000);
-const devicesOf = async (uid) => Object.keys((await val("users/" + uid + "/devices")) || {}).sort();
 
 async function lineApi(path, body) {
   try {
@@ -75,10 +75,10 @@ async function link(lineUserId, code) {
   if (before && before.uid !== uid) up["users/" + before.uid + "/line"] = null;
   if (old && old.userId !== lineUserId) up["lineLinks/" + old.userId] = null;
   up["users/" + uid + "/linkcode_ts"] = null;
-  const devices = await devicesOf(uid);
-  // switch alerts on for a new link, but do not undo an owner who turned them off (the switch belongs to the unit)
-  for (const id of devices) {
-    if (!(await val("devices/" + id + "/config/notify/line"))) up["devices/" + id + "/config/notify/line"] = { enabled: true, set_ts: ts };
+  const id = await activeDeviceOf(uid, val);
+  // The switch belongs to the device, so linking must preserve an existing setting.
+  if (id && !(await val("devices/" + id + "/config/notify/line"))) {
+    up["devices/" + id + "/config/notify/line"] = { enabled: true, set_ts: ts };
   }
   try {
     await db().ref().update(up);
@@ -88,8 +88,8 @@ async function link(lineUserId, code) {
     return C.T.linkFailed;
   }
   if (old && old.userId !== lineUserId) await push(old.userId, C.T.linkedElsewhere);
-  if (devices.length && menuAfter()) await lineApi("user/" + lineUserId + "/richmenu/" + menuAfter(), {});
-  return devices.length
+  if (id && menuAfter()) await lineApi("user/" + lineUserId + "/richmenu/" + menuAfter(), {});
+  return id
     ? C.T.linkedWithDevice
     : C.T.linkedNoDevice;
 }
@@ -144,9 +144,8 @@ async function answer(lineUserId, c) {
   if (c.cmd === "ask_prompt") return line.ASK_PROMPT;
   if (c.cmd === "unlink") return line.confirmUnlink();
   if (c.cmd === "bad_fan") return C.T.fanRange;
-  const devices = await devicesOf(linked.uid);
-  if (!devices.length) return C.T.noDevice;
-  const id = devices[0];   // one unit per account for now
+  const id = await activeDeviceOf(linked.uid, val);
+  if (!id) return C.T.noDevice;
   if (c.cmd === "status") { showLoading(lineUserId); return status(id); }
   if (c.cmd === "cause") return line.formatCause(await val("devices/" + id + "/cause/latest"), Date.now() / 1000);
   if (c.cmd === "fan") {
@@ -183,10 +182,10 @@ async function handlePostback(ev) {
     return reply(ev.replyToken, who ? await unlink(ev.source.userId, who.uid) : line.HOW_TO_LINK);
   }
   const linked = await val("lineLinks/" + ev.source.userId);
-  const devices = linked ? await devicesOf(linked.uid) : [];
-  if (!devices.length) return reply(ev.replyToken, line.HOW_TO_LINK);
+  const id = linked && await activeDeviceOf(linked.uid, val);
+  if (!id) return reply(ev.replyToken, line.HOW_TO_LINK);
   const until = nowS() + pb.seconds;
-  await db().ref("devices/" + devices[0] + "/config/notify/line").update({ snooze_until: until });
+  await db().ref("devices/" + id + "/config/notify/line").update({ snooze_until: until });
   const t = new Date((until + 7 * 3600) * 1000).toISOString().slice(11, 16);
   return reply(ev.replyToken, line.withQuickReplies(C.T.muted(t)));
 }
@@ -262,8 +261,8 @@ exports.lineLogin = onRequest({ cors: line.LOGIN_ORIGINS, region: REGION, maxIns
     const { sub, name } = await r.json();
     if (typeof sub !== "string" || !sub) return void res.status(401).send("invalid token");
     const uid = await accountFor(sub, name);
-    const devices = await devicesOf(uid);
-    res.json({ token: await getAuth().createCustomToken(uid), deviceId: devices[0] || null });
+    const deviceId = await activeDeviceOf(uid, val);
+    res.json({ token: await getAuth().createCustomToken(uid), deviceId });
   } catch (e) {
     console.error("lineLogin", e.message);
     res.status(502).send("sign-in unavailable");
