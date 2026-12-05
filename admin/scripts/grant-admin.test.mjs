@@ -5,7 +5,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-const script = new URL('./grant-admin.sh', import.meta.url).pathname
+const script = process.env.GRANT_SCRIPT || new URL('./grant-admin.sh', import.meta.url).pathname
+const account = { email: 'key@example.com', localId: 'sample-key', emailVerified: true, passwordHash: 'do-not-display',
+  providerUserInfo: [{ providerId: 'google.com' }] }
 
 async function fixture(t, records) {
   const directory = await mkdtemp(join(tmpdir(), 'grant-test-'))
@@ -19,26 +21,57 @@ if (op === 'auth:export') {
   console.log('do-not-display');
 } else if (op === 'database:set') {
   appendFileSync(process.env.GRANT_TEST_LOG, JSON.stringify([path, ...rest]));
+} else if (op === 'database:get') {
+  process.stdout.write('true');
 } else process.exitCode = 1;
 `, { mode: 0o700 })
   return {
-    run: (email) => spawnSync(script, [email], { encoding: 'utf8', env: { ...process.env, GRANT_TEST_LOG: log, PATH: directory + ':' + process.env.PATH } }),
+    run: (email, input = 'GRANT\n') => spawnSync(script, email ? [email] : [], { encoding: 'utf8', input,
+      env: { ...process.env, GRANT_TEST_LOG: log, PATH: directory + ':' + process.env.PATH } }),
     log,
   }
 }
 
-test('looks up the exact email through the CLI and only writes the boolean allowlist entry', async (t) => {
-  const run = await fixture(t, [{ email: 'key@example.com', localId: 'sample-key', passwordHash: 'do-not-display' }]);
-  const result = run.run('KEY@example.com');
-  assert.equal(result.status, 0);
-  assert.equal(result.stdout.trim(), 'Access granted.');
-  assert.equal(result.stderr, '');
-  const write = JSON.parse(await readFile(run.log, 'utf8'));
-  assert.deepEqual(write.slice(0, 7), ['/admin_users/sample-key', '--data', 'true', '--project', 'airraikordee', '--instance', 'airraikordee-default-rtdb']);
-});
+const untouched = (log) => assert.rejects(readFile(log), { code: 'ENOENT' })
 
-test('rejects a disabled login and leaves the database untouched', async (t) => {
-  const run = await fixture(t, [{ email: 'key@example.com', localId: 'sample-key', disabled: true }]);
-  assert.equal(run.run('key@example.com').status, 1);
-  await assert.rejects(readFile(run.log), { code: 'ENOENT' });
-});
+test('shows the UID and providers, then writes only the allowlist entry after confirmation', async (t) => {
+  const run = await fixture(t, [account])
+  const result = run.run('KEY@example.com')
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stdout, /UID: +sample-key\nProviders: google\.com, password/)
+  assert.match(result.stdout, /OK: admin access granted/)
+  assert.ok(!(result.stdout + result.stderr).includes('do-not-display'))
+  const write = JSON.parse(await readFile(run.log, 'utf8'))
+  assert.deepEqual(write.slice(0, 5), ['/admin_users/sample-key', '--data', 'true', '--instance', 'airraikordee-default-rtdb'])
+})
+
+test('asks for the email when none is given', async (t) => {
+  const run = await fixture(t, [account])
+  assert.equal(run.run(null, 'key@example.com\nGRANT\n').status, 0)
+})
+
+test('changes nothing without the typed confirmation', async (t) => {
+  const run = await fixture(t, [account])
+  for (const input of ['yes\n', '']) {
+    const result = run.run('key@example.com', input)
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, /FAILED/)
+  }
+  await untouched(run.log)
+})
+
+test('refuses an unverified, disabled, missing or device account', async (t) => {
+  const device = 'device-one@devices.airraikordee.example'
+  for (const [records, email] of [
+    [[{ ...account, emailVerified: undefined }], account.email],
+    [[{ ...account, disabled: true }], account.email],
+    [[], account.email],
+    [[{ ...account, email: device }], device],
+  ]) {
+    const run = await fixture(t, records)
+    const result = run.run(email)
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, /FAILED/)
+    await untouched(run.log)
+  }
+})
