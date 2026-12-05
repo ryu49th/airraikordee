@@ -123,6 +123,19 @@ try {
     assert.equal(await readUnit(owner.idToken), 200);
   });
 
+  await step("background LINE refresh requires a matching link and cannot recreate it", async () => {
+    const sub = "URefresh";
+    const refreshUid = "line:" + sub;
+    await lineSession(sub);
+    const refresh = (uid) => post(FN + "lineLogin", { idToken: "good-" + sub, refreshUid: uid });
+    assert.equal((await refresh(refreshUid)).status, 200);
+    assert.equal((await refresh(uid)).status, 403);
+    await db("PATCH", "", { ["lineLinks/" + sub]: null, ["users/" + refreshUid + "/line"]: null });
+    assert.equal((await refresh(refreshUid)).status, 403);
+    assert.equal((await db("GET", "lineLinks/" + sub)).body, null);
+    assert.equal((await db("GET", "users/" + refreshUid + "/line")).body, null);
+  });
+
   await step("the owner still leaves through the callable", async () => {
     const r = await call("leaveDevice", { deviceId: DEV, action: "leave" }, owner.idToken);
     assert.equal(r.status, 200, JSON.stringify(r.body));

@@ -311,9 +311,17 @@ exports.lineLogin = onRequest({ cors: line.LOGIN_ORIGINS, region: REGION, maxIns
     if (!r.ok) return void res.status(401).send("invalid token");
     const { sub, name, picture } = await r.json();
     if (typeof sub !== "string" || !sub) return void res.status(401).send("invalid token");
-    const uid = await accountFor(sub, name);
+    const refreshUid = req.body.refreshUid;
+    let uid;
+    if (refreshUid === undefined) {
+      uid = await accountFor(sub, name);
+    } else {
+      const link = await val("lineLinks/" + sub);
+      if (typeof refreshUid !== "string" || link?.uid !== refreshUid) return void res.status(403).send("account not linked");
+      uid = refreshUid;
+    }
     await applyLineProfile(getAuth(), uid, { name, picture }).catch((e) => console.error("profile", e.message));
-    const deviceId = await activeDeviceOf(uid, val);
+    const deviceId = refreshUid === undefined ? await activeDeviceOf(uid, val) : undefined;
     res.json({ token: await getAuth().createCustomToken(uid, { line_sub: sub }), deviceId });
   } catch (e) {
     console.error("lineLogin", e.message);

@@ -5,7 +5,7 @@ import {
   sendPasswordResetEmail, signInWithCustomToken, signInWithEmailAndPassword, signOut, type User,
 } from "firebase/auth";
 import { getFunctions } from "firebase/functions";
-import { getDatabase, ref, update } from "firebase/database";
+import { get, getDatabase, ref, update } from "firebase/database";
 import { AppRoot } from "../AppRoot";
 import type { Backend } from "../lib/backend";
 import { loadConfig, type SiteConfig } from "../lib/config";
@@ -116,12 +116,15 @@ export default function RealApp() {
       }
       if (!active) return;
 
+      let be: FirebaseBackend | undefined;
       const publish = (u: User | null) => {
         if (!u) {
+          be = undefined;
           setCameraScan(null);
           return setState({ step: "signin" });
         }
         if (requiresEmailVerification(u)) {
+          be = undefined;
           setCameraScan(null);
           return setState({
             step: "verify", user: u,
@@ -135,7 +138,12 @@ export default function RealApp() {
             },
           });
         }
-        const be = new FirebaseBackend(db, u.uid, { name: u.displayName || u.email?.split("@")[0] || "ฉัน", color: 160, photo: u.photoURL ?? undefined }, callables, sdk?.isInClient() ? undefined : () => signOut(auth));
+        const profile = { name: u.displayName || u.email?.split("@")[0] || "ฉัน", color: 160, photo: u.photoURL ?? undefined };
+        if (be?.me().id === u.uid) {
+          be.setProfile(profile);
+          return setState({ step: "ready", be });
+        }
+        be = new FirebaseBackend(db, u.uid, profile, callables, sdk?.isInClient() ? undefined : () => signOut(auth));
         if (!u.uid.startsWith("line:")) {
           be.lineLinkCode = async () => {
             const code = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => LINK_ALPHABET[b % LINK_ALPHABET.length]).join("");
@@ -150,13 +158,16 @@ export default function RealApp() {
       const saved = auth.currentUser;
       if (saved && sdk && c.liff) {
         let renewed = false;
-        await refreshLineProfile(saved, sdk, c.liff.loginUrl, async (token) => {
+        await refreshLineProfile(saved, sdk, c.liff.loginUrl, async () => {
+          const link = (await get(ref(db, `users/${saved.uid}/line`))).val();
+          return active && auth.currentUser?.uid === saved.uid && link?.userId === saved.uid.slice("line:".length);
+        }, async (token) => {
           if (!active || auth.currentUser?.uid !== saved.uid) return;
           await signInWithCustomToken(auth, token);
           renewed = true;
         }).catch(() => {});
         // signing in again as the same account raises no auth change
-        if (renewed && active) publish(auth.currentUser);
+        if (renewed && active && auth.currentUser?.uid === saved.uid) publish(auth.currentUser);
       }
     })().catch(() => {
       if (active) setState({ step: "error", text: "เข้าสู่ระบบไม่สำเร็จ ตรวจอินเทอร์เน็ตแล้วลองใหม่" });

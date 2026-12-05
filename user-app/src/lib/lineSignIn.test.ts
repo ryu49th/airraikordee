@@ -29,12 +29,13 @@ describe("refreshLineProfile", () => {
   const custom = (uid: string) => "h." + btoa(JSON.stringify({ uid })) + ".s";
   const run = async (user: { uid: string; photoURL: string | null }, reply: ReturnType<typeof answer>, liff = sdk(true)) => {
     const signIn = vi.fn(async () => {});
-    await refreshLineProfile(user, liff, "u", signIn, reply);
+    await refreshLineProfile(user, liff, "u", async () => true, signIn, reply);
     return { signIn, reply, liff };
   };
   it("signs in again for a LINE account without a picture", async () => {
-    const { signIn } = await run({ uid: "line:U1", photoURL: null }, answer(200, { token: custom("line:U1") }));
+    const { signIn, reply } = await run({ uid: "line:U1", photoURL: null }, answer(200, { token: custom("line:U1") }));
     expect(signIn).toHaveBeenCalledWith(custom("line:U1"));
+    expect(reply).toHaveBeenCalledWith("u", expect.objectContaining({ body: JSON.stringify({ idToken: "t", refreshUid: "line:U1" }) }));
   });
   it("does nothing when there is a picture or another kind of account", async () => {
     for (const user of [{ uid: "line:U1", photoURL: "p" }, { uid: "abc", photoURL: null }])
