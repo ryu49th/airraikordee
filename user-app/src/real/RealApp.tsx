@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { initializeApp } from "firebase/app";
 import {
   createUserWithEmailAndPassword, getAuth, onAuthStateChanged, reload, sendEmailVerification,
@@ -18,6 +18,7 @@ import { lineToken, type LiffSdk } from "../lib/lineSignIn";
 import { LINK_ALPHABET } from "../lib/logic.js";
 import { routeOf } from "../lib/route";
 import { setScanner } from "../lib/scan";
+import { CameraScanner } from "../ui/CameraScanner";
 
 const SDK = "https://static.line-scdn.net/liff/edge/2/sdk.js";
 const page = "entry-card mx-auto flex min-h-full w-full flex-col justify-center gap-3 px-6 py-5 text-ink [&>*]:shrink-0";
@@ -58,6 +59,11 @@ export default function RealApp() {
   const resend = useRef(new Map<string, number>());
   const [now, setNow] = useState(Date.now);
   const [route] = useState(() => routeOf(location));
+  const [cameraScan, setCameraScan] = useState<((value?: string) => void) | null>(null);
+  const finishCameraScan = useCallback((value?: string) => {
+    setCameraScan(null);
+    cameraScan?.(value);
+  }, [cameraScan]);
 
   useEffect(() => {
     let active = true;
@@ -86,6 +92,10 @@ export default function RealApp() {
         } catch { sdk = null; }
       }
 
+      if (!sdk?.isInClient()) {
+        setScanner(() => new Promise((resolve) => setCameraScan(() => resolve)));
+      }
+
       await auth.authStateReady();
       if (!active) return;
       if (!auth.currentUser && sdk && c.liff && (sdk.isInClient() || sdk.isLoggedIn())) {
@@ -99,8 +109,12 @@ export default function RealApp() {
       if (!active) return;
 
       const publish = (u: User | null) => {
-        if (!u) return setState({ step: "signin" });
+        if (!u) {
+          setCameraScan(null);
+          return setState({ step: "signin" });
+        }
         if (requiresEmailVerification(u)) {
+          setCameraScan(null);
           return setState({
             step: "verify", user: u,
             check: async () => {
@@ -127,7 +141,7 @@ export default function RealApp() {
     })().catch(() => {
       if (active) setState({ step: "error", text: "เข้าสู่ระบบไม่สำเร็จ ตรวจอินเทอร์เน็ตแล้วลองใหม่" });
     });
-    return () => { active = false; off(); };
+    return () => { active = false; off(); setScanner(null); };
   }, []);
 
   useEffect(() => {
@@ -160,7 +174,12 @@ export default function RealApp() {
   const status = feedback && <p role={feedback.error ? "alert" : "status"} className={feedback.error ? "text-[14px] text-danger" : "text-[14px] text-ink-dim"}>{feedback.text}</p>;
   const phone = liff?.isInClient() ?? false;
 
-  if (state.step === "ready") return <AppRoot key={state.be.me().id} be={state.be} start={route} phone={phone} />;
+  if (state.step === "ready") return (
+    <>
+      <AppRoot key={state.be.me().id} be={state.be} start={route} phone={phone} />
+      {cameraScan && <CameraScanner onFinish={finishCameraScan} />}
+    </>
+  );
   if (state.step === "loading") return <SignInFrame phone={phone}><div className={page + " items-center"}>กำลังเปิด…</div></SignInFrame>;
   if (state.step === "error") {
     return <SignInFrame phone={phone}><div className={page + " items-center text-center"} role="alert"><p>{state.text}</p><button onClick={() => location.reload()} className={primary}>ลองใหม่</button></div></SignInFrame>;

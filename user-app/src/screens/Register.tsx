@@ -29,7 +29,9 @@ export function Register({ be, onDone, initial = "login", notice, onCancel }: { 
   const scan = async () => {
     setErr(null);
     try {
-      const c = codeFromQr((await getScanner()!()) ?? "");
+      const value = await getScanner()!();
+      if (value === undefined) return;
+      const c = codeFromQr(value ?? "");
       if (!c) return setErr("QR นี้ไม่ใช่รหัสเครื่อง ลองสแกนใหม่หรือพิมพ์รหัสเอง");
       setCode(c); setStep("name");
     } catch { setErr("เปิดกล้องสแกนไม่ได้ พิมพ์รหัสเองได้เลย"); }
