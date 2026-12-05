@@ -70,6 +70,8 @@ decision:
   night_start: "22:00"
   night_end: "06:00"
   night_fan_max: 35
+  fan_hysteresis_ugm3: 3            # step the fan down only once PM is this far below the band edge (no flapping)
+  fan_min_hold_s: 60                # ...and only after this long at the current speed (steps up are immediate)
   idle_after_s: 600
   aim_deadband_deg: 3
   aim_max_step_deg: 10

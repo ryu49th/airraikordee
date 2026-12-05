@@ -53,6 +53,8 @@ DEFAULTS = {
     "pm_alert_min": 10,
     "humidity_k": 0.5,
     "fan_table": [[15, 25], [35, 45], [55, 70], [100000, 100]],
+    "fan_hysteresis_ugm3": 3,    # step the fan down only this far below a band edge
+    "fan_min_hold_s": 60,        # and only after this long at the current speed
     "night_start": "22:00",
     "night_end": "06:00",
     "night_fan_max": 35,
@@ -144,6 +146,8 @@ class Brain(object):
         self.charge_reason = None
         self.charge_block = None         # why charging is refused: docked / nobody / temp_unknown / hot
         self._fan_sent = (None, 0.0)
+        self._band_pct = None           # fan % of the PM band in use (for the step-down hysteresis)
+        self._band_since = 0.0
         self._charge_sent_at = 0.0
         self._idle_centred = False
         self._pm_high_since = None
@@ -315,6 +319,19 @@ class Brain(object):
         if self.pm25_corrected is None:
             return  # no fresh PM: leave the fan as it is
         pct = fan_from_table(self.pm25_corrected, self.c["fan_table"])
+        # Step down only once PM is fan_hysteresis_ugm3 below the band edge: PM noise around an edge would
+        # otherwise flip the fan every second or two (seen in the metrics of a simulated run).
+        # The loop itself also oscillates (more fan -> PM falls under the edge -> less fan -> PM back up), so a
+        # step down also waits until the fan has run fan_min_hold_s at the current speed. Steps up are immediate.
+        prev = self._band_pct
+        if prev is not None and pct < prev:
+            pct = max(pct, fan_from_table(self.pm25_corrected + float(self.c["fan_hysteresis_ugm3"]),
+                                          self.c["fan_table"]))
+            if now - self._band_since < float(self.c["fan_min_hold_s"]):
+                pct = prev
+        if pct != prev:
+            self._band_since = now
+        self._band_pct = pct
         if night:
             pct = min(pct, int(self.c["night_fan_max"]))
         self.fan_pct = pct
