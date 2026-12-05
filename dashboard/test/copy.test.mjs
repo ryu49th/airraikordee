@@ -33,7 +33,7 @@ test("copy: every command in the help list is exactly parseable and one canonica
   const cmds = C.COMMANDS.map((c) => c.say);
   assert.equal(new Set(cmds).size, cmds.length);
   for (const say of cmds) assert.notEqual(parseCommand(say).cmd, "ask", say + " must be a command, not a question for the assistant");
-  for (const q of [...C.MENU_QUICK, ...C.FAN_QUICK]) assert.notEqual(parseCommand(q).cmd, "ask", "quick reply " + q);
+  for (const { text } of [...C.MENU_QUICK, ...C.FAN_QUICK]) assert.notEqual(parseCommand(text).cmd, "ask", "quick reply " + text);
   assert.equal(C.HELP.split("\n").filter((l) => C.COMMANDS.some((c) => l === `${c.does} -> "${c.say}"`)).length, C.COMMANDS.length);
   for (const l of C.HELP.split("\n").filter((l) => l.includes("->"))) assert.match(l, /-> "[^"]+"$/);
 });

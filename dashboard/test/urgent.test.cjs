@@ -27,7 +27,8 @@ test("two dangers give both answers", () => {
 
 test("everyday dust questions and the bot's own words are not emergencies", () => {
   for (const t of ["ควันธูปทำให้ฝุ่นสูงไหม", "มีควันธูปในห้อง", "ควันบุหรี่จากข้างบ้าน", "ควันจากทำกับข้าวเยอะไหม", "ควันออกจากครัวตอนทอดปลา", "ไฟไหม้ป่าทำให้ฝุ่นเยอะไหม",
-    "ฝุ่นเยอะไหม", "เปิดเครื่องไหม", "หายใจสบายขึ้นไหม", "ไฟดับ", ...COMMANDS.map((c) => c.say), ...MENU_QUICK, ...FAN_QUICK, ADVICE.pm_high]) {
+    "ฝุ่นเยอะไหม", "เปิดเครื่องไหม", "หายใจสบายขึ้นไหม", "ไฟดับ", ...COMMANDS.map((c) => c.say),
+    ...[...MENU_QUICK, ...FAN_QUICK].map(({ text }) => text), ADVICE.pm_high]) {
     assert.equal(urgentReply(t), null, t);
   }
   assert.equal(urgentReply(undefined), null);

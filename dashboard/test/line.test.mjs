@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { createRequire } from "node:module";
-const { flexStatus, flexAlert, parsePostback, snoozed, withQuickReplies, extractAnswer, verifySignature, parseCommand, formatStatus, formatCause, formatAlert, isFresh, fanConfig, pmBand, ADVICE_TH } =
+const { C, flexStatus, flexAlert, parsePostback, snoozed, withQuickReplies, extractAnswer, verifySignature, parseCommand, formatStatus, formatCause, formatAlert, isFresh, fanConfig, pmBand, ADVICE_TH } =
   createRequire(import.meta.url)("../functions/line.js");
 import { ALERT_TITLES, LINK_ALPHABET, newLinkCode, pmBand as webBand, STALE_S } from "../public/js/logic.js";
 const { codeFresh, finishReason } = createRequire(import.meta.url)("../functions/line.js");
@@ -42,6 +42,10 @@ test("parseCommand: the rest", () => {
   assert.equal(parseCommand("ทำไมฝุ่นสูง?").cmd, "cause");
   assert.deepEqual(parseCommand("พัดลม 60"), { cmd: "fan", arg: 60 });
   assert.deepEqual(parseCommand("พัดลม0%"), { cmd: "fan", arg: 0 });
+  assert.deepEqual(parseCommand("พัดลม 100"), { cmd: "fan", arg: 100 });
+  for (const [word, pct] of [["เงียบ", 20], ["เบา", 30], ["กลาง", 60], ["แรง", 100], ["แรงสุด", 100]]) {
+    assert.deepEqual(parseCommand("พัดลม" + word), { cmd: "fan", arg: pct });
+  }
   assert.deepEqual(parseCommand("พัดลม ออโต้"), { cmd: "fan", arg: "auto" });
   assert.equal(parseCommand("พัดลม 101").cmd, "bad_fan");
   assert.equal(parseCommand("พัดลมดังจังเลย").cmd, "ask");
@@ -181,7 +185,7 @@ test("flexStatus: colour bar by band, big number, falls back to text when offlin
   assert.equal(f.contents.header.backgroundColor, "#9bd96b");
   assert.equal(f.contents.body.contents[1].contents[0].text, "17");
   assert.equal(f.contents.footer.contents[0].action.uri, APP);
-  assert.equal(f.contents.footer.contents[1].action.text, "พัดลมอัตโนมัติ");
+  assert.deepEqual(f.contents.footer.contents[1].action, { type: "message", label: "อัตโนมัติ", text: "พัดลมอัตโนมัติ" });
   assert.ok(f.altText.includes("ดี"));
   assert.equal(flexStatus({ n1: { ts: now - 500, pm25: 17 } }, now, APP), null);
   assert.equal(flexStatus({ n1: { ts: now - 5 } }, now, APP), null);
@@ -200,7 +204,18 @@ test("flexAlert: critical alerts have no snooze button, others do; postback pars
 test("snoozed and quick replies", () => {
   assert.equal(snoozed(2000, 1000), true); assert.equal(snoozed(900, 1000), false); assert.equal(snoozed(undefined, 1000), false);
   const q = withQuickReplies("ตอบ");
+  assert.deepEqual(q.quickReply.items.map((i) => i.action.label), ["ข้อมูล", "สาเหตุ", "อัตโนมัติ", "วิธีใช้"]);
   assert.deepEqual(q.quickReply.items.map((i) => i.action.text), ["ข้อมูล", "สาเหตุ", "พัดลมอัตโนมัติ", "วิธีใช้"]);
+});
+
+test("fan quick replies show the preset labels and send the matching commands", () => {
+  const actions = withQuickReplies("ตอบ", C.FAN_QUICK).quickReply.items.map((i) => i.action);
+  assert.deepEqual(actions.map(({ label }) => label), ["เบา", "อัตโนมัติ", "แรงสุด"]);
+  assert.deepEqual(actions.map(({ text }) => parseCommand(text)), [
+    { cmd: "fan", arg: 30 },
+    { cmd: "fan", arg: "auto" },
+    { cmd: "fan", arg: 100 },
+  ]);
 });
 
 test("LINE sign-in account and the welcome card", () => {

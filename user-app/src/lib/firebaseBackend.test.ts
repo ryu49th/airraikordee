@@ -1,6 +1,7 @@
 import type { Database } from "firebase/database";
 import { onValue, push, update } from "firebase/database";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import line from "../../../dashboard/functions/line.js";
 import type { Backend } from "./backend";
 import { FirebaseBackend } from "./firebaseBackend";
 
@@ -64,6 +65,21 @@ describe("Firebase writes", () => {
       "devices/device/config/updated_by": "uid",
       "devices/device/config/updated_ts": expect.any(Number),
     }]));
+  });
+
+  it("writes the same fan setting for เบา as the LINE command พัดลมเบา", async () => {
+    const command = line.parseCommand("พัดลมเบา");
+    expect(command).toEqual({ cmd: "fan", arg: 30 });
+    const config = line.fanConfig(command.arg, "uid", 0);
+
+    await be.setFan("device", "quiet");
+
+    expect(update).toHaveBeenCalledExactlyOnceWith("", {
+      "devices/device/config/fan_mode": config.fan_mode,
+      "devices/device/config/manual_fan_pct": config.manual_fan_pct,
+      "devices/device/config/updated_by": "uid",
+      "devices/device/config/updated_ts": expect.any(Number),
+    });
   });
 
   it("reports whether cause feedback was written", async () => {

@@ -13,8 +13,8 @@ function catalogue() {
   for (const [k, v] of Object.entries(C.T)) add("T." + k, "ข้อความตอบ", "text", typeof v === "function" ? (k === "openApp" ? v(APP) : k.endsWith("Ago") || k === "updated" || k === "offline" ? v("5 นาทีที่แล้ว") : k === "muted" ? v("11:20") : k === "quota" ? v(15) : v(60)) : v);
   for (const [k, v] of Object.entries(C.ADVICE)) add("advice." + k, "คำแนะนำใต้แจ้งเตือน", "text", v);
   for (const [k, v] of Object.entries(C.BTN)) add("btn." + k, "ปุ่มในการ์ด", "label", v);
-  C.MENU_QUICK.forEach((q, i) => add("quick.menu." + i, "ปุ่มลัดใต้ข้อความ", "quick", q));
-  C.FAN_QUICK.forEach((q, i) => add("quick.fan." + i, "ปุ่มลัดหลังตั้งพัดลม", "quick", q));
+  C.MENU_QUICK.forEach(({ label }, i) => add("quick.menu." + i, "ปุ่มลัดใต้ข้อความ", "quick", label));
+  C.FAN_QUICK.forEach(({ label }, i) => add("quick.fan." + i, "ปุ่มลัดหลังตั้งพัดลม", "quick", label));
   for (const [k, v] of Object.entries(C.PM_BANDS)) add("band." + k, "ระดับฝุ่น", "term", v[1]);
   for (const [k, v] of Object.entries(C.MODE)) add("mode." + k, "โหมดเครื่อง", "term", v);
   for (const [k, v] of Object.entries(C.CHARGE)) add("charge." + k, "สถานะที่ชาร์จ", "term", v);
