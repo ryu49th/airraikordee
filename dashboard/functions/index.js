@@ -1,5 +1,5 @@
 // Secrets: LINE_CHANNEL_SECRET, LINE_CHANNEL_TOKEN, GEMINI_API_KEY (firebase functions:secrets:set).
-const { onRequest } = require("firebase-functions/v2/https");
+const { onCall, onRequest } = require("firebase-functions/v2/https");
 const { onValueCreated } = require("firebase-functions/v2/database");
 const { defineSecret, defineString } = require("firebase-functions/params");
 const { initializeApp } = require("firebase-admin/app");
@@ -7,6 +7,7 @@ const { getDatabase } = require("firebase-admin/database");
 const { getAuth } = require("firebase-admin/auth");
 const line = require("./line");
 const { activeDeviceOf } = require("./devices");
+const accounts = require("./device-accounts");
 const C = require("./copy");
 
 initializeApp();
@@ -268,3 +269,5 @@ exports.lineLogin = onRequest({ cors: line.LOGIN_ORIGINS, region: REGION, maxIns
     res.status(502).send("sign-in unavailable");
   }
 });
+
+exports.claimDevice = onCall({ region: REGION }, (request) => accounts.claimDevice(db().ref(), request));
