@@ -162,7 +162,7 @@ test("rich menu cells: ask prompt and the menu definitions (4 cells before, 3 af
   assert.deepEqual(MENUS.before.size, { width: 2500, height: 1686 });
   assert.deepEqual(MENUS.before.areas.map((a) => [a.bounds.x, a.bounds.y]), [[0, 0], [1250, 0], [0, 843], [1250, 843]]);
   assert.deepEqual(MENUS.after.size, { width: 2500, height: 843 });
-  assert.deepEqual(MENUS.after.areas.map((a) => [a.bounds.x, a.bounds.width]), [[0, 833], [833, 833], [1667, 833]]);
+  assert.deepEqual(MENUS.after.areas.map((a) => [a.bounds.x, a.bounds.width]), [[0, 833], [833, 834], [1667, 833]]);
   for (const m of Object.values(MENUS)) {
     const [open, ask, help] = m.areas.slice(-3).map((a) => a.action);
     assert.equal(open.uri, "https://liff.line.me/123-abc");

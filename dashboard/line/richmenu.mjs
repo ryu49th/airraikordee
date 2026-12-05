@@ -4,10 +4,17 @@ if (!T || !LIFF) { console.error("set LINE_CHANNEL_TOKEN and LIFF_ID"); process.
 const H = { Authorization: "Bearer " + T };
 const j = async (r) => { if (!r.ok) throw new Error(r.status + " " + (await r.text())); return r.json().catch(() => ({})); };
 const W = 2500;
-const grid = (cols, HT) => (i, action) => ({ bounds: { x: Math.round((i % cols) * W / cols), y: Math.round(Math.floor(i / cols) * HT / (cols === 2 ? 2 : 1)), width: Math.round(W / cols), height: Math.round(cols === 2 ? HT / 2 : HT) }, action });
+const grid = (cols, rows, height) => (i, action) => {
+  const column = i % cols, row = Math.floor(i / cols);
+  const left = Math.round(column * W / cols);
+  const right = Math.round((column + 1) * W / cols);
+  const top = Math.round(row * height / rows);
+  const bottom = Math.round((row + 1) * height / rows);
+  return { bounds: { x: left, y: top, width: right - left, height: bottom - top }, action };
+};
 const liff = (path = "") => "https://liff.line.me/" + LIFF + path;
 const open = { type: "uri", label: "เปิดแอป", uri: liff() }, ask = { type: "message", label: "ถามผู้ช่วย", text: "ถามผู้ช่วย" }, how = { type: "message", label: "วิธีใช้", text: "ช่วยเหลือ" };
-const menu = (name, HT, cols, cells) => ({ size: { width: W, height: HT }, selected: true, name, chatBarText: "เมนู", areas: cells.map((c, i) => grid(cols, HT)(i, c)) });
+const menu = (name, HT, cols, cells) => ({ size: { width: W, height: HT }, selected: true, name, chatBarText: "เมนู", areas: cells.map((c, i) => grid(cols, cells.length / cols, HT)(i, c)) });
 export const MENUS = {
   before: menu("airraikordee-before", 1686, 2, [{ type: "uri", label: "ลงทะเบียนพัดลม", uri: liff("/register") }, open, ask, how]),
   after: menu("airraikordee-after", 843, 3, [open, ask, how]),
