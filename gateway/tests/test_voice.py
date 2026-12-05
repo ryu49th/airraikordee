@@ -457,3 +457,34 @@ def test_full_speed_and_steps_from_the_speed_before_the_listening_dip():
     assert cmds(mqtt, "fan")[-1]["pct"] == 60            # 35 + 25, not 15 + 25
     v.handle_clip(2, b"", 16000)
     assert cmds(mqtt, "fan")[-1]["pct"] == 85
+
+
+def test_survey_command_starts_a_survey_and_waits_for_the_photo_answer():
+    from voice.voice import TOPIC_VISION_CMD as VISION_CMD
+    v, mqtt, tts, clock = make("สำรวจห้องหน่อย")
+    assert keyword_intent("สำรวจห้องหน่อย") == "survey" and keyword_intent("look around") == "survey"
+    v.act("survey")
+    assert mqtt.on(VISION_CMD)[-1] == {"cmd": "survey", "reason": "voice"} and tts.said[-1] == REPLIES["survey"]
+
+    def tick(_):
+        clock.t += 1
+        if clock.t == 1010:      # sweep done: the rules are not sure
+            v.on_cause(TOPIC_GW_CAUSE, {"source": "rules", "reason": "survey", "confidence": 0.5,
+                                         "advice_th": "rules"})
+        if clock.t == 1030:      # Gemini looked at the photos
+            v.on_cause(TOPIC_GW_CAUSE, {"source": "cloud", "confidence": 0.9, "advice_th": "cloud"})
+    assert v.wait_survey_cause(0, wait=tick)["advice_th"] == "cloud"
+
+    v, mqtt, tts, clock = make()
+    def sure(_):
+        clock.t += 1
+        v.on_cause(TOPIC_GW_CAUSE, {"source": "rules", "reason": "survey", "confidence": 0.9, "advice_th": "rules"})
+    assert v.wait_survey_cause(0, wait=sure)["advice_th"] == "rules"     # sure: no need to wait for photos
+
+    v, mqtt, tts, clock = make()
+    def no_cloud(_):
+        clock.t += 1
+        if clock.t == 1005:
+            v.on_cause(TOPIC_GW_CAUSE, {"source": "rules", "reason": "survey", "confidence": 0.4, "advice_th": "r"})
+    assert v.wait_survey_cause(0, wait=no_cloud)["advice_th"] == "r"     # Gemini silent: the rules' answer
+    assert clock.t <= 1005 + 61
