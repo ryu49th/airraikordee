@@ -11,6 +11,10 @@ function database(seed) {
     return {
       push: () => ({ key: "key-" + ++nextKey }),
       child: (childPath) => reference(path.concat(childPath.split("/"))),
+      async get() {
+        const value = path.reduce((node, key) => node?.[key], state) ?? null;
+        return { val: () => structuredClone(value) };
+      },
       async transaction(change) {
         const current = path.reduce((value, key) => value?.[key], state) ?? null;
         change(null);
@@ -180,4 +184,41 @@ test("leave has a separate per-UID rate budget", async () => {
   }
   await assert.rejects(leave(root, "third"), { code: "resource-exhausted" });
   assert.deepEqual(await leave(root, "second"), { ok: true, released: false });
+});
+
+const as = (uid, token) => ({ auth: { uid, token }, data: { code: "AB12-CD34" } });
+const password = (extra) => ({ firebase: { sign_in_provider: "password" }, email: "a@example.com", ...extra });
+const custom = (extra) => ({ firebase: { sign_in_provider: "custom" }, auth_time: 500, ...extra });
+
+test("claim and leave refuse device accounts and unverified email accounts", async () => {
+  const { root, read } = database(seedClaims());
+  const device = password({ email: "device-one@devices.airraikordee.example", email_verified: true });
+  await assert.rejects(claimDevice(root, as("dev", device), 1000), (e) => e.code === "permission-denied" && e.details.reason === "device_account");
+  await assert.rejects(leaveDevice(root, { ...as("dev", device), data: { deviceId: "one", action: "leave" } }, 1000), { code: "permission-denied" });
+  await assert.rejects(claimDevice(root, as("u1", password({ email_verified: false })), 1000), (e) => e.details.reason === "email_unverified");
+  assert.equal(read().claims["AB12-CD34"].used, false);
+  assert.equal(read().device_account_limits, undefined);
+  assert.deepEqual(await claimDevice(root, as("u1", password({ email_verified: true })), 1000), { deviceId: "one" });
+});
+
+test("a LINE session works only while its LINE link still points at the account", async () => {
+  const seed = { ...seedClaims(), lineLinks: { Uaaa: { uid: "mail1" } } };
+  const { root } = database(seed);
+  await assert.rejects(claimDevice(root, as("mail2", custom({ line_sub: "Uaaa" })), 1000), { code: "unauthenticated" });
+  await assert.rejects(claimDevice(root, as("mail1", custom({ line_sub: "Ubbb" })), 1000), { code: "unauthenticated" });
+  await assert.rejects(claimDevice(root, as("mail1", custom({ line_sub: "../x" })), 1000), { code: "unauthenticated" });
+  assert.deepEqual(await claimDevice(root, as("mail1", custom({ line_sub: "Uaaa" })), 1000), { deviceId: "one" });
+  assert.deepEqual(await claimDevice(root, { ...as("line:Uccc", custom({ line_sub: "Uccc" })), data: { code: "ZX98YU76" } }, 1000), { deviceId: "two" });
+});
+
+test("custom-token sessions from before the cutoff are refused; password sessions are not", async () => {
+  const seed = { ...seedClaims(), session_cutoff: { mail1: 600 } };
+  const { root } = database(seed);
+  await assert.rejects(claimDevice(root, as("mail1", custom({ auth_time: 600 })), 1000), { code: "unauthenticated" });
+  await assert.rejects(claimDevice(root, as("mail1", custom({ auth_time: undefined })), 1000), { code: "unauthenticated" });
+  assert.deepEqual(await claimDevice(root, as("mail1", password({ email_verified: true, auth_time: 100 })), 1000), { deviceId: "one" });
+  const bound = database({ ...seedClaims(), session_cutoff: { mail1: 600 }, lineLinks: { Uaaa: { uid: "mail1" } } });
+  assert.deepEqual(await claimDevice(bound.root, as("mail1", custom({ auth_time: 600, line_sub: "Uaaa" })), 1000), { deviceId: "one" });
+  const fresh = database({ ...seedClaims(), session_cutoff: { mail1: 600 } });
+  assert.deepEqual(await claimDevice(fresh.root, as("mail1", custom({ auth_time: 601 })), 1000), { deviceId: "one" });
 });
