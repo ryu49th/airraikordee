@@ -11,6 +11,7 @@ const { getStorage } = require("firebase-admin/storage");
 const { alertPhotoUrl } = require("./alert-photo");
 const { deleteExpiredAlertPhotos } = require("./alert-photo-cleanup");
 const line = require("./line");
+const { buildContext, loadDeviceData } = require("./ai-context");
 const { activeDeviceOf } = require("./devices");
 const { createPushBudget } = require("./push-budget");
 const { deliverAlert } = require("./alert-delivery");
@@ -38,6 +39,7 @@ const LLM_API = () => line.apiBase(process.env, "LLM_API_BASE", "https://generat
 
 const db = () => getDatabase();
 const val = async (path) => (await db().ref(path).get()).val();
+const lastChild = async (path) => Object.values((await db().ref(path).orderByKey().limitToLast(1).get()).val() || {})[0] ?? null;
 const nowS = () => Math.floor(Date.now() / 1000);
 
 async function lineApi(path, body, method = "POST") {
@@ -122,14 +124,13 @@ async function status(deviceId) {
   return line.flexStatus(snap, Date.now() / 1000, "https://liff.line.me/" + LIFF_ID.value()) || line.formatStatus(snap, Date.now() / 1000);
 }
 
-async function ask(lineUserId, deviceId, question) {
+async function ask(lineUserId, uid, deviceId, question) {
   const day = new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10);   // Bangkok date
   // one node per user holding only today's count, so old days do not pile up
   const used = await db().ref("aiUse/" + lineUserId).transaction((cur) => ({ [day]: ((cur && cur[day]) || 0) + 1 }));
   if (used.snapshot.val()[day] > AI_PER_DAY) return C.T.quota(AI_PER_DAY);
   const fallback = C.T.aiDown;
-  const [snapshot, cause] = await Promise.all([status(deviceId), val("devices/" + deviceId + "/cause/latest")]);
-  const context = (typeof snapshot === "string" ? snapshot : snapshot.altText) + "\n" + line.formatCause(cause, Date.now() / 1000);
+  const context = buildContext(await loadDeviceData(val, lastChild, uid, deviceId), Date.now() / 1000);
   showLoading(lineUserId);   // not awaited: the answer must not wait for it (lineApi never throws)
   try {
     const r = await fetch(LLM_API() + "/v1beta/models/" + LLM_MODEL.value() + ":generateContent", {
@@ -173,7 +174,7 @@ async function answer(lineUserId, c) {
     await db().ref("devices/" + id + "/config").update(line.fanConfig(c.arg, linked.uid, Date.now() / 1000));
     return c.arg === "auto" ? C.T.fanAuto : C.T.fanSet(c.arg);
   }
-  return ask(lineUserId, id, c.arg);
+  return ask(lineUserId, linked.uid, id, c.arg);
 }
 
 async function dropOldEvents(now) {

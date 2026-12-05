@@ -246,4 +246,4 @@ function flexWelcome(registerUri) {
     footer: { type: "box", layout: "vertical", contents: [{ type: "button", style: "primary", color: "#0f6f64", action: { type: "uri", label: C.WELCOME_CARD.button, uri: registerUri } }] } } };
 }
 
-module.exports = { lineAccount, flexWelcome, flexRecovered, alertParts, pmOf, confirmUnlink, normalise, C, flexStatus, flexAlert, alertLevel, parsePostback, snoozed, withQuickReplies, SNOOZE_S, buildPrompt, extractAnswer, verifySignature, parseCommand, formatStatus, formatCause, formatAlert, isFresh, fanConfig, pmBand, codeFresh, finishReason, apiBase, eventDay, oldDays, dayKey, STALE_S, LOGIN_ORIGINS, HELP, ASK_PROMPT, HOW_TO_LINK, ADVICE_TH, LINK_RE };
+module.exports = { ago, lineAccount, flexWelcome, flexRecovered, alertParts, pmOf, confirmUnlink, normalise, C, flexStatus, flexAlert, alertLevel, parsePostback, snoozed, withQuickReplies, SNOOZE_S, buildPrompt, extractAnswer, verifySignature, parseCommand, formatStatus, formatCause, formatAlert, isFresh, fanConfig, pmBand, codeFresh, finishReason, apiBase, eventDay, oldDays, dayKey, STALE_S, LOGIN_ORIGINS, HELP, ASK_PROMPT, HOW_TO_LINK, ADVICE_TH, LINK_RE };
