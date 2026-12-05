@@ -8,6 +8,7 @@ import { Avatar, Card, timeAgo } from "../ui/kit";
 import { Sheet, SheetHost } from "../ui/Sheet";
 import { useNow } from "../lib/useHouse";
 import { filterMembers, SEARCH_FROM } from "../lib/members";
+import { ErrorNote } from "../ui/ErrorNote";
 
 type Ask = { kind: "transfer" | "remove"; pid: string };
 
@@ -131,7 +132,7 @@ export function Members({ be, house, onClose, onDetach }: { be: Backend; house: 
             <div key={a.id} className="flex items-center gap-2 py-1.5 text-[14px]">{house.people[a.personId] && <Avatar p={house.people[a.personId]} size={22} all={ppl} />}<span className="flex-1">{nameOf(a.personId) || a.name || ""} {a.text}</span><span className="text-[12px] text-ink-dim">{timeAgo(a.ts, now)}</span></div>
           ))}
         </Card>
-        {err && <p role="alert" className="text-[14px] text-danger">{err}</p>}
+        {err && <ErrorNote text={err} />}
         <DetachDevice house={house} uid={me.id} onDetach={onDetach} label="ออกจากบ้านนี้" />
       </div>
     </Sheet>

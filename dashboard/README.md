@@ -79,6 +79,14 @@ Blaze plan needed):
 7. The service account that runs `lineLogin` needs the role "Service Account Token Creator" (custom tokens).
 8. Rich menu: `LINE_CHANNEL_TOKEN=... LIFF_ID=... node line/richmenu.mjs`
 
+To regenerate the rich menu PNGs and their documentation copies, run these commands from `dashboard/`.
+
+```bash
+npm ci --prefix emulator
+npm exec --prefix emulator -- playwright-core install chromium
+./line/render-richmenu.sh
+```
+
 **Test:** `node --test test/*.test.mjs` (pure parts), and `emulator/` (the three functions against the Firebase
 emulators with a local stand-in for LINE and Gemini; needs Java 21).
 

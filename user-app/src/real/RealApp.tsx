@@ -132,7 +132,7 @@ export default function RealApp() {
             },
           });
         }
-        const be = new FirebaseBackend(db, u.uid, { name: u.displayName || u.email?.split("@")[0] || "ฉัน", color: 160 }, callables, () => signOut(auth));
+        const be = new FirebaseBackend(db, u.uid, { name: u.displayName || u.email?.split("@")[0] || "ฉัน", color: 160 }, callables, sdk?.isInClient() ? undefined : () => signOut(auth));
         if (!u.uid.startsWith("line:")) {
           be.lineLinkCode = async () => {
             const code = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => LINK_ALPHABET[b % LINK_ALPHABET.length]).join("");
@@ -207,10 +207,10 @@ export default function RealApp() {
           <button disabled={busy || wait > 0} className={secondary} onClick={() => void run(() => sendVerification(state.user))}>
             {wait > 0 ? `ส่งอีเมลใหม่ได้อีกใน ${wait} วินาที` : "ส่งอีเมลยืนยันอีกครั้ง"}
           </button>
-          <button disabled={busy} className={secondary} onClick={() => void run(async () => {
-            try { await signOut(getAuth()); }
-            catch (error) { message(emailErrorMessage(error, "signout"), true); }
-          })}>ออกจากระบบ</button>
+          {!phone && <button disabled={busy} className={secondary} onClick={() => void run(async () => {
+              try { await signOut(getAuth()); }
+              catch (error) { message(emailErrorMessage(error, "signout"), true); }
+            })}>ออกจากระบบ</button>}
         </section>
       </SignInFrame>
     );
