@@ -4,6 +4,7 @@ import type { Backend, HistoryPoint, House, Range } from "../lib/backend";
 import { withTimeout } from "../lib/loading";
 import { reportFetch } from "../lib/online";
 import { LoadState } from "../ui/states";
+import { ACCENT } from "../ui/theme";
 
 export type Metric = "pm25" | "tempC" | "rh" | "fanPct";
 
@@ -52,7 +53,7 @@ export function HistoryChart({ rows, metric, label, unit, color, threshold, fmtT
             {...(window && { type: "number", domain: window, ticks: Array.from({ length: 5 }, (_, i) => window[0] + i * 21600), allowDataOverflow: true })} />
           <YAxis stroke={axisColor} tick={{ fontSize: desktop ? 12 : 11 }} width={44}
             {...(desktop && { domain: [0, "auto"], tickCount: 4, allowDecimals: false })} />
-          <Tooltip contentStyle={{ background: desktop ? "#172824" : "#1b2836", border: "1px solid #3b4b5c", borderRadius: 10, color: "#eef3f7" }}
+          <Tooltip contentStyle={{ background: desktop ? "#151a21" : "#1b2836", border: "1px solid #3b4b5c", borderRadius: 10, color: "#eef3f7" }}
             labelFormatter={(t) => fmtT(Number(t))} formatter={(v) => [`${typeof v === "number" ? Math.round(v * 10) / 10 : v} ${unit}`, label]} />
           {threshold != null && <ReferenceLine y={threshold} stroke={desktop ? "#ffcd98" : "#f0a04b"} strokeDasharray="5 4"
             ifOverflow={desktop ? "extendDomain" : "discard"}
@@ -98,7 +99,7 @@ export function DesktopHistory({ be, house, now }: { be: Backend; house: House; 
       <LoadState loading={!rows && !failed} failed={failed} hasData={!!rows} label="กำลังโหลดประวัติ"
         errorText="โหลดประวัติฝุ่นไม่ได้" onRetry={retry} className="cc-chart-state">
         {hasPoints
-          ? <HistoryChart rows={points} metric="pm25" label="PM2.5" unit="µg/m³" color="#afe5b1"
+          ? <HistoryChart rows={points} metric="pm25" label="PM2.5" unit="µg/m³" color={ACCENT}
               threshold={house.device.pmAlert} fmtT={formatChartTime} window={[end - day, end]} />
           : <p className="cc-chart-state">ยังไม่มีค่าฝุ่นในช่วงนี้</p>}
       </LoadState>
