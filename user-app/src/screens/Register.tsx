@@ -6,6 +6,7 @@ import { normalizeClaimCode } from "../lib/logic.js";
 import { SignOutButton } from "../ui/SignOutButton";
 import { Avatar } from "../ui/kit";
 import { codeFromQr, codeOf, getScanner } from "../lib/scan";
+import { ErrorNote } from "../ui/ErrorNote";
 
 type Step = "login" | "code" | "name" | "join";
 const field = "min-h-12 w-full rounded-xl border border-glass-line bg-black/25 px-4 text-[18px] tracking-wider";
@@ -72,7 +73,7 @@ export function Register({ be, onDone, initial = "login", notice, onCancel }: { 
                   <ScanLine size={44} className="text-white/70" aria-hidden />
                 </div>
                 <p className="mt-3 text-center text-[14px] text-ink-dim">เล็งกล้องไปที่ QR ใต้เครื่องหรือบนกล่อง</p>
-                {err && <p role="alert" className="mt-2 text-center text-[14px] text-danger">{err}</p>}
+                {err && <ErrorNote text={err} className="mt-2 text-center" />}
                 <div className="register-spacer flex-1" />
                 <button className={primary} onClick={() => { setCode(be.demoCode!); setStep("name"); }}>จำลอง: สแกนสำเร็จ</button>
               </div>
@@ -81,7 +82,7 @@ export function Register({ be, onDone, initial = "login", notice, onCancel }: { 
                 {getScanner() && <button type="button" onClick={scan} className="mb-4 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-full border border-glass-line text-[16px] font-semibold"><ScanLine size={18} aria-hidden /> สแกน QR บนตัวเครื่อง</button>}
                 <label htmlFor={uid + "code"} className="text-[14px] text-ink-dim">รหัส 8 ตัว เช่น AB12-CD34</label>
                 <input id={uid + "code"} className={field + " mt-1 text-center uppercase"} value={code} maxLength={9} autoCapitalize="characters" autoComplete="off" onChange={(e) => { setErr(null); setCode(e.target.value); }} />
-                {err && <p role="alert" className="mt-2 text-[14px] text-danger">{err}</p>}
+                {err && <ErrorNote text={err} className="mt-2" />}
                 <div className="register-spacer flex-1" />
                 <button className={primary} disabled={!normalizeClaimCode(code)} onClick={() => setStep("name")}>ต่อไป</button>
               </div>
@@ -96,7 +97,7 @@ export function Register({ be, onDone, initial = "login", notice, onCancel }: { 
             <label htmlFor={uid + "room"} className="mt-5 text-[14px] text-ink-dim">ชื่อห้อง</label>
             <input id={uid + "room"} className={field + " mt-1"} value={room} maxLength={30} onChange={(e) => setRoom(e.target.value)} />
             <div className="mt-3 flex flex-wrap gap-2">{["ห้องนั่งเล่น", "ห้องนอน", "ห้องทำงาน"].map((r) => <button key={r} onClick={() => setRoom(r)} className="min-h-11 rounded-full border border-glass-line px-4 text-[15px]">{r}</button>)}</div>
-            {err && <p role="alert" className="mt-3 text-[14px] text-danger">{err}</p>}
+            {err && <ErrorNote text={err} className="mt-3" />}
             <div className="register-spacer flex-1" />
             <button className={primary} disabled={!room.trim() || busy} onClick={claim}>{busy ? "กำลังผูกเครื่อง…" : <span className="inline-flex items-center gap-2"><Check size={18} aria-hidden /> เสร็จสิ้น</span>}</button>
           </div>
@@ -108,7 +109,7 @@ export function Register({ be, onDone, initial = "login", notice, onCancel }: { 
             <p className="mt-2 text-[15px] text-ink-dim">ขอรหัสเชิญ 6 ตัวจากเจ้าของเครื่อง (ในแอปที่หน้า สมาชิกในบ้าน)</p>
             <label htmlFor={uid + "inv"} className="mt-5 text-[14px] text-ink-dim">รหัสเชิญ</label>
             <input id={uid + "inv"} className={field + " mt-1 text-center uppercase"} value={invite} maxLength={10} autoCapitalize="characters" autoComplete="off" onChange={(e) => { setErr(null); setInvite(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6)); }} />
-            {err && <p role="alert" className="mt-2 text-[14px] text-danger">{err}</p>}
+            {err && <ErrorNote text={err} className="mt-2" />}
             <div className="register-spacer flex-1" />
             <button className={primary} disabled={invite.length < 6 || busy} onClick={join}>{busy ? "กำลังเข้าร่วม…" : "เข้าร่วม"}</button>
           </div>
