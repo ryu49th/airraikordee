@@ -481,6 +481,10 @@ async function unlink(root, state, input, uid, now, auditId) {
     if (state.users[member]?.selected_device === deviceId) updates[`users/${member}/selected_device`] = null;
     if (device?.members?.[member] !== undefined) updates[`devices/${deviceId}/members/${member}`] = null;
   }
+  if (!members.size) {
+    updates[`devices/${deviceId}/meta/name`] = null;
+    updates[`devices/${deviceId}/meta/room`] = null;
+  }
   if (owner && !device?.members?.[owner]) updates[`devices/${deviceId}/members/${owner}`] = true;
   updates[`admin_audit/${auditId}`] = auditEntry(uid, action, deviceId,
     { memberUids: [...members, ...removed], ownerUid: beforeOwner ?? "" },
