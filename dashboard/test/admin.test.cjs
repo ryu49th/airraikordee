@@ -23,15 +23,29 @@ function fixture(seed = {}, options = {}) {
     ["gateway", { uid: "gateway", email: `device-${DEVICE}@devices.airraikordee.example`, disabled: false }],
   ]);
   const authError = (code) => Object.assign(new Error(), { code: "auth/" + code });
+  const reads = [];
+  const transactions = [];
+  function prune(node) {
+    if (node === null || typeof node !== "object") return node;
+    for (const [key, value] of Object.entries(node)) {
+      const kept = prune(value);
+      if (kept === null || kept === undefined) delete node[key];
+      else node[key] = kept;
+    }
+    return Object.keys(node).length ? node : null;
+  }
   function write(path, value) {
     if (path.length === 0) {
       state = value;
-      return;
+    } else {
+      const parent = path.slice(0, -1).reduce((node, segment) => node[segment] ??= {}, state);
+      if (value === null) delete parent[path.at(-1)];
+      else parent[path.at(-1)] = value;
     }
-    const parent = path.slice(0, -1).reduce((node, segment) => node[segment] ??= {}, state);
-    if (value === null) delete parent[path.at(-1)];
-    else parent[path.at(-1)] = value;
+    state = prune(state) ?? {};
   }
+  const finalizing = (changes) => Object.entries(changes)
+    .some(([key, value]) => key.startsWith("admin_provision/") && value?.code);
   function ref(path, query = {}) {
     const inspect = () => {
       const value = path.reduce((node, segment) => node?.[segment], state);
@@ -42,22 +56,29 @@ function fixture(seed = {}, options = {}) {
     return {
       child: (relative) => ref([...path, ...relative.split("/")]),
       push: () => ({ key: "push" + ++pushId }),
-      get: async () => ({ val: inspect }),
+      get: async () => {
+        reads.push(path.join("/"));
+        return { val: inspect };
+      },
+      async update(changes) {
+        const failing = finalizing(changes) && !failed;
+        if (failing && options.failFinalize) {
+          failed = true;
+          throw new Error();
+        }
+        for (const [key, value] of Object.entries(changes)) write([...path, ...key.split("/")], structuredClone(value));
+        if (failing && options.loseResponse) {
+          failed = true;
+          throw new Error();
+        }
+      },
       set: async (value) => write(path, structuredClone(value)),
       async transaction(change) {
+        transactions.push(path.join("/"));
         change(null);
         const value = change(inspect());
         if (value === undefined) return { committed: false };
-        const finalizing = !path.length && Object.values(value.admin_provision || {}).some((receipt) => receipt.code);
-        if (finalizing && options.failFinalize && !failed) {
-          failed = true;
-          throw new Error();
-        }
-        write(path, value);
-        if (finalizing && options.loseResponse && !failed) {
-          failed = true;
-          throw new Error();
-        }
+        write(path, structuredClone(value));
         return { committed: true };
       },
       orderByChild: (key) => ref(path, { ...query, key }),
@@ -94,6 +115,8 @@ function fixture(seed = {}, options = {}) {
   return {
     auth,
     root,
+    reads,
+    transactions,
     read: () => structuredClone(state),
     operation: (data, uid = "key", now = NOW) => mutate(root, client, { auth: { uid }, data }, now),
     list: (uid = "key") => snapshot(root, client, { auth: { uid } }, NOW),
@@ -131,9 +154,11 @@ test("inventory joins paginated Auth, reverse and forward links, codes, and late
   });
   const view = await db.list();
   assert.deepEqual(view.devices, [{ id: DEVICE, protected: true, lastSeen: NOW, disabled: false, ownerUid: null, memberUids: ["b", "a"], cap: 8 }]);
+  assert.equal(view.at, NOW);
   assert.equal(view.accounts.length, 3);
   assert.deepEqual(view.accounts.find((item) => item.uid === "a"),
-    { uid: "a", email: "a@example.com", name: "อรุณ", lineId: "Ua", disabled: false, links: [{ deviceId: DEVICE, code: "ABCD-EFGH", claimedAt: NOW - DAY }] });
+    { uid: "a", email: "a@example.com", name: "อรุณ", lineId: "Ua", disabled: false, providers: [], lastSignInAt: null,
+      limits: { ai: { used: 0, max: 15 }, claim: { used: 0, max: 10 }, leave: { used: 0, max: 10 } }, links: [{ deviceId: DEVICE, code: "ABCD-EFGH", claimedAt: NOW - DAY }] });
   const member = view.accounts.find((item) => item.uid === "b");
   assert.equal(member.name, "บัว");
   assert.equal(member.links[0].claimedAt, NOW);
@@ -151,8 +176,10 @@ test("provision returns the credential once and records the correct shape and au
   const state = db.read();
   assert.deepEqual(state.claims[first.code], { deviceId: first.deviceId, used: false });
   assert.ok(!JSON.stringify(state).includes(first.password));
+  const { claimId } = state.admin_claims[first.code];
+  assert.match(claimId, /^[0-9a-f-]{36}$/);
   assert.deepEqual(Object.values(state.admin_audit), [{ uid: "key", action: "provision", target: first.deviceId,
-    before: { exists: false }, after: { exists: true, cap: 8 }, ts: NOW }]);
+    before: { exists: false }, after: { exists: true, cap: 8, claimId }, ts: NOW }]);
   assert.deepEqual(await db.operation(input), { deviceId: first.deviceId, code: first.code });
   assert.equal(Object.keys(db.read().admin_audit).length, 1);
 });
@@ -220,7 +247,9 @@ test("claim creation validates input and keeps expiry and notes outside the clai
   await assert.rejects(db.operation({ action: "createClaim", deviceId: "absent", note: "", days: 7 }), { code: "not-found" });
   const { code } = await db.operation({ action: "createClaim", deviceId: DEVICE, note: "  ทดสอบ  ", days: 7 });
   assert.deepEqual(db.read().claims[code], { deviceId: DEVICE, used: false });
-  assert.deepEqual((await db.list()).claims[0], { deviceId: DEVICE, code, used: false, note: "ทดสอบ", createdAt: NOW, expiresAt: NOW + 7 * DAY });
+  const { claimId } = db.read().admin_claims[code];
+  assert.deepEqual((await db.list()).claims[0], { deviceId: DEVICE, code, claimId, used: false, note: "ทดสอบ", createdAt: NOW, expiresAt: NOW + 7 * DAY });
+  assert.equal(Object.values(db.read().admin_audit)[0].after.claimId, claimId);
   assert.ok(!JSON.stringify(db.read().admin_audit).includes(code));
 });
 
@@ -231,6 +260,10 @@ test("revocation removes an unused code and refuses a used code atomically", asy
   assert.equal(db.read().claims["BCDE-FGHJ"], undefined);
   assert.equal(db.read().admin_claims["BCDE-FGHJ"].reason, "revoked");
   assert.equal(db.read().claims["ABCD-EFGH"].used, true);
+  const [entry] = Object.values(db.read().admin_audit);
+  const { claimId } = db.read().admin_claims["BCDE-FGHJ"];
+  assert.deepEqual([entry.before.claimId, entry.after.claimId], [claimId, claimId]);
+  assert.ok(!JSON.stringify(entry).includes("BCDE-FGHJ"));
   assert.equal(Object.keys(db.read().admin_audit).length, 1);
 });
 
@@ -258,16 +291,18 @@ function linked() {
 
 test("transfer verifies the successor and atomically removes both links and audits", async () => {
   const db = linked();
-  const input = { action: "unlink", deviceId: DEVICE, uid: "a" };
+  const input = { action: "unlink", deviceId: DEVICE, uid: "a", confirmation: DEVICE, acknowledged: true };
   await assert.rejects(db.operation(input), { code: "failed-precondition" });
   await assert.rejects(db.operation({ ...input, nextUid: "key" }), { code: "failed-precondition" });
+  await assert.rejects(db.operation({ ...input, nextUid: "b", confirmation: "" }), { code: "failed-precondition" });
+  await assert.rejects(db.operation({ ...input, nextUid: "b", acknowledged: false }), { code: "failed-precondition" });
   assert.equal(db.read().devices[DEVICE].owner_uid, "a");
   assert.equal(db.read().admin_audit, undefined);
   await db.operation({ ...input, nextUid: "b" });
   const state = db.read();
   assert.deepEqual(state.devices[DEVICE].members, { b: true });
   assert.equal(state.devices[DEVICE].owner_uid, "b");
-  assert.deepEqual(state.users.a, { devices: {} });
+  assert.equal(state.users.a, undefined);
   const [audit] = Object.values(state.admin_audit);
   assert.equal(audit.before.ownerUid, "a");
   assert.deepEqual(audit.after, { memberUids: ["b"], ownerUid: "b" });
@@ -275,8 +310,8 @@ test("transfer verifies the successor and atomically removes both links and audi
 
 test("the last link needs the exact release phrase and preserves telemetry", async () => {
   const db = linked();
-  await db.operation({ action: "unlink", deviceId: DEVICE, uid: "b" });
-  const input = { action: "unlink", deviceId: DEVICE, uid: "a" };
+  await db.operation({ action: "unlink", deviceId: DEVICE, uid: "b", confirmation: DEVICE, acknowledged: true });
+  const input = { action: "unlink", deviceId: DEVICE, uid: "a", acknowledged: true };
   await assert.rejects(db.operation({ ...input, confirmation: "Release Device" }), { code: "failed-precondition" });
   assert.equal(db.read().devices[DEVICE].owner_uid, "a");
   await db.operation({ ...input, confirmation: "release device" });
@@ -285,11 +320,12 @@ test("the last link needs the exact release phrase and preserves telemetry", asy
 
 test("unlink all requires the device-specific phrase and clears both directions", async () => {
   const db = linked();
-  const input = { action: "unlinkAll", deviceId: DEVICE };
+  const input = { action: "unlinkAll", deviceId: DEVICE, acknowledged: true };
   await assert.rejects(db.operation({ ...input, confirmation: "release device" }), { code: "failed-precondition" });
+  await assert.rejects(db.operation({ ...input, acknowledged: false, confirmation: `release ${DEVICE}` }), { code: "failed-precondition" });
   await db.operation({ ...input, confirmation: `release ${DEVICE}` });
   assert.deepEqual(db.read().devices[DEVICE], { telemetry: { ts: NOW } });
-  assert.deepEqual(db.read().users, { a: { devices: {} }, b: { devices: {} } });
+  assert.equal(db.read().users, undefined);
   assert.equal(Object.values(db.read().admin_audit)[0].action, "unlinkAll");
 });
 
@@ -304,7 +340,9 @@ test("cap cannot be lower than occupancy and invalid device keys are rejected", 
 
 test("account status changes are audited and refuse self or a gateway account", async () => {
   const db = fixture();
-  const input = { action: "account", disabled: true };
+  const input = { action: "account", disabled: true, confirmation: "a@example.com" };
+  await assert.rejects(db.operation({ ...input, uid: "a", confirmation: "" }), { code: "failed-precondition" });
+  await assert.rejects(db.operation({ ...input, uid: "b" }), { code: "failed-precondition" });
   await assert.rejects(db.operation({ ...input, uid: "key" }), { code: "invalid-argument" });
   await assert.rejects(db.operation({ ...input, uid: "gateway" }), { code: "not-found" });
   await db.operation({ ...input, uid: "a" });
@@ -315,25 +353,118 @@ test("account status changes are audited and refuse self or a gateway account", 
     [[false, true], [true, false]]);
 });
 
-test("protected built-in and configured devices require their exact ID and warning acknowledgement", async () => {
-  const second = "airraikordee-02";
-  const db = fixture({ admin_config: { protected: { [second]: true } } });
-  db.auth.set("gw2", { uid: "gw2", email: `device-${second}@devices.airraikordee.example`, disabled: false });
-  for (const deviceId of [DEVICE, second]) {
-    const input = { action: "deviceAuth", deviceId, disabled: true };
-    await assert.rejects(db.operation({ ...input, confirmation: deviceId }), { code: "failed-precondition" });
-    await assert.rejects(db.operation({ ...input, confirmation: "invalid", acknowledged: true }), { code: "failed-precondition" });
-    await db.operation({ ...input, confirmation: deviceId, acknowledged: true });
+const gateway = (db, id) => db.auth.set("gw-" + id, { uid: "gw-" + id, email: `device-${id}@devices.airraikordee.example`, disabled: false });
+
+test("every device is protected from disable and reset unless listed as a test device", async () => {
+  const real = "airraikordee-02";
+  const spare = "airraikordee-90";
+  const db = fixture({ admin_config: { test_devices: { [spare]: true, [DEVICE]: true } },
+    devices: { [real]: { health: { pending_rows: 0 } } } });
+  for (const id of [real, spare]) gateway(db, id);
+  gateway(db, "airraikordee-03");
+  for (const deviceId of [DEVICE, real, "airraikordee-03"]) {
+    const confirmed = { deviceId, confirmation: deviceId, acknowledged: true };
+    await assert.rejects(db.operation({ action: "deviceAuth", disabled: true, ...confirmed }), { code: "failed-precondition" });
+    await assert.rejects(db.operation({ action: "deviceReset", ...confirmed }), { code: "failed-precondition" });
   }
-  assert.deepEqual((await db.list()).devices.map(({ protected: guarded, disabled }) => [guarded, disabled]), [[true, true], [true, true]]);
+  assert.equal(db.read().admin_audit, undefined);
+  const input = { action: "deviceAuth", deviceId: spare, disabled: true };
+  await assert.rejects(db.operation({ ...input, confirmation: spare }), { code: "failed-precondition" });
+  await assert.rejects(db.operation({ ...input, confirmation: "invalid", acknowledged: true }), { code: "failed-precondition" });
+  await db.operation({ ...input, confirmation: spare, acknowledged: true });
+  assert.equal(db.auth.get("gw-" + spare).disabled, true);
+  await db.operation({ action: "deviceAuth", deviceId: real, disabled: false });
+});
+
+test("a device issued here stays resettable only until it reports or gains a user", async () => {
+  const db = fixture();
+  const { deviceId, code } = await db.operation({ action: "provision", requestId: randomUUID() });
+  const guarded = async () => (await db.list()).devices.find((item) => item.id === deviceId).protected;
+  const reset = { action: "deviceReset", deviceId, confirmation: deviceId, acknowledged: true };
+  assert.equal(await guarded(), false);
+  await db.operation(reset);
+  await claimDevice(db.root, { auth: { uid: "a" }, data: { code } }, NOW);
+  assert.equal(await guarded(), true);
+  await assert.rejects(db.operation(reset), { code: "failed-precondition" });
 });
 
 test("credential reset enforces the warning and never writes the replacement to database or audit", async () => {
-  const db = fixture();
-  const input = { action: "deviceReset", deviceId: DEVICE, confirmation: DEVICE };
+  const spare = "airraikordee-90";
+  const db = fixture({ admin_config: { test_devices: { [spare]: true } } });
+  gateway(db, spare);
+  const input = { action: "deviceReset", deviceId: spare, confirmation: spare };
   await assert.rejects(db.operation(input), { code: "failed-precondition" });
   const result = await db.operation({ ...input, acknowledged: true });
-  assert.equal(db.auth.get("gateway").password, result.password);
+  assert.equal(db.auth.get("gw-" + spare).password, result.password);
   assert.ok(!JSON.stringify(db.read()).includes(result.password));
   assert.equal(Object.values(db.read().admin_audit)[0].after.credentialChanged, true);
+});
+
+test("a failed unlink write leaves ownership and links unchanged", async () => {
+  const db = linked();
+  const update = db.root.update;
+  db.root.update = async () => { throw new Error(); };
+  const before = db.read();
+  await assert.rejects(db.operation({ action: "unlink", deviceId: DEVICE, uid: "a", nextUid: "b",
+    confirmation: DEVICE, acknowledged: true }), { code: "unavailable" });
+  db.root.update = update;
+  assert.deepEqual(db.read().devices, before.devices);
+  assert.deepEqual(db.read().users, before.users);
+});
+
+test("admin work never reads a whole device or its history and never locks the database root", async () => {
+  const db = linked();
+  await db.list();
+  const { code } = await db.operation({ action: "createClaim", deviceId: DEVICE, note: "", days: 1 });
+  await db.operation({ action: "revokeClaim", deviceId: DEVICE, code });
+  await db.operation({ action: "cap", deviceId: DEVICE, cap: 4 });
+  await db.operation({ action: "provision", requestId: randomUUID() });
+  await db.operation({ action: "unlinkAll", deviceId: DEVICE, confirmation: `release ${DEVICE}`, acknowledged: true });
+  await expireClaims(db.root, NOW + 2 * DAY);
+  assert.deepEqual(db.transactions.filter((path) => ["", "devices", `devices/${DEVICE}`, "users", "claims"].includes(path)), []);
+  assert.deepEqual(db.reads.filter((path) => path === "" || path === "devices" || /^devices\/[^/]+(\/(history|telemetry))?$/.test(path)), []);
+});
+
+const TODAY = "2026-12-05";
+
+test("account limits are shown and reset with the previous value audited", async () => {
+  const db = fixture({ users: { a: { line: { userId: "Ua" } } }, aiUse: { Ua: { [TODAY]: 15 }, Ub: { [TODAY]: 2 } },
+    device_account_limits: { a: { claim: { started: NOW - 1000, count: 10 }, leave: { started: NOW - 90_000, count: 3 } } } });
+  const limits = async () => (await db.list()).accounts.find((item) => item.uid === "a").limits;
+  assert.deepEqual(await limits(), { ai: { used: 15, max: 15 }, claim: { used: 10, max: 10 }, leave: { used: 0, max: 10 } });
+  const input = { action: "resetUserLimit", uid: "a" };
+  await assert.rejects(db.operation({ ...input, limit: "ai" }, "b"), { code: "permission-denied" });
+  await assert.rejects(db.operation({ ...input, limit: "signup" }), { code: "invalid-argument" });
+  await assert.rejects(db.operation({ ...input, uid: "b", limit: "ai" }), { code: "failed-precondition" });
+  await db.operation({ ...input, limit: "ai" });
+  await db.operation({ ...input, limit: "claim" });
+  assert.deepEqual(await limits(), { ai: { used: 0, max: 15 }, claim: { used: 0, max: 10 }, leave: { used: 0, max: 10 } });
+  assert.deepEqual(db.read().aiUse, { Ub: { [TODAY]: 2 } });
+  assert.deepEqual(Object.values(db.read().admin_audit).map((row) => row.before),
+    [{ limit: "ai", value: { [TODAY]: 15 } }, { limit: "claim", value: { started: NOW - 1000, count: 10 } }]);
+});
+
+test("project counters and settings need an admin and the typed phrase, and audit the previous value", async () => {
+  const db = fixture({ ops: { linePush: { count: { "2026-12": 120, "2026-11": 9 } }, ai: { count: { [TODAY]: 40 }, dailyCap: 100 } } });
+  assert.deepEqual((await db.list()).budgets, {
+    ai: { period: TODAY, count: 40, enabled: true, cap: 100, configured: true },
+    line: { period: "2026-12", count: 120, enabled: true, cap: 250, configured: true },
+  });
+  for (const budget of ["ai", "line"]) {
+    const reset = { action: "resetBudget", budget, confirmation: `reset ${budget}` };
+    const change = { action: "setBudget", budget, enabled: false, cap: 50, confirmation: `set ${budget}` };
+    for (const input of [reset, change]) {
+      await assert.rejects(db.operation(input, "b"), { code: "permission-denied" });
+      await assert.rejects(db.operation({ ...input, confirmation: "yes" }), { code: "failed-precondition" });
+    }
+    await assert.rejects(db.operation({ ...change, cap: -1 }), { code: "invalid-argument" });
+    await db.operation(reset);
+    await db.operation(change);
+  }
+  assert.deepEqual(db.read().ops, { linePush: { count: { "2026-11": 9 }, enabled: false, monthlyCap: 50 },
+    ai: { dailyCap: 50, enabled: false } });
+  assert.deepEqual(Object.values(db.read().admin_audit).map((row) => row.before), [
+    { period: TODAY, value: 40 }, { enabled: "unset", cap: 100 },
+    { period: "2026-12", value: 120 }, { enabled: "unset", cap: "unset" },
+  ]);
 });

@@ -1,19 +1,27 @@
 const { createHash, randomBytes, randomInt, randomUUID } = require("node:crypto");
 const { HttpsError } = require("firebase-functions/v2/https");
-const { changeAccount, membersOf, memberCap, removeDeviceLinks, validKey } = require("./device-accounts");
+const { changeAccount, membersOf, memberCap, validKey, RATE_WINDOW_MS, RATE_MAX } = require("./device-accounts");
 
 const DAY = 86_400_000;
 const LEASE = 180_000;
 const CODE_PATTERN = /^[A-Z0-9]{4}-?[A-Z0-9]{4}$/;
 const REQUEST_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const DEVICE_EMAIL = /^device-(.+)@devices\.airraikordee\.example$/i;
+const BUILT_IN_DEVICE = "airraikordee-01";
+const AI_PER_USER = 15;
+const AI_BUDGET_PATH = "ops/ai";
+const BUDGETS = {
+  ai: { root: AI_BUDGET_PATH, capKey: "dailyCap", defaultCap: 200, period: (now) => bangkok(now).slice(0, 10) },
+  line: { root: "ops/linePush", capKey: "monthlyCap", defaultCap: 250, period: (now) => bangkok(now).slice(0, 7) },
+};
+const USER_LIMITS = ["ai", "claim", "leave"];
+const DEVICE_FIELDS = ["created_ts", "owner_uid", "members", "health", "config",
+  "telemetry/node1/latest/ts", "telemetry/node2/latest/ts"];
 const ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
 
+const bangkok = (now) => new Date(now + 7 * 3_600_000).toISOString();
 const entries = (value) => Object.entries(value || {});
 const deviceEmail = (id) => `device-${id}@devices.airraikordee.example`;
-const protectedDevice = (state, id) => id === "airraikordee-01" ||
-  Object.hasOwn(state.admin_config?.protected || {}, id) ||
-  (Array.isArray(state.admin_config?.protected) && state.admin_config.protected.includes(id));
 const error = (code, message) => new HttpsError(code, message);
 const invalid = () => error("invalid-argument", "ตรวจสอบข้อมูลแล้วลองใหม่");
 const missing = () => error("not-found", "ไม่พบรายการนี้");
@@ -58,14 +66,49 @@ function lastSeen(device) {
 }
 
 function deviceIds(state) {
-  const ids = new Set(Object.keys(state.devices || {}));
+  const ids = new Set(Object.keys(state.admin_devices || {}));
   for (const [, user] of entries(state.users)) {
     for (const [id] of entries(user.devices)) ids.add(id);
   }
-  for (const [, claim] of entries(state.claims)) {
-    if (validKey(claim.deviceId)) ids.add(claim.deviceId);
-  }
-  return ids;
+  for (const [, claim] of entries(state.claims)) ids.add(claim.deviceId);
+  return new Set([...ids].filter(validKey));
+}
+
+const read = async (root, path) => (await root.child(path).get()).val();
+
+async function readAll(root, paths) {
+  const values = await Promise.all(paths.map((path) => read(root, path)));
+  return Object.fromEntries(paths.map((path, index) => [path, values[index]]));
+}
+
+// A device node holds its whole sensor history, so only the named fields are ever read.
+async function readDevice(root, id) {
+  const values = await Promise.all(DEVICE_FIELDS.map((field) => read(root, `devices/${id}/${field}`)));
+  const device = {};
+  DEVICE_FIELDS.forEach((field, index) => {
+    if (values[index] === null || values[index] === undefined) return;
+    const keys = field.split("/");
+    const parent = keys.slice(0, -1).reduce((node, key) => node[key] ??= {}, device);
+    parent[keys.at(-1)] = values[index];
+  });
+  return Object.keys(device).length ? device : null;
+}
+
+async function deviceState(root, id) {
+  const [device, users, claims, adminDevice, test] = await Promise.all([readDevice(root, id), read(root, "users"),
+    read(root, "claims"), read(root, `admin_devices/${id}`), read(root, `admin_config/test_devices/${id}`)]);
+  return { devices: device ? { [id]: device } : {}, users: users ?? {}, claims: claims ?? {},
+    admin_devices: adminDevice ? { [id]: adminDevice } : {}, admin_config: { test_devices: { [id]: test } } };
+}
+
+// Protected unless listed as a test device, or issued here and never used since.
+function protectedDevice(state, id) {
+  if (id === BUILT_IN_DEVICE) return true;
+  if (state.admin_config?.test_devices?.[id] === true) return false;
+  const device = state.devices?.[id];
+  const unused = state.admin_devices?.[id]?.createdAt && !device?.health && !lastSeen(device) &&
+    membersOf(state, id).size === 0;
+  return !unused;
 }
 
 async function listAuth(auth) {
@@ -79,45 +122,72 @@ async function listAuth(auth) {
   return records;
 }
 
+const counted = (value) => Number.isInteger(value) && value >= 0 ? value : 0;
+
+async function readBudget(root, name, now) {
+  const budget = BUDGETS[name];
+  const period = budget.period(now);
+  const [enabled, cap, count] = await Promise.all(["enabled", budget.capKey, `count/${period}`]
+    .map((field) => read(root, `${budget.root}/${field}`)));
+  return { period, count: counted(count), enabled: enabled !== false,
+    cap: Number.isInteger(cap) && cap >= 0 ? cap : budget.defaultCap,
+    configured: [enabled, cap, count].some((value) => value !== null && value !== undefined) };
+}
+
+function userLimits(uid, lineId, aiUse, limits, now) {
+  const recent = (entry) => entry && now - entry.started < RATE_WINDOW_MS ? counted(entry.count) : 0;
+  return { ai: lineId ? { used: counted(aiUse?.[lineId]?.[bangkok(now).slice(0, 10)]), max: AI_PER_USER } : null,
+    claim: { used: recent(limits?.[uid]?.claim), max: RATE_MAX },
+    leave: { used: recent(limits?.[uid]?.leave), max: RATE_MAX } };
+}
+
 async function snapshot(root, auth, request, now = Date.now()) {
   await authorize(root, auth, request, "read", now);
-  const paths = ["devices", "users", "claims", "admin_claims", "admin_devices", "admin_config"];
-  const [records, ...values] = await Promise.all([
+  const [records, state, ai, line] = await Promise.all([
     listAuth(auth),
-    ...paths.map(async (path) => (await root.child(path).get()).val()),
+    readAll(root, ["users", "claims", "admin_claims", "admin_devices", "admin_config/test_devices",
+      "aiUse", "device_account_limits"]),
+    readBudget(root, "ai", now),
+    readBudget(root, "line", now),
   ]);
-  const state = Object.fromEntries(paths.map((path, index) => [path, values[index]]));
+  state.admin_config = { test_devices: state["admin_config/test_devices"] };
   const ids = deviceIds(state);
   const accountsByUid = new Map();
   const disabled = new Map();
   for (const record of records) {
     const match = record.email?.match(DEVICE_EMAIL);
     if (match) {
-      if (!record.uid.startsWith("ard-") || ids.has(match[1])) ids.add(match[1]);
+      if (validKey(match[1]) && (!record.uid.startsWith("ard-") || ids.has(match[1]))) ids.add(match[1]);
       disabled.set(match[1], record.disabled);
     } else {
       accountsByUid.set(record.uid, record);
     }
   }
+  const sorted = [...ids].sort();
+  const found = await Promise.all(sorted.map((id) => readDevice(root, id)));
+  state.devices = Object.fromEntries(sorted.map((id, index) => [id, found[index] ?? {}]));
   const related = new Map();
-  const devices = [...ids].sort().map((id) => {
-    const device = state.devices?.[id];
+  const devices = sorted.map((id) => {
+    const device = state.devices[id];
     const memberUids = [...membersOf(state, id)];
     for (const uid of memberUids) {
       if (!related.has(uid)) related.set(uid, []);
       related.get(uid).push(id);
     }
     return { id, lastSeen: lastSeen(device), protected: protectedDevice(state, id),
-      ownerUid: device?.owner_uid ?? null, memberUids, cap: memberCap(state, id), disabled: disabled.get(id) ?? false };
+      ownerUid: device.owner_uid ?? null, memberUids, cap: memberCap(state, id), disabled: disabled.get(id) ?? false };
   });
   const accounts = [...new Set([...accountsByUid.keys(), ...Object.keys(state.users || {}), ...related.keys()])].map((uid) => {
     const record = accountsByUid.get(uid);
     const profile = state.users?.[uid];
     const ids = related.get(uid) || [];
-    const membership = ids.map((id) => state.devices?.[id]?.members?.[uid]);
+    const membership = ids.map((id) => state.devices[id].members?.[uid]);
     const display = membership.find((value) => typeof value?.name === "string");
     return { uid, name: record?.displayName ?? profile?.name ?? profile?.displayName ?? display?.name ?? null,
-      email: record?.email ?? profile?.email ?? null, lineId: profile?.line?.userId ?? null, disabled: record?.disabled ?? false,
+      email: (record ? record.email : profile?.email) ?? null, lineId: profile?.line?.userId ?? null,
+      disabled: record?.disabled ?? false, providers: (record?.providerData ?? []).map((item) => item.providerId),
+      lastSignInAt: Date.parse(record?.metadata?.lastSignInTime) || null,
+      limits: userLimits(uid, profile?.line?.userId, state.aiUse, state.device_account_limits, now),
       links: ids.map((deviceId, index) => {
         const link = profile?.devices?.[deviceId];
         const member = membership[index];
@@ -128,74 +198,106 @@ async function snapshot(root, auth, request, now = Date.now()) {
   const claims = entries(state.claims).filter(([, value]) => validKey(value.deviceId) && typeof value.used === "boolean")
     .map(([code, claim]) => {
       const metadata = state.admin_claims?.[code];
-      return { code, deviceId: claim.deviceId, used: claim.used, note: metadata?.note ?? null,
-        createdAt: metadata?.createdAt ?? null, expiresAt: metadata?.expiresAt ?? null };
+      return { code, claimId: metadata?.claimId ?? null, deviceId: claim.deviceId, used: claim.used,
+        note: metadata?.note ?? null, createdAt: metadata?.createdAt ?? null, expiresAt: metadata?.expiresAt ?? null };
     }).sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0) || a.code.localeCompare(b.code));
-  return { devices, accounts, claims };
+  return { at: now, devices, accounts, claims, budgets: { ai, line } };
 }
 
-function audit(state, key, uid, action, target, before, after, now) {
-  state.admin_audit ??= {};
-  state.admin_audit[key] = { uid, action, target, before, after, ts: now };
-}
+const auditEntry = (uid, action, target, before, after, now) => ({ uid, action, target, before, after, ts: now });
 
 function newCode() {
   const raw = Array.from({ length: 8 }, () => ALPHABET[randomInt(ALPHABET.length)]).join("");
   return raw.slice(0, 4) + "-" + raw.slice(4);
 }
 
-function addClaim(state, deviceId, note, expiresAt, now) {
-  state.claims ??= {};
-  state.admin_claims ??= {};
+// Only these functions can create claims, so holding the metadata entry reserves the code.
+async function reserveCode(root, deviceId, note, expiresAt, now) {
   for (let attempt = 0; attempt < 25; attempt++) {
     const code = newCode();
     const plain = code.replace("-", "");
-    if (state.claims[code] || state.claims[plain] || state.admin_claims[code] || state.admin_claims[plain]) continue;
-    state.claims[code] = { deviceId, used: false };
-    state.admin_claims[code] = { deviceId, createdAt: now, ...(note ? { note } : {}), ...(expiresAt ? { expiresAt } : {}) };
-    return code;
+    const taken = await Promise.all([`claims/${code}`, `claims/${plain}`, `admin_claims/${plain}`]
+      .map((path) => read(root, path)));
+    if (taken.some(Boolean)) continue;
+    const claimId = randomUUID();
+    const metadata = { claimId, deviceId, createdAt: now, ...(note ? { note } : {}), ...(expiresAt ? { expiresAt } : {}) };
+    const reserved = await root.child(`admin_claims/${code}`).transaction(
+      (current) => current === null ? metadata : undefined, undefined, false);
+    if (reserved.committed) return { code, claimId };
   }
   throw unavailable();
 }
 
-function releaseClaim(state, code, claim, now, reason) {
-  state.admin_claims ??= {};
-  state.admin_claims[code] = { ...state.admin_claims[code], deviceId: claim.deviceId, removedAt: now, reason };
-  delete state.claims[code];
+const dropReservation = (root, code) => root.child(`admin_claims/${code}`).set(null).catch(() => undefined);
+
+async function removeUnusedClaim(ref, deviceId) {
+  let unused = false;
+  const result = await ref.transaction((current) => {
+    unused = current?.deviceId === deviceId && current.used === false;
+    if (current === null) return null;
+    return unused ? null : undefined;
+  }, undefined, false);
+  return result.committed && unused;
+}
+
+async function retireClaim(root, { code, deviceId, metadata, reason, uid, action, auditId, now }) {
+  const claimId = metadata?.claimId ?? randomUUID();
+  const entry = auditEntry(uid, action, deviceId, { claimId, unused: true }, { claimId, unused: false }, now);
+  const auditRef = root.child(`admin_audit/${auditId}`);
+  await auditRef.set({ ...entry, status: "pending" });
+  if (!await removeUnusedClaim(root.child(`claims/${code}`), deviceId)) {
+    await auditRef.child("status").set("failed");
+    return false;
+  }
+  const { expiresAt, ...kept } = metadata ?? {};
+  await root.update({
+    [`admin_claims/${code}`]: { ...kept, claimId, deviceId, removedAt: now, reason,
+      ...(reason === "expired" ? { expiredAt: expiresAt } : expiresAt ? { expiresAt } : {}) },
+    [`admin_audit/${auditId}`]: entry,
+  });
+  return true;
 }
 
 async function expireClaims(root, now = Date.now()) {
   const candidates = (await root.child("admin_claims").orderByChild("expiresAt").startAt(1).endAt(now).get()).val();
-  const pending = entries(candidates).filter(([, value]) => !value.removedAt && !value.checkedAt)
-    .map(([code]) => [code, root.child("admin_audit").push().key]);
-  if (!pending.length) return;
-  return changeAccount(root, (state) => {
-    let count = 0;
-    for (const [code, auditId] of pending) {
-      const claim = state.claims?.[code];
-      const expiry = state.admin_claims?.[code]?.expiresAt;
-      if (claim?.used === false && expiry > 0 && expiry <= now) {
-        releaseClaim(state, code, claim, now, "expired");
-        const metadata = state.admin_claims[code];
-        metadata.expiredAt = metadata.expiresAt;
-        delete metadata.expiresAt;
-        audit(state, auditId, "system", "expireClaim", claim.deviceId, { unused: true }, { unused: false }, now);
-        count++;
-      } else if (claim?.used === true && expiry > 0 && expiry <= now) {
-        state.admin_claims[code].checkedAt = now;
-      }
+  let count = 0;
+  for (const [code, metadata] of entries(candidates)) {
+    if (metadata.removedAt || metadata.checkedAt) continue;
+    const claim = await read(root, `claims/${code}`);
+    if (claim?.used === false && await retireClaim(root, { code, deviceId: claim.deviceId, metadata, reason: "expired",
+      uid: "system", action: "expireClaim", auditId: root.child("admin_audit").push().key, now })) {
+      count++;
+    } else {
+      await root.child(`admin_claims/${code}/checkedAt`).set(now);
     }
-    return { state, result: count };
-  });
+  }
+  return count;
 }
 
-function nextDeviceId(state) {
-  const prior = Math.max(state.admin_sequence ?? 1, ...[...deviceIds(state)].map((id) => {
+async function occupied(root, id) {
+  const state = await deviceState(root, id);
+  return Boolean(state.devices[id] || state.admin_devices[id]) || membersOf(state, id).size > 0 ||
+    Object.values(state.claims).some((claim) => claim.deviceId === id);
+}
+
+async function nextDeviceId(root) {
+  const state = await readAll(root, ["users", "claims", "admin_devices"]);
+  let floor = Math.max(1, ...[...deviceIds(state)].map((id) => {
     const match = /^airraikordee-(\d{1,8})$/.exec(id);
     return match ? Number(match[1]) : 0;
   }));
-  state.admin_sequence = prior + 1;
-  return "airraikordee-" + String(prior + 1).padStart(2, "0");
+  for (let attempt = 0; attempt < 50; attempt++) {
+    let number;
+    const taken = await root.child("admin_sequence").transaction((current) => {
+      number = Math.max(current ?? 1, floor) + 1;
+      return number;
+    }, undefined, false);
+    if (!taken.committed) throw retry();
+    const id = "airraikordee-" + String(number).padStart(2, "0");
+    if (!await occupied(root, id)) return id;
+    floor = number;
+  }
+  throw unavailable();
 }
 
 async function findAuth(auth, method, key) {
@@ -212,24 +314,29 @@ async function provision(root, auth, input, uid, now, auditId) {
   if (typeof requestId !== "string" || !REQUEST_ID.test(requestId)) throw invalid();
   const receiptKey = requestId.toLowerCase();
   const authUid = "ard-" + receiptKey;
-  const path = `admin_provision/${receiptKey}`;
+  const receipt = root.child(`admin_provision/${receiptKey}`);
   const token = randomUUID();
   const began = performance.now();
-  const reservation = await changeAccount(root, (state) => {
-    state.admin_provision ??= {};
-    const current = state.admin_provision[receiptKey];
-    if (current && current.uid !== uid) return { error: missing() };
-    if (current?.code) return { result: current };
-    if (current?.leaseUntil > now) return { error: retry() };
-    const lock = { uid, token, leaseUntil: now + LEASE, deviceId: current?.deviceId && !current.stalled ? current.deviceId : nextDeviceId(state) };
-    state.admin_provision[receiptKey] = lock;
-    return { state, result: lock };
+  const reservation = await changeAccount(receipt, (current) => {
+    if (current.uid && current.uid !== uid) return { error: missing() };
+    if (current.code) return { result: current };
+    if (current.leaseUntil > now) return { error: retry() };
+    const lock = { uid, token, leaseUntil: now + LEASE,
+      ...(current.deviceId && !current.stalled ? { deviceId: current.deviceId } : {}) };
+    return { state: lock, result: lock };
   });
   if (reservation.code) return { deviceId: reservation.deviceId, code: reservation.code };
 
   let deviceId = reservation.deviceId;
   let password;
+  let reserved;
+  const assignId = async () => {
+    const id = await nextDeviceId(root);
+    return changeAccount(receipt, (current) => current.token === token
+      ? { state: { ...current, deviceId: id }, result: id } : { error: retry() });
+  };
   try {
+    deviceId ??= await assignId();
     const priorAuth = await findAuth(auth, "getUser", authUid);
     if (priorAuth) {
       if (priorAuth.email !== deviceEmail(deviceId)) throw unavailable();
@@ -241,41 +348,36 @@ async function provision(root, auth, input, uid, now, auditId) {
           break;
         } catch (failure) {
           if (failure.code !== "auth/email-already-exists" || attempt >= 49) throw failure;
-          deviceId = await changeAccount(root, (state) => {
-            const current = state.admin_provision?.[receiptKey];
-            if (current?.token !== token) return { error: retry() };
-            current.deviceId = nextDeviceId(state);
-            return { state, result: current.deviceId };
-          });
+          deviceId = await assignId();
         }
       }
     }
 
-    const code = await changeAccount(root, (state) => {
-      const current = state.admin_provision?.[receiptKey];
-      if (current?.token !== token) return { error: retry() };
-      if (deviceIds(state).has(deviceId)) return { error: error("already-exists", "มี ID เครื่องนี้แล้ว") };
-      state.devices ??= {};
-      state.admin_devices ??= {};
-      state.devices[deviceId] = { created_ts: now };
-      state.admin_devices[deviceId] = { createdAt: now, cap: 8 };
-      const value = addClaim(state, deviceId, "", null, now);
-      state.admin_provision[receiptKey] = { uid, deviceId, code: value, ts: now };
-      audit(state, auditId, uid, "provision", deviceId, { exists: false }, { exists: true, cap: 8 }, now);
-      return { state, result: value };
+    if (await occupied(root, deviceId)) throw error("already-exists", "มี ID เครื่องนี้แล้ว");
+    reserved = await reserveCode(root, deviceId, "", null, now);
+    const { code, claimId } = reserved;
+    if (await read(root, `admin_provision/${receiptKey}/token`) !== token) throw retry();
+    await root.update({
+      [`devices/${deviceId}/created_ts`]: now,
+      [`admin_devices/${deviceId}`]: { createdAt: now, cap: 8 },
+      [`claims/${code}`]: { deviceId, used: false },
+      [`admin_provision/${receiptKey}`]: { uid, deviceId, code, ts: now },
+      [`admin_audit/${auditId}`]: auditEntry(uid, "provision", deviceId, { exists: false },
+        { exists: true, cap: 8, claimId }, now),
     });
     return { deviceId, code, ...(password ? { password } : {}) };
   } catch (failure) {
-    // A lost transaction response can leave a committed receipt, so read it before compensating.
-    const current = (await root.child(path).get().catch(() => null))?.val();
+    // A lost write response can leave a committed receipt, so read it before compensating.
+    const current = (await receipt.get().catch(() => null))?.val();
     if (current?.code && current.uid === uid) return { deviceId: current.deviceId, code: current.code };
     // Leave time for compensation before another invocation can acquire the lease.
     if (current?.token === token && current.leaseUntil - now - (performance.now() - began) > 30_000) {
       try {
+        if (reserved) await dropReservation(root, reserved.code);
         const account = await findAuth(auth, "getUser", authUid);
-        if (account?.email === deviceEmail(deviceId)) await auth.deleteUser(authUid);
-        await root.child(path).transaction((receipt) => receipt?.token === token
-          ? { uid, deviceId, ...(failure?.code === "already-exists" ? { stalled: true } : {}) }
+        if (account && account.email === deviceEmail(deviceId)) await auth.deleteUser(authUid);
+        await receipt.transaction((value) => value?.token === token || value === null
+          ? { uid, ...(deviceId ? { deviceId } : {}), ...(failure?.code === "already-exists" ? { stalled: true } : {}) }
           : undefined);
       } catch {
         throw unavailable();
@@ -286,65 +388,127 @@ async function provision(root, auth, input, uid, now, auditId) {
   }
 }
 
-function ensureDevice(state, id) {
-  return state.devices?.[id] || state.admin_devices?.[id] ||
-    entries(state.claims).some(([, claim]) => claim?.deviceId === id) || membersOf(state, id).size > 0;
+async function withLock(root, path, now, work) {
+  const lock = root.child(path);
+  const token = randomUUID();
+  const acquired = await lock.transaction((current) => {
+    if (current?.until > now) return;
+    return { token, until: now + LEASE };
+  });
+  if (!acquired.committed) throw retry();
+  try {
+    return await work();
+  } finally {
+    await lock.transaction((current) => current === null || current.token === token ? null : undefined)
+      .catch(() => undefined);
+  }
+}
+
+async function swapValue(ref, expected, next) {
+  let matched = false;
+  const result = await ref.transaction((current) => {
+    matched = (current ?? null) === expected;
+    if (matched) return next;
+    return current === null ? null : undefined;
+  }, undefined, false);
+  return result.committed && matched;
+}
+
+async function unlink(root, state, input, uid, now, auditId) {
+  const { action, deviceId, confirmation, nextUid } = input;
+  const all = action === "unlinkAll";
+  const members = membersOf(state, deviceId);
+  if (!members.size || (!all && !members.has(input.uid))) throw missing();
+  const phrase = all ? `release ${deviceId}` : members.size === 1 ? "release device" : deviceId;
+  if (confirmation !== phrase) throw error("failed-precondition", `พิมพ์ ${phrase} เพื่อยืนยัน`);
+  if (protectedDevice(state, deviceId) && input.acknowledged !== true) {
+    throw error("failed-precondition", "ยืนยันผลต่อเครื่องจริง");
+  }
+  const device = state.devices[deviceId];
+  const beforeOwner = device?.owner_uid ?? null;
+  const removed = all ? [...members] : [input.uid];
+  for (const member of removed) members.delete(member);
+  let owner = members.size ? beforeOwner : null;
+  if (owner && !members.has(owner)) {
+    if (!members.has(nextUid)) throw error("failed-precondition", "เลือกผู้ดูแลเครื่องคนใหม่");
+    owner = nextUid;
+  }
+
+  const updates = {};
+  for (const member of removed) {
+    updates[`users/${member}/devices/${deviceId}`] = null;
+    if (state.users[member]?.selected_device === deviceId) updates[`users/${member}/selected_device`] = null;
+    if (device?.members?.[member] !== undefined) updates[`devices/${deviceId}/members/${member}`] = null;
+  }
+  if (owner && !device?.members?.[owner]) updates[`devices/${deviceId}/members/${owner}`] = true;
+  updates[`admin_audit/${auditId}`] = auditEntry(uid, action, deviceId,
+    { memberUids: [...members, ...removed], ownerUid: beforeOwner ?? "" },
+    { memberUids: [...members], ownerUid: owner ?? "" }, now);
+
+  const ownerRef = root.child(`devices/${deviceId}/owner_uid`);
+  if (owner !== beforeOwner && !await swapValue(ownerRef, beforeOwner, owner)) throw retry();
+  try {
+    await root.update(updates);
+  } catch {
+    if (owner !== beforeOwner) await swapValue(ownerRef, owner, beforeOwner).catch(() => undefined);
+    throw unavailable();
+  }
+  return { ok: true };
 }
 
 async function changeDevice(root, auth, input, uid, now, auditId) {
-  const { action, deviceId, code, note, days, cap, confirmation, nextUid } = input;
+  const { action, deviceId, code, note, days, cap } = input;
   if (!validKey(deviceId) || deviceId.length > 80) throw invalid();
   if (action === "createClaim" && (typeof note !== "string" || note.trim().length > 120 ||
       !Number.isInteger(days) || days < 1 || days > 365)) throw invalid();
   if (action === "revokeClaim" && (typeof code !== "string" || !CODE_PATTERN.test(code))) throw invalid();
   if (action === "cap" && (!Number.isInteger(cap) || cap < 1 || cap > 100)) throw invalid();
-  if (action === "unlink" && (!validKey(input.uid) || (nextUid !== undefined && !validKey(nextUid)))) throw invalid();
-  if (action === "unlinkAll" && confirmation !== `release ${deviceId}`) {
-    throw error("failed-precondition", `พิมพ์ release ${deviceId} เพื่อยืนยัน`);
+  if (action === "unlink" && (!validKey(input.uid) || (input.nextUid !== undefined && !validKey(input.nextUid)))) throw invalid();
+
+  if (action === "revokeClaim") {
+    const claim = await read(root, `claims/${code}`);
+    if (claim?.deviceId !== deviceId) throw missing();
+    const used = () => error("failed-precondition", "รหัสนี้ถูกใช้แล้ว");
+    if (claim.used !== false) throw used();
+    const metadata = await read(root, `admin_claims/${code}`);
+    if (!await retireClaim(root, { code, deviceId, metadata, reason: "revoked", uid, action, auditId, now })) throw used();
+    return { ok: true };
   }
-  const known = (action === "createClaim" || action === "cap") &&
-    await findAuth(auth, "getUserByEmail", deviceEmail(deviceId));
-  return changeAccount(root, (state) => {
-    if (!known && !ensureDevice(state, deviceId)) return { error: missing() };
-    if (action === "createClaim") {
-      const value = addClaim(state, deviceId, note.trim(), now + days * DAY, now);
-      audit(state, auditId, uid, action, deviceId, { exists: false }, { exists: true, expiresAt: now + days * DAY }, now);
-      return { state, result: { code: value } };
+
+  const known = async () => {
+    const state = await deviceState(root, deviceId);
+    const exists = state.devices[deviceId] || state.admin_devices[deviceId] || membersOf(state, deviceId).size ||
+      Object.values(state.claims).some((claim) => claim.deviceId === deviceId) ||
+      await findAuth(auth, "getUserByEmail", deviceEmail(deviceId));
+    if (!exists) throw missing();
+    return state;
+  };
+  if (action === "createClaim") {
+    await known();
+    const expiresAt = now + days * DAY;
+    const reserved = await reserveCode(root, deviceId, note.trim(), expiresAt, now);
+    try {
+      await root.update({
+        [`claims/${reserved.code}`]: { deviceId, used: false },
+        [`admin_audit/${auditId}`]: auditEntry(uid, action, deviceId, { exists: false },
+          { exists: true, claimId: reserved.claimId, expiresAt }, now),
+      });
+    } catch {
+      if (!await read(root, `claims/${reserved.code}`)) await dropReservation(root, reserved.code);
+      throw unavailable();
     }
-    if (action === "revokeClaim") {
-      const claim = state.claims?.[code];
-      if (claim?.deviceId !== deviceId) return { error: missing() };
-      if (claim.used !== false) return { error: error("failed-precondition", "รหัสนี้ถูกใช้แล้ว") };
-      releaseClaim(state, code, claim, now, "revoked");
-      audit(state, auditId, uid, action, deviceId, { unused: 1 }, { unused: 0 }, now);
-      return { state, result: { ok: true } };
-    }
-    const members = membersOf(state, deviceId);
-    if (action === "cap") {
-      if (cap < members.size) return { error: error("failed-precondition", "จำนวนจำกัดต่ำกว่าจำนวนที่ผูกอยู่") };
-      const before = memberCap(state, deviceId);
-      state.admin_devices ??= {};
-      state.admin_devices[deviceId] = { ...state.admin_devices[deviceId], cap };
-      audit(state, auditId, uid, action, deviceId, { cap: before }, { cap }, now);
-      return { state, result: { ok: true } };
-    }
-    const all = action === "unlinkAll";
-    if (!members.size || (!all && !members.has(input.uid))) return { error: missing() };
-    if (!all && members.size === 1 && confirmation !== "release device") {
-      return { error: error("failed-precondition", "พิมพ์ release device เพื่อปลดบัญชีสุดท้าย") };
-    }
-    const beforeOwner = state.devices?.[deviceId]?.owner_uid ?? null;
-    const removed = all ? [...members] : [input.uid];
-    for (const member of removed) members.delete(member);
-    let owner = members.size ? beforeOwner || undefined : null;
-    if (owner && !members.has(owner)) {
-      if (!members.has(nextUid)) return { error: error("failed-precondition", "เลือกผู้ดูแลเครื่องคนใหม่") };
-      owner = nextUid;
-    }
-    removeDeviceLinks(state, deviceId, removed, owner);
-    audit(state, auditId, uid, action, deviceId, { memberUids: [...members, ...removed], ownerUid: beforeOwner ?? "" },
-      { memberUids: [...members], ownerUid: owner ?? "" }, now);
-    return { state, result: { ok: true } };
+    return { code: reserved.code };
+  }
+
+  return withLock(root, `admin_device_locks/${deviceId}`, now, async () => {
+    if (action !== "cap") return unlink(root, await deviceState(root, deviceId), input, uid, now, auditId);
+    const state = await known();
+    if (cap < membersOf(state, deviceId).size) throw error("failed-precondition", "จำนวนจำกัดต่ำกว่าจำนวนที่ผูกอยู่");
+    await root.update({
+      [`admin_devices/${deviceId}/cap`]: cap,
+      [`admin_audit/${auditId}`]: auditEntry(uid, action, deviceId, { cap: memberCap(state, deviceId) }, { cap }, now),
+    });
+    return { ok: true };
   });
 }
 
@@ -352,15 +516,19 @@ async function manageAuth(root, auth, input, uid, now, auditId) {
   const reset = input.action === "deviceReset";
   const device = reset || input.action === "deviceAuth";
   if (!reset && typeof input.disabled !== "boolean") throw invalid();
+  const stopping = reset || input.disabled;
   let record;
   let target;
   if (device) {
     target = input.deviceId;
     if (!validKey(target) || target.length > 80) throw invalid();
-    const config = (await root.child("admin_config").get()).val();
-    if ((reset || (input.disabled && protectedDevice({ admin_config: config }, target))) &&
-        (input.confirmation !== target || input.acknowledged !== true)) {
-      throw error("failed-precondition", "ยืนยัน ID เครื่องและผลต่อเครื่องจริง");
+    if (stopping) {
+      if (protectedDevice(await deviceState(root, target), target)) {
+        throw error("failed-precondition", "เครื่องนี้ได้รับการป้องกัน");
+      }
+      if (input.confirmation !== target || input.acknowledged !== true) {
+        throw error("failed-precondition", "ยืนยัน ID เครื่องและผลต่อเครื่องจริง");
+      }
     }
     record = await findAuth(auth, "getUserByEmail", deviceEmail(target));
   } else {
@@ -370,31 +538,83 @@ async function manageAuth(root, auth, input, uid, now, auditId) {
     if (DEVICE_EMAIL.test(record?.email ?? "")) throw missing();
   }
   if (!record) throw missing();
-  const lock = root.child(`admin_auth_locks/${createHash("sha256").update(record.uid).digest("hex")}`);
-  const token = randomUUID();
-  const acquired = await lock.transaction((current) => {
-    if (current?.until > now) return;
-    return { token, until: now + LEASE };
-  });
-  if (!acquired.committed) throw retry();
-  try {
+  if (!device && stopping && input.confirmation !== (record.email || record.uid)) {
+    throw error("failed-precondition", "พิมพ์อีเมลหรือ UID ของบัญชีเพื่อยืนยัน");
+  }
+  const key = createHash("sha256").update(record.uid).digest("hex");
+  return withLock(root, `admin_auth_locks/${key}`, now, async () => {
     const live = await auth.getUser(record.uid);
     const password = reset ? randomBytes(32).toString("base64url") + "aA9!" : null;
-    const auditEntry = { uid, action: input.action, target, before: { disabled: live.disabled },
-      after: reset ? { disabled: live.disabled, credentialChanged: true } : { disabled: input.disabled }, ts: now };
+    const entry = auditEntry(uid, input.action, target, { disabled: live.disabled },
+      reset ? { disabled: live.disabled, credentialChanged: true } : { disabled: input.disabled }, now);
     const auditRef = root.child(`admin_audit/${auditId}`);
-    await auditRef.set({ ...auditEntry, status: "pending" });
+    await auditRef.set({ ...entry, status: "pending" });
     try {
       await auth.updateUser(record.uid, password ? { password } : { disabled: input.disabled });
     } catch {
       await auditRef.child("status").set("failed");
       throw unavailable();
     }
-    await auditRef.set(auditEntry).catch(() => undefined);
+    await auditRef.set(entry).catch(() => undefined);
     return password ? { deviceId: target, password } : { ok: true };
-  } finally {
-    await lock.transaction((current) => current?.token === token ? null : undefined).catch(() => undefined);
+  });
+}
+
+async function auditedReset(root, path, { uid, action, target, detail, auditId, now }) {
+  const auditRef = root.child(`admin_audit/${auditId}`);
+  // The database drops null fields, so an absent value is spelled out.
+  const entry = (before) => auditEntry(uid, action, target, { ...detail, value: before ?? "unset" }, { ...detail, value: "unset" }, now);
+  let before = await read(root, path) ?? null;
+  await auditRef.set({ ...entry(before), status: "pending" });
+  try {
+    await root.child(path).transaction((current) => {
+      before = current;
+      return null;
+    }, undefined, false);
+  } catch {
+    await auditRef.child("status").set("failed");
+    throw unavailable();
   }
+  await auditRef.set(entry(before)).catch(() => undefined);
+  return { ok: true };
+}
+
+async function resetUserLimit(root, input, uid, now, auditId) {
+  const { uid: target, limit } = input;
+  if (!validKey(target) || !USER_LIMITS.includes(limit)) throw invalid();
+  let path = `device_account_limits/${target}/${limit}`;
+  if (limit === "ai") {
+    const lineId = await read(root, `users/${target}/line/userId`);
+    if (!validKey(lineId)) throw error("failed-precondition", "บัญชีนี้ยังไม่เชื่อม LINE");
+    path = `aiUse/${lineId}`;
+  }
+  return auditedReset(root, path, { uid, action: input.action, target, detail: { limit }, auditId, now });
+}
+
+async function changeBudget(root, input, uid, now, auditId) {
+  const { action, budget: name, confirmation, enabled, cap } = input;
+  if (!Object.hasOwn(BUDGETS, name)) throw invalid();
+  const reset = action === "resetBudget";
+  if (!reset && (typeof enabled !== "boolean" || !Number.isInteger(cap) || cap < 0 || cap > 1_000_000)) throw invalid();
+  const phrase = `${reset ? "reset" : "set"} ${name}`;
+  if (confirmation !== phrase) throw error("failed-precondition", `พิมพ์ ${phrase} เพื่อยืนยัน`);
+  const budget = BUDGETS[name];
+  const period = budget.period(now);
+  if (reset) {
+    return auditedReset(root, `${budget.root}/count/${period}`,
+      { uid, action, target: name, detail: { period }, auditId, now });
+  }
+  return withLock(root, `admin_budget_locks/${name}`, now, async () => {
+    const [wasEnabled, wasCap] = await Promise.all([read(root, `${budget.root}/enabled`),
+      read(root, `${budget.root}/${budget.capKey}`)]);
+    await root.update({
+      [`${budget.root}/enabled`]: enabled,
+      [`${budget.root}/${budget.capKey}`]: cap,
+      [`admin_audit/${auditId}`]: auditEntry(uid, action, name,
+        { enabled: wasEnabled ?? "unset", cap: wasCap ?? "unset" }, { enabled, cap }, now),
+    });
+    return { ok: true };
+  });
 }
 
 async function mutate(root, auth, request, now = Date.now()) {
@@ -412,6 +632,9 @@ async function mutate(root, auth, request, now = Date.now()) {
   case "account":
   case "deviceAuth":
   case "deviceReset": return manageAuth(root, auth, input, uid, now, auditId);
+  case "resetUserLimit": return resetUserLimit(root, input, uid, now, auditId);
+  case "resetBudget":
+  case "setBudget": return changeBudget(root, input, uid, now, auditId);
   default: throw invalid();
   }
 }

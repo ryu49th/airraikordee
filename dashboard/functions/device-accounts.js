@@ -179,4 +179,5 @@ function removeDeviceLinks(state, deviceId, removed, nextOwner) {
   }
 }
 
-module.exports = { claimDevice, leaveDevice, changeAccount, membersOf, memberCap, removeDeviceLinks, validKey };
+module.exports = { claimDevice, leaveDevice, changeAccount, membersOf, memberCap, removeDeviceLinks, validKey,
+  RATE_WINDOW_MS, RATE_MAX };

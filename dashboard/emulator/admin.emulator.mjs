@@ -66,11 +66,12 @@ test('callables enforce the allowlist and provision, redeem and transfer with th
   const second = await mutate({ action: 'createClaim', deviceId, note: '', days: 2 });
   assert.equal(second.status, 200);
   assert.equal((await invoke('claimDevice', { code: second.data.result.code }, b.idToken)).status, 200);
-  assert.equal((await mutate({ action: 'unlink', deviceId, uid: a.localId, nextUid: b.localId })).status, 200);
+  assert.equal((await mutate({ action: 'unlink', deviceId, uid: a.localId, nextUid: b.localId,
+    confirmation: deviceId, acknowledged: true })).status, 200);
   assert.equal((await db(`users/${a.localId}/devices/${deviceId}`, 'GET')).data, null);
   assert.equal((await db(`devices/${deviceId}/owner_uid`, 'GET')).data, b.localId);
   assert.equal((await mutate({ action: 'unlink', deviceId, uid: b.localId })).data.error.status, 'FAILED_PRECONDITION');
-  assert.equal((await mutate({ action: 'unlink', deviceId, uid: b.localId, confirmation: 'release device' })).status, 200);
+  assert.equal((await mutate({ action: 'unlink', deviceId, uid: b.localId, confirmation: 'release device', acknowledged: true })).status, 200);
   const audit = (await db('admin_audit', 'GET')).data;
   assert.equal(Object.values(audit).filter((row) => row.target === deviceId).length, 4);
   assert.ok(!JSON.stringify(audit).includes(credential));
