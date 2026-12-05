@@ -1,6 +1,6 @@
 // Secrets: LINE_CHANNEL_SECRET, LINE_CHANNEL_TOKEN, GEMINI_API_KEY (firebase functions:secrets:set).
 const { onCall, onRequest } = require("firebase-functions/v2/https");
-const { onValueCreated } = require("firebase-functions/v2/database");
+const { onValueCreated, onValueDeleted } = require("firebase-functions/v2/database");
 const { defineSecret, defineString } = require("firebase-functions/params");
 const { initializeApp } = require("firebase-admin/app");
 const { getDatabase } = require("firebase-admin/database");
@@ -35,12 +35,12 @@ const db = () => getDatabase();
 const val = async (path) => (await db().ref(path).get()).val();
 const nowS = () => Math.floor(Date.now() / 1000);
 
-async function lineApi(path, body) {
+async function lineApi(path, body, method = "POST") {
   try {
     const r = await fetch(LINE_API() + "/v2/bot/" + path, {
-      method: "POST",
+      method,
       headers: { "Content-Type": "application/json", Authorization: "Bearer " + TOKEN.value() },
-      body: JSON.stringify(body),
+      body: method === "DELETE" ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(8000),
     });
     if (!r.ok) console.error("line api", path, r.status);
@@ -252,6 +252,16 @@ async function accountFor(sub, name) {
   await db().ref("users/" + uid + "/line").set({ userId: sub, ts });
   return uid;
 }
+
+async function syncMenu(uid) {
+  const link = await val("users/" + uid + "/line");
+  if (!link || !link.userId) return;
+  const has = Object.keys((await val("users/" + uid + "/devices")) || {}).length > 0;
+  if (has && menuAfter()) await lineApi("user/" + link.userId + "/richmenu/" + menuAfter(), {});
+  else if (!has) await lineApi("user/" + link.userId + "/richmenu", {}, "DELETE");
+}
+exports.lineMenuOn = onValueCreated({ ref: "/users/{uid}/devices/{deviceId}", secrets: [TOKEN], region: DB_REGION }, (event) => syncMenu(event.params.uid));
+exports.lineMenuOff = onValueDeleted({ ref: "/users/{uid}/devices/{deviceId}", secrets: [TOKEN], region: DB_REGION }, (event) => syncMenu(event.params.uid));
 
 exports.lineLogin = onRequest({ cors: line.LOGIN_ORIGINS, region: REGION, maxInstances: 5 }, async (req, res) => {
   try {
