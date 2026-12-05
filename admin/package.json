@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "test": "vitest run src",
+    "test": "vitest run src && node --test scripts/site.test.mjs",
     "screenshots": "node scripts/screenshots.mjs",
     "test:browser": "node --test scripts/browser.test.mjs",
     "test:bootstrap": "node --test scripts/grant-admin.test.mjs",
