@@ -12,7 +12,7 @@ const SAME_EPISODE_S = 6 * 3600;
 
 export interface AlertGroup { id: string; level: AlertRow["level"]; title: string; text: string; detail: string | null; count: number; firstTs: number; lastTs: number }
 
-// rows arrive newest first
+// newest first, so each group keeps its latest alert text
 export function groupAlerts(rows: AlertRow[]): AlertGroup[] {
   const groups: AlertGroup[] = [], open = new Map<string, AlertGroup>();
   for (const row of rows) {

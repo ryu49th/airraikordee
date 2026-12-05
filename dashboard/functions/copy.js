@@ -59,7 +59,7 @@ const ADVICE = {
   filter_clogged: "เปลี่ยนไส้กรอง แล้วกดปุ่มเปลี่ยนไส้กรองแล้วในแอป",
   stop_pressed: "ถ้าคุณไม่ได้กดเอง ให้ไปดูที่เครื่อง",
 };
-// gateway text for these types is a diagnostic, not something to show an owner
+// owners get wording that needs no knowledge of the gateway
 const PLAIN = {
   sensor_fail: { title: "อ่านอุณหภูมิและความชื้นไม่ได้", text: "ค่าอุณหภูมิและความชื้นอาจไม่อัปเดต ถ้าเป็นบ่อยให้แจ้งทีมดูแล" },
   uart_fail: { title: "เครื่องไม่ตอบคำสั่ง", text: "ส่วนควบคุมพัดลมไม่ตอบคำสั่งล่าสุด" },
