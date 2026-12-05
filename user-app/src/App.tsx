@@ -2,8 +2,19 @@ import { useEffect, useMemo, useState } from "react";
 import { DEMO_CODE, PEOPLE, World, mockBackend } from "./lib/world";
 import { AppRoot } from "./AppRoot";
 import { LineChat } from "./line/LineChat";
+import { duration, onOff, simChips, simState, toggleCooking, toggleOnline } from "./lib/sim";
 
 const q = new URLSearchParams(location.search);
+
+function SimSwitch({ label, on, onClick, onText, offText }: { label: string; on: boolean; onClick: () => void; onText?: string; offText?: string }) {
+  return (
+    <button role="switch" aria-checked={on} onClick={onClick}
+      className={"flex min-h-11 items-center gap-3 rounded-full border px-4 text-[15px] " + (on ? "border-[#5fd4a0] bg-[#5fd4a0] font-semibold text-[#0b1118]" : "border-glass-line text-ink")}>
+      <span>{label}</span>
+      <span className={"rounded-full px-2 py-0.5 text-[13px] " + (on ? "bg-[#0b1118] text-[#5fd4a0]" : "bg-white/15 text-ink")}>{on ? (onText ?? onOff(true)) : (offText ?? onOff(false))}</span>
+    </button>
+  );
+}
 
 function Phone({ children, label }: { children: React.ReactNode; label: string }) {
   return (
@@ -25,6 +36,10 @@ export default function App() {
   const mom = useMemo(() => mockBackend(world, "p-mom"), [world]);
   const [who, setWho] = useState<"p-mai" | "p-mom">("p-mai");
   const view = q.get("view");
+  const [, setTick] = useState(0);
+  useEffect(() => { const t = setInterval(() => setTick((n) => n + 1), 1000); return () => clearInterval(t); }, []);
+  const sim = simState(world);
+  const chips = simChips(sim);
 
   if (view === "app") return <div className="mx-auto h-full max-w-[480px]"><AppRoot be={mai} /></div>;
   if (view === "line") return <div className="mx-auto h-full max-w-[480px]"><LineChat be={mai} /></div>;
@@ -34,11 +49,12 @@ export default function App() {
     <main className="min-h-full bg-[#0b1118] px-4 py-6">
       <header className="mx-auto mb-5 flex max-w-[860px] flex-wrap items-center justify-between gap-3">
         <div><h1 className="text-[20px] font-semibold">AirRaiKorDee · โหมดจำลอง</h1><p className="text-[14px] text-ink-dim">คนสองคนในบ้านเดียว เปลี่ยนค่าฝั่งหนึ่ง อีกฝั่งเห็นสด</p></div>
-        <div className="flex gap-2">
-          <button onClick={() => world.cook()} className="min-h-11 rounded-full border border-glass-line px-4 text-[15px]">จำลอง: ทำอาหาร</button>
-          <button onClick={() => { const h = [...world.houses.values()][0]; if (h) world.setOnline(h.id, !h.device.online); }} className="min-h-11 rounded-full border border-glass-line px-4 text-[15px]">จำลอง: เครื่องหลุด/กลับมา</button>
+        <div className="flex flex-wrap gap-2">
+          <SimSwitch label="จำลอง: ทำอาหาร" on={sim.cooking} onClick={() => toggleCooking(world)} />
+          <SimSwitch label="จำลอง: เครื่องหลุด" on={!sim.online} onText={sim.offlineFor !== null ? "ออฟไลน์ " + duration(sim.offlineFor) : undefined} offText="ออนไลน์" onClick={() => toggleOnline(world)} />
         </div>
       </header>
+      {chips.length > 0 && <div role="status" className="mx-auto mb-3 flex max-w-[860px] flex-wrap gap-2">{chips.map((c) => <span key={c} className="rounded-full bg-[#e8d36a] px-3 py-1 text-[14px] font-semibold text-[#2a2200]">{c}</span>)}</div>}
       {!wide && (
         <div role="tablist" aria-label="เลือกโทรศัพท์" className="mx-auto mb-3 flex max-w-[384px] rounded-full bg-glass p-1">
           {PEOPLE.slice(0, 2).map((p) => <button key={p.id} role="tab" aria-selected={who === p.id} onClick={() => setWho(p.id as "p-mai")} className={"min-h-11 flex-1 rounded-full " + (who === p.id ? "bg-white font-semibold text-[#12222e]" : "text-ink-dim")}>โทรศัพท์ของ{p.name}</button>)}

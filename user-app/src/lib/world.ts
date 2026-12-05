@@ -141,12 +141,19 @@ export class World {
     this.houses.delete(houseId);
   }
 
-  /** Demo button: someone starts cooking. */
-  cook() { this.burst += 90; }
+  get cooking() { return this.burst > 5; }
+  setCooking(on: boolean) { this.burst = on ? Math.max(this.burst, 90) : 0; }
+  cook() { this.setCooking(true); }
+  private offlineAt = new Map<string, number>();
+  offlineFor(houseId: string): number | null {
+    const t = this.offlineAt.get(houseId);
+    return t === undefined ? null : Math.max(0, this.now() - t);
+  }
   setOnline(houseId: string, v: boolean) {
     const h = this.houses.get(houseId);
     if (!h) return;
     h.device.online = v;
+    if (v) this.offlineAt.delete(houseId); else if (!this.offlineAt.has(houseId)) this.offlineAt.set(houseId, this.now());
     this.emit(houseId);
   }
 
