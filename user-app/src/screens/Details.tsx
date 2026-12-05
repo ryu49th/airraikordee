@@ -260,11 +260,11 @@ function Settings({ be, house, onDetach }: { be: Backend; house: House; onDetach
       <Card>
         <div className="flex min-h-11 items-center justify-between gap-3">
           <label htmlFor={canToggleNight ? uid + "night" : undefined} className="min-w-0 text-[16px] font-semibold">เวลาโหมดกลางคืน</label>
-          {canToggleNight && <Switch.Root id={uid + "night"} checked={d.nightEnabled} disabled={nightEnabled.status === "pending"} onCheckedChange={(v) => save(nightEnabled, () => be.setNight(house.id, { enabled: v }))} className="relative h-11 w-[76px] shrink-0 rounded-full bg-white/20 data-[state=checked]:bg-[#5fd4a0]">
-            <Switch.Thumb className="block size-9 translate-x-1 rounded-full bg-white transition-transform data-[state=checked]:translate-x-[36px]" />
+          {canToggleNight && <Switch.Root id={uid + "night"} checked={d.nightEnabled} disabled={nightEnabled.status === "pending"} onCheckedChange={(v) => save(nightEnabled, () => be.setNight(house.id, { enabled: v }))} className="relative h-7 w-12 shrink-0 rounded-full bg-white/20 after:absolute after:-inset-y-2 after:inset-x-0 data-[state=checked]:bg-[#5fd4a0]">
+            <Switch.Thumb className="block size-5 translate-x-1 rounded-full bg-white transition-transform data-[state=checked]:translate-x-6" />
           </Switch.Root>}
         </div>
-        <p className="text-[14px] text-ink-dim">{nightOff ? "ปิดโหมดกลางคืนอยู่ เครื่องทำงานตามปกติตลอดวัน"
+        <p className="mt-1 text-[14px] text-ink-dim">{nightOff ? "ปิดโหมดกลางคืนอยู่ เครื่องทำงานตามปกติตลอดวัน"
           : be.mock ? `จำกัดพัดลมอัตโนมัติไม่เกิน ${d.nightFanMax}% เมื่อเปิดโหมดกลางคืน`
           : canToggleNight ? "ตามเวลาที่ตั้งไว้ เครื่องจะคงทิศทางลมล่าสุดและจำกัดความแรงพัดลมในโหมดอัตโนมัติ"
           : "ช่วงนี้เครื่องคงทิศทางลมล่าสุดและจำกัดความแรงพัดลมในโหมดอัตโนมัติ"}</p>
