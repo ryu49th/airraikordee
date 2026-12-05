@@ -148,21 +148,30 @@ function Workspace({ store, scope, demo, logout, startedAt }: { store: Store; sc
   return <App snapshot={snapshot} demo={demo} scope={scope} offline={offline} warning={error} logout={logout} refresh={refresh} mutate={mutate} />
 }
 
+// the account's last sign-in can come from another device, while the server counts from this token's own sign-in
+async function signedInAt(user: User) {
+  const at = await user.getIdTokenResult().then((token) => token.authTime, () => user.metadata.lastSignInTime)
+  return Date.parse(at ?? '') || Date.now()
+}
+
 function Live({ session }: { session: Promise<Connection> }) {
-  const [state, setState] = useState<{ store: Connection; user: User | null }>()
+  const [state, setState] = useState<{ store: Connection; user: User | null; startedAt: number }>()
   const [failure, setFailure] = useState('')
   useEffect(() => {
     let active = true
     let unsubscribe: (() => void) | undefined
     session.then((store) => {
-      if (active) unsubscribe = onAuthStateChanged(store.auth, (user) => setState({ store, user }))
+      if (active) unsubscribe = onAuthStateChanged(store.auth, async (user) => {
+        const startedAt = user ? await signedInAt(user) : 0
+        if (active && store.auth.currentUser === user) setState({ store, user, startedAt })
+      })
     }).catch((error) => { if (active) setFailure(explain(error)) })
     return () => { active = false; unsubscribe?.() }
   }, [session])
 
   if (!state) return <Gate title="ระบบจัดการเครื่อง"><p role={failure ? 'alert' : 'status'}>{failure || 'กำลังโหลด…'}</p></Gate>
   if (!state.user) return <SignIn store={state.store} />
-  return <Workspace key={state.user.uid} startedAt={Date.parse(state.user.metadata.lastSignInTime ?? '') || Date.now()} scope={state.user.uid} store={state.store} logout={() => void state.store.logout()} />
+  return <Workspace key={state.user.uid} startedAt={state.startedAt} scope={state.user.uid} store={state.store} logout={() => void state.store.logout()} />
 }
 
 const demo = new URLSearchParams(location.search).get('demo') === '1'
