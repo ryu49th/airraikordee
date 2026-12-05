@@ -27,7 +27,7 @@ const fake = http.createServer((req, res) => {
     }
     if (req.url.includes(":generateContent")) {
       const sent = JSON.parse(body);
-      prompts.push(sent.contents[0].parts[0].text);
+      prompts.push(sent.contents[0].parts.map((p) => p.text).join("\n"));
       llmCalls.push({ url: req.url, config: sent.generationConfig });
       if (prompts.at(-1).includes("ตอบช้า")) { await new Promise((r) => setTimeout(r, 9500)); return send(200, { candidates: [{ content: { parts: [{ text: "สายไปแล้ว" }] } }] }); }
       if (prompts.at(-1).includes("ตอบว่าง")) return send(200, { candidates: [{ finishReason: "MAX_TOKENS", content: { parts: [] } }] });
@@ -137,7 +137,7 @@ try {
     c = (await db("GET", `devices/${DEV}/config`)).body;
     assert.deepEqual([c.fan_mode, c.manual_fan_pct], ["auto", undefined]);
     assert.equal((await webhook("ห้องฝุ่นเยอะไหม")).text, "ตอนนี้ฝุ่นไม่เยอะ");
-    assert.match(prompts.at(-1), /PM2\.5 21[\s\S]*ทำอาหาร[\s\S]*ห้องฝุ่นเยอะไหม/);
+    assert.match(prompts.at(-1), /PM2\.5 ในห้อง: 21[\s\S]*ทำอาหาร[\s\S]*ห้องฝุ่นเยอะไหม/);
     assert.match((await webhook("แดชบอร์ด")).text, /liff\.line\.me\/1234567890-test/);
   });
 
@@ -229,7 +229,7 @@ try {
     assert.match((await webhook("เชื่อม H2J3K4LM")).text, /เชื่อมเรียบร้อย/);
     const t0 = Date.now();
     const r = await webhook("ตอบช้า ทดสอบ");
-    assert.match(r.text, /AI ตอบไม่ได้/);
+    assert.match(r.text, /ตอบช้ากว่าปกติ/);
     assert.ok(Date.now() - t0 < 9400, "answered before the fake model woke up");
   });
 

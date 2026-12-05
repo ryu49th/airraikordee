@@ -61,7 +61,7 @@ Blaze plan needed):
 
 | Function | Trigger | What it does |
 |---|---|---|
-| `lineWebhook` | HTTPS, signed by LINE | `เชื่อม <code>`, `ข้อมูล`, `สาเหตุ`, `พัดลม 60` / `พัดลม ออโต้`, `แดชบอร์ด`, `ยกเลิก`; other text goes to a free-tier LLM (Gemini), 15 questions a day per user |
+| `lineWebhook` | HTTPS, signed by LINE | `เชื่อม <code>`, `ข้อมูล`, `สาเหตุ`, `พัดลม 60` / `พัดลม ออโต้`, `แดชบอร์ด`, `ยกเลิก`; other text goes to a free-tier LLM (Gemini), 15 questions a day per user and 200 a day for the whole project (`ops/ai/dailyCap`; `ops/ai/enabled = false` switches the assistant off; today's count is in `ops/ai/count`) |
 | `lineAlert` | new `devices/{id}/alerts/{key}` | pushes the alert with Thai advice to every linked owner of the unit; records older than 15 minutes are not pushed; `config.notify.line.enabled = false` turns it off |
 | `lineLogin` | HTTPS from the LIFF page | checks the LINE ID token and returns a Firebase custom token for the linked account |
 

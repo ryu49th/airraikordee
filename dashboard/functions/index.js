@@ -11,6 +11,8 @@ const { getStorage } = require("firebase-admin/storage");
 const { alertPhotoUrl } = require("./alert-photo");
 const { deleteExpiredAlertPhotos } = require("./alert-photo-cleanup");
 const line = require("./line");
+const { urgentReply } = require("./urgent");
+const { createAssistant } = require("./assistant");
 const { activeDeviceOf } = require("./devices");
 const { createPushBudget } = require("./push-budget");
 const { deliverAlert } = require("./alert-delivery");
@@ -29,7 +31,6 @@ const RICHMENU_AFTER = defineString("RICHMENU_AFTER", { default: "none" });
 const menuAfter = () => { const v = RICHMENU_AFTER.value(); return v && v !== "none" ? v : null; };   // "none" = not set yet (a deploy needs some value)   // id printed by richmenu.mjs: the menu for users who have a device
 const LOGIN_CHANNEL_ID = defineString("LINE_LOGIN_CHANNEL_ID");
 const LLM_MODEL = defineString("LLM_MODEL", { default: "gemini-3.5-flash-lite" });          // pinned: an alias like "-latest" can change mid-semester
-const AI_PER_DAY = 15;                                                  // per LINE user, keeps the free quota
 const AI_TIMEOUT_MS = 8000;                                             // LINE expects a fast webhook answer
 const LINK_CODE_TTL_S = 10 * 60;                                        // a dashboard link code works for 10 minutes
 // overridden only inside the local emulator test, which stands in for LINE and Gemini; never in production
@@ -38,6 +39,7 @@ const LLM_API = () => line.apiBase(process.env, "LLM_API_BASE", "https://generat
 
 const db = () => getDatabase();
 const val = async (path) => (await db().ref(path).get()).val();
+const lastChild = async (path) => Object.values((await db().ref(path).orderByKey().limitToLast(1).get()).val() || {})[0] ?? null;
 const nowS = () => Math.floor(Date.now() / 1000);
 
 async function lineApi(path, body, method = "POST") {
@@ -51,7 +53,7 @@ async function lineApi(path, body, method = "POST") {
     if (!r.ok) console.error("line api", path, r.status);
     return r.ok;
   } catch (e) {
-    console.error("line api", path, e.message);   // network error or timeout: the caller goes on
+    console.error("line api", path, e.name);
     return false;
   }
 }
@@ -122,32 +124,16 @@ async function status(deviceId) {
   return line.flexStatus(snap, Date.now() / 1000, "https://liff.line.me/" + LIFF_ID.value()) || line.formatStatus(snap, Date.now() / 1000);
 }
 
-async function ask(lineUserId, deviceId, question) {
-  const day = new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10);   // Bangkok date
-  // one node per user holding only today's count, so old days do not pile up
-  const used = await db().ref("aiUse/" + lineUserId).transaction((cur) => ({ [day]: ((cur && cur[day]) || 0) + 1 }));
-  if (used.snapshot.val()[day] > AI_PER_DAY) return C.T.quota(AI_PER_DAY);
-  const fallback = C.T.aiDown;
-  const [snapshot, cause] = await Promise.all([status(deviceId), val("devices/" + deviceId + "/cause/latest")]);
-  const context = (typeof snapshot === "string" ? snapshot : snapshot.altText) + "\n" + line.formatCause(cause, Date.now() / 1000);
-  showLoading(lineUserId);   // not awaited: the answer must not wait for it (lineApi never throws)
-  try {
-    const r = await fetch(LLM_API() + "/v1beta/models/" + LLM_MODEL.value() + ":generateContent", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_KEY.value() },
-      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: line.buildPrompt(question, context) }] }], generationConfig: { maxOutputTokens: 1024, temperature: 0.3, thinkingConfig: { thinkingLevel: "minimal" } } }),
-      signal: AbortSignal.timeout(AI_TIMEOUT_MS),
-    });
-    if (!r.ok) { console.error("llm", r.status); return fallback; }
-    const body = await r.json();
-    const text = line.extractAnswer(body);
-    if (!text) console.error("llm empty answer", line.finishReason(body));
-    return text || C.T.aiUnsure;
-  } catch (e) {
-    console.error("llm", e.message);
-    return fallback;
-  }
-}
+const assistant = () => createAssistant({
+  ref: (path) => db().ref(path), lastChild, log: console, now: nowS,
+  onStart: showLoading,   // start the loading indicator without delaying the reply
+  callModel: (body) => fetch(LLM_API() + "/v1beta/models/" + LLM_MODEL.value() + ":generateContent", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_KEY.value() },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(AI_TIMEOUT_MS),
+  }),
+});
 
 async function unlink(lineUserId, uid) {
   await db().ref().update({ ["lineLinks/" + lineUserId]: null, ["users/" + uid + "/line"]: null });
@@ -173,7 +159,7 @@ async function answer(lineUserId, c) {
     await db().ref("devices/" + id + "/config").update(line.fanConfig(c.arg, linked.uid, Date.now() / 1000));
     return c.arg === "auto" ? C.T.fanAuto : C.T.fanSet(c.arg);
   }
-  return ask(lineUserId, id, c.arg);
+  return assistant().ask(lineUserId, linked.uid, id, c.arg);
 }
 
 async function dropOldEvents(now) {
@@ -221,6 +207,8 @@ async function handleEvent(ev) {
   if (ev.message.type !== "text") {
     return reply(ev.replyToken, (await val("lineLinks/" + ev.source.userId)) ? line.HELP : line.HOW_TO_LINK);
   }
+  const urgent = urgentReply(ev.message.text);
+  if (urgent) return reply(ev.replyToken, line.withQuickReplies(urgent));
   let text;
   try {
     const cmd = line.parseCommand(ev.message.text);
