@@ -1,3 +1,4 @@
+const { AsyncLocalStorage } = require("node:async_hooks");
 const { createHash, randomBytes, randomInt, randomUUID } = require("node:crypto");
 const { HttpsError } = require("firebase-functions/v2/https");
 const { changeAccount, membersOf, memberCap, validKey, RATE_WINDOW_MS, RATE_MAX } = require("./device-accounts");
@@ -8,6 +9,10 @@ const CODE_PATTERN = /^[A-Z0-9]{4}-?[A-Z0-9]{4}$/;
 const REQUEST_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const DEVICE_EMAIL = /^device-(.+)@devices\.airraikordee\.example$/i;
 const BUILT_IN_DEVICE = "airraikordee-01";
+const SESSION_MS = 12 * 3_600_000;
+const SHARED_EMAIL = "team-admin@airraikordee.example";
+const SHARED_NODE = "admin_shared_accounts";
+const AUDIT_VIEW = 100;
 const AI_PER_USER = 15;
 const AI_BUDGET_PATH = "ops/ai";
 const BUDGETS = {
@@ -19,6 +24,7 @@ const DEVICE_FIELDS = ["created_ts", "owner_uid", "members", "health", "config",
   "telemetry/node1/latest/ts", "telemetry/node2/latest/ts"];
 const ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
 
+const actor = new AsyncLocalStorage();
 const bangkok = (now) => new Date(now + 7 * 3_600_000).toISOString();
 const entries = (value) => Object.entries(value || {});
 const deviceEmail = (id) => `device-${id}@devices.airraikordee.example`;
@@ -28,9 +34,14 @@ const missing = () => error("not-found", "ไม่พบรายการน�
 const retry = () => error("aborted", "รายการกำลังดำเนินการ ลองใหม่อีกครั้ง");
 const unavailable = () => error("unavailable", "ระบบขัดข้อง ลองใหม่อีกครั้ง");
 
+// Only the shared account is listed under SHARED_NODE; a listed or well-known shared account without a future expiry is refused.
 async function authorize(root, auth, request, kind, now) {
   const uid = request.auth?.uid;
   if (!uid) throw error("unauthenticated", "กรุณาเข้าสู่ระบบ");
+  const signedIn = request.auth.token?.auth_time;
+  if (typeof signedIn !== "number" || !Number.isFinite(signedIn) || now - signedIn * 1000 >= SESSION_MS) {
+    throw error("unauthenticated", "เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่");
+  }
   if (!validKey(uid) || (await root.child(`admin_users/${uid}`).get()).val() !== true) {
     throw error("permission-denied", "บัญชีนี้ไม่มีสิทธิ์เข้าถึง");
   }
@@ -44,13 +55,26 @@ async function authorize(root, auth, request, kind, now) {
   if (record.disabled || DEVICE_EMAIL.test(record.email ?? "")) {
     throw error("permission-denied", "บัญชีนี้ไม่มีสิทธิ์เข้าถึง");
   }
+  const listed = (await root.child(`${SHARED_NODE}/${uid}`).get()).val();
+  const shared = listed !== null && listed !== undefined || record.email === SHARED_EMAIL;
+  const expiresAt = shared ? listed?.expiresAt : null;
+  if (shared && !(typeof expiresAt === "number" && Number.isFinite(expiresAt) && now < expiresAt)) {
+    throw error("permission-denied", "บัญชีกลางนี้หมดอายุแล้ว");
+  }
   const limited = await root.child(`admin_limits/${uid}/${kind}`).transaction((current) => {
     if (!current || now - current.started >= 60_000) return { started: now, count: 1 };
     if (current.count >= (kind === "read" ? 60 : 20)) return;
     return { ...current, count: current.count + 1 };
   });
   if (!limited.committed) throw error("resource-exhausted", "ทำรายการบ่อยเกินไป ลองใหม่ในอีกสักครู่");
-  return uid;
+  return { uid, shared, expiresAt: shared ? expiresAt : null };
+}
+
+function cleanName(value) {
+  if (value === undefined || value === null) return null;
+  const name = typeof value === "string" ? value.normalize("NFC").replace(/\s+/g, " ").trim() : "";
+  if (!name || [...name].length > 40 || /[\p{C}]/u.test(name)) throw invalid();
+  return name;
 }
 
 function timestamp(value) {
@@ -142,13 +166,14 @@ function userLimits(uid, lineId, aiUse, limits, now) {
 }
 
 async function snapshot(root, auth, request, now = Date.now()) {
-  await authorize(root, auth, request, "read", now);
-  const [records, state, ai, line] = await Promise.all([
+  const me = await authorize(root, auth, request, "read", now);
+  const [records, state, ai, line, trail] = await Promise.all([
     listAuth(auth),
     readAll(root, ["users", "claims", "admin_claims", "admin_devices", "admin_config/test_devices",
       "aiUse", "device_account_limits"]),
     readBudget(root, "ai", now),
     readBudget(root, "line", now),
+    root.child("admin_audit").orderByKey().limitToLast(AUDIT_VIEW).get(),
   ]);
   state.admin_config = { test_devices: state["admin_config/test_devices"] };
   const ids = deviceIds(state);
@@ -201,10 +226,18 @@ async function snapshot(root, auth, request, now = Date.now()) {
       return { code, claimId: metadata?.claimId ?? null, deviceId: claim.deviceId, used: claim.used,
         note: metadata?.note ?? null, createdAt: metadata?.createdAt ?? null, expiresAt: metadata?.expiresAt ?? null };
     }).sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0) || a.code.localeCompare(b.code));
-  return { at: now, devices, accounts, claims, budgets: { ai, line } };
+  const audit = entries(trail.val()).map(([id, item]) => ({ id, ts: timestamp(item.ts), uid: String(item.uid ?? ""),
+    who: accountsByUid.get(item.uid)?.email ?? null, by: typeof item.by === "string" ? item.by : null,
+    action: String(item.action ?? ""), target: String(item.target ?? ""), status: item.status === "failed" ? "failed" : "done",
+    shared: item.shared === true })).sort((a, b) => (b.ts ?? 0) - (a.ts ?? 0) || (a.id < b.id ? 1 : -1));
+  return { at: now, devices, accounts, claims, budgets: { ai, line }, audit,
+    me: { shared: me.shared, expiresAt: me.expiresAt } };
 }
 
-const auditEntry = (uid, action, target, before, after, now) => ({ uid, action, target, before, after, ts: now });
+const auditEntry = (uid, action, target, before, after, now) => {
+  const { by, shared } = actor.getStore() ?? {};
+  return { uid, action, target, before, after, ts: now, ...(by ? { by } : {}), ...(shared ? { shared: true } : {}) };
+};
 
 function newCode() {
   const raw = Array.from({ length: 8 }, () => ALPHABET[randomInt(ALPHABET.length)]).join("");
@@ -536,6 +569,9 @@ async function manageAuth(root, auth, input, uid, now, auditId) {
     if (!validKey(target) || target === uid) throw invalid();
     record = await findAuth(auth, "getUser", target);
     if (DEVICE_EMAIL.test(record?.email ?? "")) throw missing();
+    if (actor.getStore()?.shared && await read(root, `admin_users/${target}`) === true) {
+      throw error("permission-denied", "บัญชีกลางจัดการบัญชีผู้ดูแลไม่ได้");
+    }
   }
   if (!record) throw missing();
   if (!device && stopping && input.confirmation !== (record.email || record.uid)) {
@@ -618,9 +654,15 @@ async function changeBudget(root, input, uid, now, auditId) {
 }
 
 async function mutate(root, auth, request, now = Date.now()) {
-  const uid = await authorize(root, auth, request, "write", now);
+  const { uid, shared } = await authorize(root, auth, request, "write", now);
   const input = request.data;
   if (!input || typeof input !== "object") throw invalid();
+  const by = cleanName(input.by);
+  if (shared && !by) throw error("failed-precondition", "ระบุชื่อผู้ใช้งานก่อนทำรายการ");
+  return actor.run({ by, shared }, () => dispatch(root, auth, input, uid, now));
+}
+
+async function dispatch(root, auth, input, uid, now) {
   const auditId = root.child("admin_audit").push().key;
   switch (input.action) {
   case "provision": return provision(root, auth, input, uid, now, auditId);

@@ -8,7 +8,8 @@
     "test": "vitest run src",
     "screenshots": "node scripts/screenshots.mjs",
     "test:browser": "node --test scripts/browser.test.mjs",
-    "test:bootstrap": "node --test scripts/grant-admin.test.mjs"
+    "test:bootstrap": "node --test scripts/grant-admin.test.mjs",
+    "test:team": "node --test scripts/make-team-admin.test.mjs"
   },
   "dependencies": {
     "@fontsource/ibm-plex-sans-thai": "^5.2.0",

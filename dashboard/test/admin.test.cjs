@@ -49,6 +49,10 @@ function fixture(seed = {}, options = {}) {
   function ref(path, query = {}) {
     const inspect = () => {
       const value = path.reduce((node, segment) => node?.[segment], state);
+      if (query.byKey) {
+        const keys = Object.keys(value ?? {}).sort().slice(-query.limit);
+        return Object.fromEntries(keys.map((key) => [key, value[key]]));
+      }
       if (query.key) return Object.fromEntries(Object.entries(value ?? {}).filter(([, entry]) =>
         entry[query.key] >= query.min && entry[query.key] <= query.max));
       return structuredClone(value ?? null);
@@ -84,6 +88,8 @@ function fixture(seed = {}, options = {}) {
       orderByChild: (key) => ref(path, { ...query, key }),
       startAt: (min) => ref(path, { ...query, min }),
       endAt: (max) => ref(path, { ...query, max }),
+      orderByKey: () => ref(path, { ...query, byKey: true }),
+      limitToLast: (limit) => ref(path, { ...query, limit }),
     };
   }
   const client = {
@@ -118,8 +124,10 @@ function fixture(seed = {}, options = {}) {
     reads,
     transactions,
     read: () => structuredClone(state),
-    operation: (data, uid = "key", now = NOW) => mutate(root, client, { auth: { uid }, data }, now),
-    list: (uid = "key") => snapshot(root, client, { auth: { uid } }, NOW),
+    operation: (data, uid = "key", now = NOW, signedIn = now / 1000) =>
+      mutate(root, client, { auth: { uid, token: { auth_time: signedIn } }, data }, now),
+    list: (uid = "key", now = NOW, signedIn = now / 1000) =>
+      snapshot(root, client, { auth: { uid, token: { auth_time: signedIn } } }, now),
     anonymous: () => snapshot(root, client, {}, NOW),
   };
 }
@@ -474,4 +482,78 @@ test("project counters and settings need an admin and the typed phrase, and audi
     { period: TODAY, value: 40 }, { enabled: "unset", cap: 100 },
     { period: "2026-12", value: 120 }, { enabled: "unset", cap: "unset" },
   ]);
+});
+
+const SHARED_END = Date.UTC(2026, 11, 8, 16, 59, 59);
+const sharedSeed = { admin_users: { key: true, team: true }, admin_shared_accounts: { team: { expiresAt: SHARED_END } } };
+const withTeam = (seed = sharedSeed) => {
+  const db = fixture(seed);
+  db.auth.set("team", { uid: "team", email: "team-admin@airraikordee.example", disabled: false });
+  return db;
+};
+const cap = (by) => ({ action: "cap", deviceId: DEVICE, cap: 8, ...(by === undefined ? {} : { by }) });
+
+test("a non-admin is denied even when it knows the shared account name", async () => {
+  const db = withTeam();
+  await assert.rejects(db.list("b"), { code: "permission-denied" });
+  await assert.rejects(db.operation(cap("Cho"), "b"), { code: "permission-denied" });
+  await assert.rejects(db.operation(cap("Cho"), "a"), { code: "permission-denied" });
+});
+
+test("the shared admin is allowed before expiry and its entries carry the session name", async () => {
+  const db = withTeam();
+  const view = await db.list("team");
+  assert.deepEqual(view.me, { shared: true, expiresAt: SHARED_END });
+  assert.deepEqual(await db.operation(cap("  Cho  "), "team"), { ok: true });
+  const [entry] = Object.values(db.read().admin_audit);
+  assert.equal(entry.uid, "team");
+  assert.equal(entry.by, "Cho");
+  assert.equal(entry.shared, true);
+  const after = await db.list("key");
+  assert.deepEqual(after.me, { shared: false, expiresAt: null });
+  assert.deepEqual(after.audit.map(({ by, who, action, shared }) => ({ by, who, action, shared })),
+    [{ by: "Cho", who: "team-admin@airraikordee.example", action: "cap", shared: true }]);
+});
+
+test("the shared admin must give a valid name and cannot manage admin accounts", async () => {
+  const db = withTeam();
+  await assert.rejects(db.operation(cap(), "team"), { code: "failed-precondition" });
+  await assert.rejects(db.operation(cap("   "), "team"), { code: "invalid-argument" });
+  await assert.rejects(db.operation(cap("x".repeat(41)), "team"), { code: "invalid-argument" });
+  await assert.rejects(db.operation(cap("a\u0000b"), "team"), { code: "invalid-argument" });
+  await assert.rejects(db.operation({ action: "account", uid: "key", disabled: true, confirmation: "key@example.com", by: "Lee" }, "team"),
+    { code: "permission-denied" });
+  assert.equal(db.auth.get("key").disabled, false);
+  assert.equal(db.read().admin_audit, undefined);
+});
+
+test("the shared admin expires at its own flag and only that account is affected", async () => {
+  const db = withTeam();
+  const late = SHARED_END + 1;
+  await assert.rejects(db.operation(cap("Cho"), "team", late), { code: "permission-denied" });
+  await assert.rejects(db.list("team", late), { code: "permission-denied" });
+  assert.deepEqual(await db.operation(cap("Farn"), "key", late), { ok: true });
+  assert.equal((await db.list("key", late)).me.shared, false);
+});
+
+test("extending the flag restores access and a missing or invalid flag denies the shared account", async () => {
+  const db = withTeam();
+  const late = SHARED_END + 1;
+  await db.root.child("admin_shared_accounts/team/expiresAt").set(late + 3_600_000);
+  assert.deepEqual(await db.operation(cap("Cho"), "team", late), { ok: true });
+  for (const flag of [{ team: {} }, { team: { expiresAt: "9999999999999" } }, { team: true }]) {
+    const broken = withTeam({ admin_users: { key: true, team: true }, admin_shared_accounts: flag });
+    await assert.rejects(broken.list("team"), { code: "permission-denied" });
+  }
+  const unlisted = withTeam({ admin_users: { key: true, team: true } });
+  await assert.rejects(unlisted.list("team"), { code: "permission-denied" });
+});
+
+test("a disabled shared account and a session older than 12 hours are refused", async () => {
+  const db = withTeam();
+  await assert.rejects(db.list("key", NOW, NOW / 1000 - 12 * 3600), { code: "unauthenticated" });
+  assert.ok(await db.list("key", NOW, NOW / 1000 - 12 * 3600 + 1));
+  await assert.rejects(db.operation(cap("Cho"), "team", NOW, NOW / 1000 - 13 * 3600), { code: "unauthenticated" });
+  db.auth.get("team").disabled = true;
+  await assert.rejects(db.list("team"), { code: "permission-denied" });
 });
