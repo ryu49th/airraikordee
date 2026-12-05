@@ -9,7 +9,12 @@ export function createOnlineStore(nav: { onLine: boolean } = navigator) {
     get: () => browser && !failed && !unreachable,
     subscribe(l: () => void) { listeners.add(l); return () => { listeners.delete(l); }; },
     reportFetch(ok: boolean) { if (failed === !ok) return; failed = !ok; emit(); },
-    reportProbe(ok: boolean) { if (unreachable === !ok) return; unreachable = !ok; emit(); },
+    reportProbe(ok: boolean) {
+      // an answer from the site outranks an older failure or a missed online event
+      if (ok ? browser && !failed && !unreachable : unreachable) return;
+      if (ok) { browser = true; failed = unreachable = false; } else unreachable = true;
+      emit();
+    },
     setBrowser(on: boolean) { if (on === browser && (!on || !(failed || unreachable))) return; browser = on; if (on) failed = unreachable = false; emit(); },
   };
 }
@@ -26,7 +31,10 @@ export function watchReachable(check: () => Promise<boolean>, report: (ok: boole
     if (!stopped) report(ok);
   };
   const timer = setInterval(tick, every);
-  return () => { stopped = true; clearInterval(timer); };
+  // ask at once when the browser hints at a change instead of waiting for the next turn
+  const hints: [EventTarget | undefined, string][] = [[globalThis.window, "online"], [globalThis.window, "offline"], [globalThis.document, "visibilitychange"]];
+  hints.forEach(([target, name]) => target?.addEventListener(name, tick));
+  return () => { stopped = true; clearInterval(timer); hints.forEach(([target, name]) => target?.removeEventListener(name, tick)); };
 }
 export async function siteReachable(url: string) {
   const abort = new AbortController(), timer = setTimeout(() => abort.abort(), 5000);
