@@ -114,7 +114,7 @@ async function link(lineUserId, code) {
     await db().ref().update({ ["users/" + uid + "/linkcode"]: code, ["users/" + uid + "/linkcode_ts"]: ts }).catch(() => {});   // give the code back
     return C.T.linkFailed;
   }
-  if (old && old.userId !== lineUserId) await pushBudget().session(false)(old.userId, C.T.linkedElsewhere);
+  if (old && old.userId !== lineUserId) await pushBudget().session()(old.userId, C.T.linkedElsewhere);
   if (id && menuAfter()) await lineApi("user/" + lineUserId + "/richmenu/" + menuAfter(), {});
   return id
     ? C.T.linkedWithDevice

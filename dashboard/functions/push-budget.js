@@ -1,7 +1,6 @@
 const ROOT = "ops/linePush";
 const DEFAULT_CAP = 250;
-const DEFAULT_DAILY_CAP = 50;
-const CRIT_RESERVE = 50;
+const DEFAULT_DAILY_CAP = 60;
 const DAY_S = 24 * 3600;
 const WINDOW_S = { pm_high: 3600, filter_clogged: DAY_S, node_offline: DAY_S, sensor_fail: 6 * 3600, uart_fail: 3600, charge_cut_temp: 3600, charge_fault: 3600, battery_low: 6 * 3600 };
 const RECOVERED_AFTER_S = 5 * 60;
@@ -35,13 +34,13 @@ function createPushBudget({ ref, lineGet, send, log, now }) {
   const skip = (reason, month = monthKey(now())) =>
     add(ROOT + "/skipped/" + month + "/" + reason, 1).catch((e) => log.error("line push skip count", e.message));
 
-  async function logStop(reason, month, limit) {
-    const r = await ref(ROOT + "/stopLogged/" + month + "/" + reason).transaction((c) => (c ? undefined : now()));
-    if (r.committed) log.warn(reason === "cap" ? "LINE push stopped: monthly cap reached" : "LINE push stopped for non-critical messages: the rest is reserved for critical ones", { month, limit });
+  async function logStop(month, limit) {
+    const r = await ref(ROOT + "/stopLogged/" + month + "/cap").transaction((c) => (c ? undefined : now()));
+    if (r.committed) log.warn("LINE push stopped: monthly cap reached", { month, limit });
   }
 
   // one session per event: LINE's own numbers are read once however many recipients there are
-  function session(critical) {
+  function session() {
     let usage;
     return async function push(to, message) {
       const day = dayKey(now());
@@ -56,22 +55,20 @@ function createPushBudget({ ref, lineGet, send, log, now }) {
         if (!enabled) { await skip("disabled", month); return false; }
         const daily = await ref(dailyPath).transaction((c) => {
           const used = count(c) ?? 0;
-          return critical || used < dailyCap ? used + 1 : undefined;
+          return used < dailyCap ? used + 1 : undefined;
         });
         if (!daily.committed) { await skip("daily", month); return false; }
         dailyReserved = true;
         const line = await (usage ??= lineUsage());
         const limit = Math.min(cap, line.limit ?? cap);
-        const stopAt = critical ? limit : limit - CRIT_RESERVE;
         // storing the higher figure keeps concurrent reservations from all passing on the same LINE reading
         const r = await ref(path).transaction((c) => {
           const used = Math.max(c || 0, line.used);
-          return used < stopAt ? used + 1 : undefined;
+          return used < limit ? used + 1 : undefined;
         });
         if (!r.committed) {
-          const reason = Math.max((await read(path)) || 0, line.used) >= limit ? "cap" : "reserve";
-          await skip(reason, month);
-          await logStop(reason, month, limit);
+          await skip("cap", month);
+          await logStop(month, limit);
           return false;
         }
         monthlyReserved = true;
@@ -122,4 +119,4 @@ function createPushBudget({ ref, lineGet, send, log, now }) {
   return { session, claim, skip, settings };
 }
 
-module.exports = { createPushBudget, monthKey, DEFAULT_CAP, DEFAULT_DAILY_CAP, CRIT_RESERVE };
+module.exports = { createPushBudget, monthKey, DEFAULT_CAP, DEFAULT_DAILY_CAP };
