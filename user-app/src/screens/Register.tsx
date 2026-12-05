@@ -3,6 +3,7 @@ import { ScanLine, Keyboard, ChevronLeft, Check } from "lucide-react";
 import type { Backend } from "../lib/backend";
 import { BackendError } from "../lib/backend";
 import { normalizeClaimCode } from "../lib/logic.js";
+import { SignOutButton } from "../ui/SignOutButton";
 import { Avatar } from "../ui/kit";
 import { codeFromQr, codeOf, getScanner } from "../lib/scan";
 
@@ -38,7 +39,7 @@ export function Register({ be, onDone, initial = "login", notice, onCancel }: { 
   return (
     <section className="entry-surface register-surface relative flex h-full flex-col" aria-label="ลงทะเบียนอุปกรณ์">
       <div className="entry-card register-card relative flex min-h-0 flex-1 flex-col px-6 pt-[max(18px,env(safe-area-inset-top))] pb-[max(18px,env(safe-area-inset-bottom))]">
-        <div className="h-11">{onCancel && step === initial ? <button onClick={onCancel} aria-label="ยกเลิก" className="grid size-11 place-items-center rounded-full bg-glass"><ChevronLeft size={20} /></button> : back && <button onClick={() => { setErr(null); setStep(back); }} aria-label="ย้อนกลับ" className="grid size-11 place-items-center rounded-full bg-glass"><ChevronLeft size={20} /></button>}</div>
+        <div className="flex min-h-11 items-start justify-between gap-2"><div>{onCancel && step === initial ? <button onClick={onCancel} aria-label="ยกเลิก" className="grid size-11 place-items-center rounded-full bg-glass"><ChevronLeft size={20} /></button> : back && <button onClick={() => { setErr(null); setStep(back); }} aria-label="ย้อนกลับ" className="grid size-11 place-items-center rounded-full bg-glass"><ChevronLeft size={20} /></button>}</div>{be.signOut && !busy && <SignOutButton signOut={be.signOut} />}</div>
 
         {step === "login" && (
           <div className="flex flex-1 flex-col">

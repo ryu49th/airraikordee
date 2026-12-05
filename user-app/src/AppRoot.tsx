@@ -10,16 +10,17 @@ import { useWideLayout, visiblePanel, type Panel } from "./lib/layout";
 import { isLinkedAddRoute, type Route } from "./lib/route";
 import { Home } from "./screens/Home";
 import { Members } from "./screens/Members";
+import { SignOutButton } from "./ui/SignOutButton";
 import { SheetHost } from "./ui/Sheet";
 
 const Details = lazy(() => import("./screens/Details"));
 const shell = "entry-surface grid h-full place-items-center px-8 text-center bg-[#13222f] text-ink-dim";
 
-function Notice({ title, text, action, onAction }: { title: string; text: string; action: string; onAction: () => void }) {
+function Notice({ title, text, action, onAction, signOut }: { signOut?: () => Promise<void>; title: string; text: string; action: string; onAction: () => void }) {
   return (
     <div className={shell} role="alert">
       <div className="entry-card"><h1 className="text-[22px] font-semibold text-ink">{title}</h1><p className="mt-2 text-[16px]">{text}</p>
-        <button onClick={onAction} className="mt-6 min-h-12 rounded-full bg-white px-8 text-[16px] font-semibold text-[#12222e]">{action}</button></div>
+        <button onClick={onAction} className="mt-6 min-h-12 rounded-full bg-white px-8 text-[16px] font-semibold text-[#12222e]">{action}</button>{signOut && <div className="mx-auto mt-3 max-w-48"><SignOutButton signOut={signOut} /></div>}</div>
     </div>
   );
 }
@@ -94,9 +95,9 @@ export function AppRoot({ be, modal = true, phone = false, start = null }: { be:
       <div className={wide ? "web-layout h-full" : "mx-auto h-full max-w-[480px]"}>
         {loadErr || (error && error.code !== "denied") ? <Notice title="เชื่อมต่อไม่ได้" text="ตรวจอินเทอร์เน็ตแล้วลองใหม่อีกครั้ง" action="ลองใหม่" onAction={() => setReload((n) => n + 1)} />
           : houseId === undefined ? <div className={shell}>กำลังเปิด…</div>
-          : missing ? <Notice title="ไม่พบเครื่อง" text="เครื่องที่ผูกกับบัญชีนี้อาจถูกถอดแล้ว" action="ลองใหม่" onAction={() => setReload((n) => n + 1)} />
+          : missing ? <Notice title="ไม่พบเครื่อง" signOut={be.signOut} text="เครื่องที่ผูกกับบัญชีนี้อาจถูกถอดแล้ว" action="ลองใหม่" onAction={() => setReload((n) => n + 1)} />
           : isLinkedAddRoute(route, houseId) ? (
-            <Notice title={ALREADY_HAS_DEVICE} text="ใช้เครื่องร่วมกันได้ด้วยรหัสเชิญ" action="ชวนคนในบ้าน" onAction={() => {
+            <Notice title={ALREADY_HAS_DEVICE} signOut={be.signOut} text="ใช้เครื่องร่วมกันได้ด้วยรหัสเชิญ" action="ชวนคนในบ้าน" onAction={() => {
               setRoute(null);
               setSelection("members");
             }} />

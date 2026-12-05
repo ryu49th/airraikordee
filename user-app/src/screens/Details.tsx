@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import { DetachDevice, type Detach } from "./DetachDevice";
+import { SignOutButton } from "../ui/SignOutButton";
 import { Sheet } from "../ui/Sheet";
 import { boxMode } from "../lib/logic.js";
 import * as Tabs from "@radix-ui/react-tabs";
@@ -255,7 +256,7 @@ function Settings({ be, house, onDetach }: { be: Backend; house: House; onDetach
           : <button onClick={() => be.lineLinkCode!().then(setLinkCode, () => setNote({ ok: false, text: "สร้างรหัสไม่สำเร็จ" }))} className="mt-3 min-h-11 w-full rounded-full border border-glass-line">สร้างรหัส</button>}
       </Card>}
       <DetachDevice house={house} uid={be.me().id} onDetach={onDetach} label="ถอดพัดลมฟอกอากาศนี้ออกจากบัญชี" />
-      {be.signOut && <button onClick={() => void be.signOut!()} className="min-h-11 w-full rounded-full border border-glass-line">ออกจากระบบ</button>}
+      {be.signOut && <SignOutButton signOut={be.signOut} />}
       <div role="status" aria-live="polite" className="pointer-events-none sticky bottom-2 flex min-h-9 justify-center">
         {note && <span className={"rounded-full bg-[#1b2836] px-4 py-2 text-[14px] shadow-lg " + (note.ok ? "text-[#5fd4a0]" : "text-danger")}>{note.text}</span>}
       </div>
