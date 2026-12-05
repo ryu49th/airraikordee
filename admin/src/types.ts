@@ -41,7 +41,7 @@ export type Snapshot = { at: number; devices: Device[]; accounts: Account[]; cla
 export type Provisioned = { deviceId: string; code?: string; password?: string }
 export type Mutation =
   | { action: 'provision'; requestId: string }
-  | { action: 'createClaim'; deviceId: string; note: string; days: number }
+  | { action: 'createClaim'; deviceId: string; note: string; days: number | null }
   | { action: 'revokeClaim'; deviceId: string; code: string }
   | { action: 'cap'; deviceId: string; cap: number }
   | { action: 'unlink'; deviceId: string; uid: string; confirmation: string; acknowledged: boolean; nextUid?: string }

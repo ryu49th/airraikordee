@@ -243,6 +243,8 @@ test("parallel provisioning deduplicates requests and skips existing Auth addres
 test("claim creation validates input and keeps expiry and notes outside the claim", async () => {
   const db = fixture();
   await assert.rejects(db.operation({ action: "createClaim", deviceId: DEVICE, note: "", days: 0 }), { code: "invalid-argument" });
+  const kept = await db.operation({ action: "createClaim", deviceId: DEVICE, note: "", days: null });
+  assert.match(kept.code, /^[A-Z0-9]{4}-[A-Z0-9]{4}$/);
   await assert.rejects(db.operation({ action: "createClaim", deviceId: "..", note: "", days: 7 }), { code: "invalid-argument" });
   await assert.rejects(db.operation({ action: "createClaim", deviceId: "absent", note: "", days: 7 }), { code: "not-found" });
   const { code } = await db.operation({ action: "createClaim", deviceId: DEVICE, note: "  ทดสอบ  ", days: 7 });

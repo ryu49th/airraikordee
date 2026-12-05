@@ -102,7 +102,7 @@ export function OperationDialog({ operation, close, mutate, scope, offline, comp
       switch (operation.type) {
         case 'provision': input = { action: operation.type, requestId: requestId(scope) }; break
         case 'createClaim': input = { action: operation.type, deviceId: operation.device.id,
-          note: String(fields.get('note') || ''), days: Number(fields.get('days')) }; break
+          note: String(fields.get('note') || ''), days: fields.get('days') ? Number(fields.get('days')) : null }; break
         case 'cap': input = { action: operation.type, deviceId: operation.device.id, cap: Number(fields.get('cap')) }; break
         case 'unlink': input = { action: operation.type, deviceId: operation.device.id, uid: operation.account.uid,
           confirmation: typed, acknowledged, ...(transferring ? { nextUid: String(fields.get('nextUid') || '') } : {}) }; break
@@ -139,7 +139,7 @@ export function OperationDialog({ operation, close, mutate, scope, offline, comp
         {type === 'provision' && <p>ระบบจะออก ID เครื่อง รหัสผ่านสำหรับ Jetson และรหัสลงทะเบียน</p>}
         {type === 'createClaim' && <>
           <label>หมายเหตุ<input name="note" maxLength={120} placeholder="ระบุว่าจะส่งรหัสให้ใคร" /></label>
-          <label>หมดอายุใน (วัน)<input name="days" type="number" min="1" max="365" defaultValue="7" required /></label>
+          <label>หมดอายุใน (วัน) เว้นว่าง = ไม่หมดอายุ<input name="days" type="number" min="1" max="365" /></label>
         </>}
         {type === 'cap' && <label>จำนวนบัญชีสูงสุด<input name="cap" type="number" min={Math.max(1, operation.device.memberUids.length)} max="100" defaultValue={operation.device.cap} required /></label>}
         {type === 'revokeClaim' && <p>ยกเลิก <strong className="mono">{operation.claim.code}</strong> สำหรับเครื่อง {operation.claim.deviceId}</p>}

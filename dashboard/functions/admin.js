@@ -460,7 +460,7 @@ async function changeDevice(root, auth, input, uid, now, auditId) {
   const { action, deviceId, code, note, days, cap } = input;
   if (!validKey(deviceId) || deviceId.length > 80) throw invalid();
   if (action === "createClaim" && (typeof note !== "string" || note.trim().length > 120 ||
-      !Number.isInteger(days) || days < 1 || days > 365)) throw invalid();
+      days !== null && (!Number.isInteger(days) || days < 1 || days > 365))) throw invalid();
   if (action === "revokeClaim" && (typeof code !== "string" || !CODE_PATTERN.test(code))) throw invalid();
   if (action === "cap" && (!Number.isInteger(cap) || cap < 1 || cap > 100)) throw invalid();
   if (action === "unlink" && (!validKey(input.uid) || (input.nextUid !== undefined && !validKey(input.nextUid)))) throw invalid();
@@ -485,7 +485,7 @@ async function changeDevice(root, auth, input, uid, now, auditId) {
   };
   if (action === "createClaim") {
     await known();
-    const expiresAt = now + days * DAY;
+    const expiresAt = days === null ? null : now + days * DAY;
     const reserved = await reserveCode(root, deviceId, note.trim(), expiresAt, now);
     try {
       await root.update({
