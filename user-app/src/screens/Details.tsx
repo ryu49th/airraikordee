@@ -230,7 +230,7 @@ function Settings({ be, house, onDetach }: { be: Backend; house: House; onDetach
       </Card>}
       <Card>
         <div className="flex items-baseline justify-between"><label htmlFor={uid + "pma"} className="text-[16px] font-semibold">แจ้งเตือนเมื่อฝุ่นเกิน</label><span className="tabular-nums">{pm} µg/m³</span></div>
-        <Slider.Root className="relative mt-3 flex h-11 touch-none items-center" min={15} max={100} step={5} value={[pm]} disabled={pmCommand.status === "pending"} onValueChange={([v]) => setPm(v)} onValueCommit={([v]) => save(pmCommand, () => be.setPmAlert(house.id, v), () => setPm(d.pmAlert))} aria-label="ระดับฝุ่นที่แจ้งเตือน">
+        <Slider.Root data-no-pull className="relative mt-3 flex h-11 touch-none items-center" min={15} max={100} step={5} value={[pm]} disabled={pmCommand.status === "pending"} onValueChange={([v]) => setPm(v)} onValueCommit={([v]) => save(pmCommand, () => be.setPmAlert(house.id, v), () => setPm(d.pmAlert))} aria-label="ระดับฝุ่นที่แจ้งเตือน">
           <Slider.Track className="relative h-1.5 grow rounded-full bg-white/20"><Slider.Range className="absolute h-full rounded-full bg-white" /></Slider.Track>
           <Slider.Thumb id={uid + "pma"} className="block size-7 rounded-full bg-white shadow" aria-label="ระดับฝุ่นที่แจ้งเตือน" />
         </Slider.Root>

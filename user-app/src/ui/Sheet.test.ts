@@ -66,3 +66,43 @@ it("cancels a settling close when switching to the inline layout", () => {
   vi.advanceTimersByTime(200);
   expect(close).not.toHaveBeenCalled();
 });
+
+function pointer(el: Element, type: string, x: number, y: number) {
+  act(() => { el.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 2, pointerType: "touch", isPrimary: true, button: 0, clientX: x, clientY: y })); });
+}
+
+function openTouchSheet() {
+  renderSheet(false, vi.fn(), createSheetDrag());
+  const dialog = host.querySelector<HTMLElement>('[role="dialog"]')!;
+  Object.defineProperty(dialog, "offsetHeight", { value: 400 });
+  dialog.setPointerCapture = () => {};
+  const scroller = document.createElement("div");
+  const child = document.createElement("p");
+  scroller.append(child);
+  dialog.append(scroller);
+  return { dialog, scroller, child };
+}
+
+it("keeps dragging when a child loses its implicit touch capture", () => {
+  const { dialog, child } = openTouchSheet();
+  pointer(child, "pointerdown", 10, 300);
+  pointer(child, "pointermove", 10, 340);
+  pointer(child, "lostpointercapture", 10, 340);
+  pointer(dialog, "pointermove", 10, 500);
+  expect(dialog.style.transform).toBe("translateY(200px)");
+  pointer(dialog, "pointerup", 10, 500);
+  expect(dialog.style.transform).toBe("translateY(100%)");
+});
+
+it("leaves the gesture to the content when it is scrolled or moving sideways", () => {
+  const { dialog, scroller, child } = openTouchSheet();
+  scroller.scrollTop = 20;
+  pointer(child, "pointerdown", 10, 300);
+  pointer(child, "pointermove", 10, 500);
+  expect(dialog.style.transform).toBe("");
+  scroller.scrollTop = 0;
+  pointer(child, "pointerdown", 10, 300);
+  pointer(child, "pointermove", 80, 320);
+  pointer(child, "pointermove", 80, 500);
+  expect(dialog.style.transform).toBe("");
+});
