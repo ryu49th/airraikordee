@@ -7,6 +7,11 @@ End-user app for normal home users: one air-quality status and the fan on the fi
 - `/` shows two pretend phones (owner and member) with a fake LINE chat each; `?view=app` shows only the app, `?view=line` only the chat.
 - Windows demo: `run-demo.bat` starts Lee's dashboard on :8000 and this app on :8001 side by side.
 
+## LIFF entry pages
+- `/register` and `/add` (also `#/add` and `?liff.state=/add`) open the app on registration. `/add` works when a house already exists.
+- `VITE_LIFF_ID` at build time turns LIFF on; without it, or outside LINE, a banner says the data is sample data.
+- `user-app/firebase.json` has the SPA rewrite. Not deployed: the hosting address and the LIFF endpoint are still to be chosen.
+
 ## Layers
 - `src/lib/backend.ts`: the one interface the screens use (houses, claim, invite, fan, night, history, alerts).
 - `src/lib/world.ts`: mock backend. One shared in-memory world; every phone listens to it, so a change by one person reaches the others like Firebase listeners. Sensor values move on their own; "cook" and "device offline" buttons exist for the demo.

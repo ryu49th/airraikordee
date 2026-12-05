@@ -11,8 +11,8 @@ const bg = "linear-gradient(170deg,#1c5d63,#173a52 55%,#13222f)";
 const field = "min-h-12 w-full rounded-xl border border-glass-line bg-black/25 px-4 text-[18px] tracking-wider";
 const primary = "min-h-12 w-full rounded-full bg-white text-[16px] font-semibold text-[#12222e] disabled:opacity-60";
 
-export function Register({ be, onDone }: { be: Backend; onDone: (h: House) => void }) {
-  const [step, setStep] = useState<Step>("login");
+export function Register({ be, onDone, initial = "login", onCancel }: { be: Backend; onDone: (h: House) => void; initial?: "login" | "code"; onCancel?: () => void }) {
+  const [step, setStep] = useState<Step>(initial);
   const [mode, setMode] = useState<"scan" | "type">("scan");
   const [code, setCode] = useState("");
   const [room, setRoom] = useState("ห้องนั่งเล่น");
@@ -29,7 +29,7 @@ export function Register({ be, onDone }: { be: Backend; onDone: (h: House) => vo
 
   return (
     <section className="relative flex h-full flex-col px-6 pt-[max(18px,env(safe-area-inset-top))] pb-[max(18px,env(safe-area-inset-bottom))]" style={{ background: bg }} aria-label="ลงทะเบียนอุปกรณ์">
-      <div className="h-11">{back && <button onClick={() => { setErr(null); setStep(back); }} aria-label="ย้อนกลับ" className="grid size-11 place-items-center rounded-full bg-glass"><ChevronLeft size={20} /></button>}</div>
+      <div className="h-11">{onCancel && step === initial ? <button onClick={onCancel} aria-label="ยกเลิก" className="grid size-11 place-items-center rounded-full bg-glass"><ChevronLeft size={20} /></button> : back && <button onClick={() => { setErr(null); setStep(back); }} aria-label="ย้อนกลับ" className="grid size-11 place-items-center rounded-full bg-glass"><ChevronLeft size={20} /></button>}</div>
 
       {step === "login" && (
         <div className="flex flex-1 flex-col">

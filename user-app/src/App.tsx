@@ -2,6 +2,9 @@ import { useEffect, useMemo, useState } from "react";
 import { DEMO_CODE, PEOPLE, World, mockBackend } from "./lib/world";
 import { AppRoot } from "./AppRoot";
 import { LineChat } from "./line/LineChat";
+import { startLiff, type LiffState } from "./lib/liff";
+import { routeOf, type Route } from "./lib/route";
+import type { Backend } from "./lib/backend";
 import { duration, onOff, simChips, simState, toggleCooking, toggleOnline } from "./lib/sim";
 
 const q = new URLSearchParams(location.search);
@@ -25,6 +28,17 @@ function Phone({ children, label }: { children: React.ReactNode; label: string }
   );
 }
 
+function Entry({ be, route }: { be: Backend; route: Route }) {
+  const [liff, setLiff] = useState<LiffState | null>(null);
+  useEffect(() => { void startLiff(import.meta.env.VITE_LIFF_ID).then(setLiff); }, []);
+  return (
+    <div className="mx-auto flex h-full max-w-[480px] flex-col">
+      {liff && liff !== "line" && <p role="status" className="bg-[#e8d36a] px-3 py-1 text-center text-[13px] text-[#2a2200]">{liff === "failed" ? "เปิด LINE ไม่สำเร็จ กำลังแสดงข้อมูลตัวอย่าง" : "ไม่ได้เปิดใน LINE กำลังแสดงข้อมูลตัวอย่าง"}</p>}
+      <div className="min-h-0 flex-1"><AppRoot be={be} start={route} /></div>
+    </div>
+  );
+}
+
 export default function App() {
   const world = useMemo(() => {
     const w = new World();
@@ -36,11 +50,13 @@ export default function App() {
   const mom = useMemo(() => mockBackend(world, "p-mom"), [world]);
   const [who, setWho] = useState<"p-mai" | "p-mom">("p-mai");
   const view = q.get("view");
+  const route = routeOf(location);
   const [, setTick] = useState(0);
   useEffect(() => { const t = setInterval(() => setTick((n) => n + 1), 1000); return () => clearInterval(t); }, []);
   const sim = simState(world);
   const chips = simChips(sim);
 
+  if (route) return <Entry be={mai} route={route} />;
   if (view === "app") return <div className="mx-auto h-full max-w-[480px]"><AppRoot be={mai} /></div>;
   if (view === "line") return <div className="mx-auto h-full max-w-[480px]"><LineChat be={mai} /></div>;
 

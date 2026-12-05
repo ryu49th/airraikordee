@@ -3,6 +3,7 @@ import { MotionConfig } from "framer-motion";
 import type { Backend, House } from "./lib/backend";
 import { useHouse } from "./lib/useHouse";
 import { Register } from "./screens/Register";
+import type { Route } from "./lib/route";
 import { Home } from "./screens/Home";
 import { Members } from "./screens/Members";
 import { SheetHost } from "./ui/Sheet";
@@ -19,7 +20,8 @@ function Notice({ title, text, action, onAction }: { title: string; text: string
   );
 }
 
-export function AppRoot({ be, modal = true }: { be: Backend; modal?: boolean }) {
+export function AppRoot({ be, modal = true, start = null }: { be: Backend; modal?: boolean; start?: Route }) {
+  const [adding, setAdding] = useState(start === "add");
   const [houseId, setHouseId] = useState<string | null | undefined>(undefined);
   const [loadErr, setLoadErr] = useState(false);
   const [removed, setRemoved] = useState(false);
@@ -37,6 +39,7 @@ export function AppRoot({ be, modal = true }: { be: Backend; modal?: boolean }) 
     <MotionConfig reducedMotion="user">
       {loadErr || (error && error.code !== "denied") ? <Notice title="เชื่อมต่อไม่ได้" text="ตรวจอินเทอร์เน็ตแล้วลองใหม่อีกครั้ง" action="ลองใหม่" onAction={load} />
         : houseId === undefined ? <div className={shell}>กำลังเปิด…</div>
+        : adding ? <Register be={be} initial={houseId ? "code" : "login"} onCancel={houseId ? () => setAdding(false) : undefined} onDone={(h: House) => { setAdding(false); setHouseId(h.id); }} />
         : houseId === null ? (removed ? <Notice title="คุณไม่ได้อยู่ในบ้านนี้แล้ว" text="เจ้าของเชิญคุณออก ถ้าเป็นความผิดพลาด ขอรหัสเชิญใหม่จากเจ้าของ" action="ตกลง" onAction={() => setRemoved(false)} />
             : <Register be={be} onDone={(h: House) => setHouseId(h.id)} />)
         : !house ? <div className={shell}>กำลังโหลดข้อมูล…</div>
