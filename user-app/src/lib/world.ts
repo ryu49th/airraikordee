@@ -3,6 +3,7 @@ import {
   Backend, BackendError, Activity, AlertRow, Device, FanMode, House, HistoryPoint, Member, Person, Range, Reading, Unsub,
 } from "./backend";
 import { causeLabel } from "./logic.js";
+import { FULL_MESSAGE, isFull } from "./members";
 
 export const DEMO_CODE = "AB12-CD34";
 const norm = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, "").replace(/(.{4})(?=.)/, "$1-");
@@ -94,6 +95,7 @@ export class World {
       if (h.invite && h.invite.code === code) {
         if (h.invite.expiresTs < now) throw new BackendError("bad_code", "รหัสเชิญหมดอายุแล้ว");
         if (!h.members.some((m) => m.personId === personId)) {
+          if (isFull(h.members.length)) throw new BackendError("house_full", FULL_MESSAGE);
           h.members.push({ personId, role: "member", joinedTs: now, online: true });
           this.log(h, personId, "เข้าร่วมบ้าน");
         }
@@ -243,6 +245,7 @@ export function mockBackend(world: World, personId: string): Backend {
       let out = { code: "", expiresTs: 0 };
       world.mutate(id, personId, null, (h, m) => {
         if (m.role !== "owner") throw new BackendError("denied", "เฉพาะเจ้าของเชิญได้");
+        if (isFull(h.members.length)) throw new BackendError("house_full", FULL_MESSAGE);
         const chars = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
         let c = ""; for (let i = 0; i < 6; i++) c += chars[Math.floor(Math.random() * chars.length)];
         out = { code: c, expiresTs: world.now() + 86400 };

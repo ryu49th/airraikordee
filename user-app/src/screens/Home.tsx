@@ -6,6 +6,7 @@ import { useNow } from "../lib/useHouse";
 import { Ring } from "../ui/Ring";
 import { Airflow } from "../ui/Airflow";
 import { Avatar, Seg, Card, timeAgo } from "../ui/kit";
+import { topMembers } from "../lib/members";
 import { bandStyle, hintFor, OFFLINE_BG } from "../ui/theme";
 
 const FAN: { id: FanMode; label: string }[] = [{ id: "quiet", label: "เงียบ" }, { id: "auto", label: "อัตโนมัติ" }, { id: "strong", label: "แรง" }];
@@ -37,7 +38,8 @@ export function Home({ be, house, paused, onDetails, onMembers }: { be: Backend;
           <p className="text-[13px] text-ink-dim">{house.name}</p>
         </div>
         <button onClick={onMembers} aria-label={`สมาชิกในบ้าน ${house.members.length} คน`} className="flex min-h-11 items-center gap-2 rounded-full bg-glass px-3">
-          <span className="flex -space-x-1">{house.members.slice(0, 3).map((m) => <Avatar key={m.personId} p={house.people[m.personId]} size={30} ring all={ppl} />)}</span>
+          <span className="flex -space-x-1">{topMembers(house).shown.map((m) => <Avatar key={m.personId} p={house.people[m.personId]} size={30} ring all={ppl} />)}</span>
+          {topMembers(house).more > 0 && <span aria-hidden className="grid min-h-[30px] min-w-[30px] place-items-center rounded-full bg-white/20 px-1.5 text-[13px] font-semibold tabular-nums">+{topMembers(house).more}</span>}
           <Users size={16} aria-hidden />
         </button>
       </header>

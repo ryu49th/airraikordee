@@ -5,6 +5,7 @@ import { BackendError } from "../lib/backend";
 import { Avatar, Card, timeAgo } from "../ui/kit";
 import { Sheet } from "../ui/Sheet";
 import { useNow } from "../lib/useHouse";
+import { filterMembers, SEARCH_FROM } from "../lib/members";
 
 type Ask = { kind: "transfer" | "remove" | "leave"; pid: string };
 
@@ -18,6 +19,7 @@ export function Members({ be, house, onClose, onLeft, onLeaving }: { be: Backend
   const [ask, setAsk] = useState<Ask | null>(null);
   const [menu, setMenu] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [q, setQ] = useState("");
   const [inviting, setInviting] = useState(false);
   const trig = useRef<HTMLElement | null>(null);
   const ask_ = (a: Ask) => (e: React.MouseEvent<HTMLElement>) => { trig.current = e.currentTarget; setAsk(a); };
@@ -52,15 +54,19 @@ export function Members({ be, house, onClose, onLeft, onLeaving }: { be: Backend
         <button ref={closeBtn} onClick={onClose} aria-label="ปิด" className="grid size-11 place-items-center rounded-full bg-glass"><X size={20} /></button>
       </header>
       <div className="scroll-y flex-1 space-y-4 px-5 pb-8 pt-4">
+        {house.members.length >= SEARCH_FROM && (
+          <input type="search" value={q} onChange={(e) => setQ(e.target.value)} aria-label="ค้นหาสมาชิก" placeholder="ค้นหาสมาชิก" className="min-h-11 w-full rounded-full border border-glass-line bg-transparent px-4 text-[16px]" />
+        )}
         <Card>
-          {house.members.map((m) => {
+          {filterMembers(house, q).length === 0 && <p className="py-3 text-[14px] text-ink-dim">ไม่พบสมาชิกที่ตรงกับคำค้น</p>}
+          {filterMembers(house, q).map((m) => {
             const p = house.people[m.personId];
             const other = owner && p.id !== me.id;
             return (
               <div key={m.personId} className="border-b border-glass-line py-2 last:border-0">
                 <div className="flex min-h-14 items-center gap-3">
                   <Avatar p={p} size={38} all={ppl} />
-                  <div className="flex-1"><div className="text-[16px]">{p.name}{p.id === me.id && <span className="text-ink-dim"> (คุณ)</span>}</div>
+                  <div className="min-w-0 flex-1"><div className="break-words text-[16px] [overflow-wrap:anywhere]">{p.name}{p.id === me.id && <span className="text-ink-dim"> (คุณ)</span>}</div>
                     <div className="text-[13px] text-ink-dim">{m.role === "owner" ? "เจ้าของ" : "สมาชิก"} · เข้าร่วม {timeAgo(m.joinedTs, now)}</div></div>
                   {other && <button aria-expanded={menu === p.id} onClick={() => setMenu(menu === p.id ? null : p.id)} className="min-h-11 rounded-full border border-glass-line px-4 text-[14px]">จัดการ</button>}
                 </div>

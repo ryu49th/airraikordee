@@ -4,6 +4,7 @@ import { get, limitToLast, onValue, orderByKey, push, query, ref, set, update } 
 import {
   Backend, BackendError, Device, FanMode, House, HistoryPoint, Member, Person, Range, Reading, Unsub, AlertRow,
 } from "./backend";
+import { FULL_MESSAGE, isFull } from "./members";
 import { causeLabel, normalizeClaimCode, pmShown, alertList, feedbackRecord, uiCmdRecord } from "./logic.js";
 
 type J = Record<string, any> | null;
@@ -57,6 +58,9 @@ export class FirebaseBackend implements Backend {
     const inv = await val(this.db, `invites/${code}`);
     if (!inv) throw new BackendError("bad_code", "ไม่พบรหัสเชิญนี้");
     if (num(inv.expiresTs)! < Date.now() / 1000) throw new BackendError("bad_code", "รหัสเชิญหมดอายุแล้ว");
+    // client-side check for a clear message; the database rules enforce the same cap (not security by itself)
+    const members = (await val(this.db, `devices/${inv.deviceId}/members`)) ?? {};
+    if (!members[this.uid] && isFull(Object.keys(members).length)) throw new BackendError("house_full", FULL_MESSAGE);
     const me = this.me();
     await update(ref(this.db), {
       [`users/${this.uid}/devices/${inv.deviceId}`]: { code: "invite:" + code },
@@ -192,6 +196,7 @@ export class FirebaseBackend implements Backend {
     const chars = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
     const bytes = crypto.getRandomValues(new Uint8Array(6));
     const code = Array.from(bytes, (b) => chars[b % 32]).join("");
+    if (isFull(Object.keys((await val(this.db, `devices/${id}/members`)) ?? {}).length)) throw new BackendError("house_full", FULL_MESSAGE);
     const expiresTs = Math.floor(Date.now() / 1000) + 86400;
     // the code is stored twice on purpose: invites/(code) lets the joiner look it up without listing, devices/(id)/invite shows it to members
     await update(ref(this.db), { [`invites/${code}`]: { deviceId: id, expiresTs, by: this.uid }, [`devices/${id}/invite`]: { code, expiresTs } });

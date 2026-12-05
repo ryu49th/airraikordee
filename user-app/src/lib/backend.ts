@@ -52,7 +52,7 @@ export type Range = "1h" | "24h" | "7d";
 export type Unsub = () => void;
 
 export class BackendError extends Error {
-  constructor(public code: "bad_code" | "code_used" | "offline" | "denied" | "not_found", msg: string) { super(msg); }
+  constructor(public code: "bad_code" | "code_used" | "house_full" | "offline" | "denied" | "not_found", msg: string) { super(msg); }
 }
 
 export interface Backend {
