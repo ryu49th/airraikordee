@@ -34,6 +34,9 @@ Publishes ab/gw/voice {ts, sid, text, intent, source, reply, ok, latency_s} afte
 Keys in .env: STT_API_KEY and TTS_API_KEY (one Google Cloud API key may serve both, with the Speech-to-Text and
 Text-to-Speech APIs enabled), and the key of the LLM fallback picked by `voice.llm` in config.yaml:
 GEMINI_API_KEY for "gemini" (Google AI Studio) or AI_API_KEY for "claude".
+Without STT_API_KEY, `voice.stt` picks the speech-to-text: "google_web" (default: Google's free web speech service,
+no key, `pip3 install --user SpeechRecognition==3.8.1` + `apt install flac`) or "gemini" (GEMINI_API_KEY). Without TTS_API_KEY, replies are spoken with
+gTTS (free Google Translate voice, no key, needs internet and `pip3 install --user "gTTS<2.3"` + ffmpeg).
 
 Run on the Jetson from gateway/:  python3 -m voice.voice
 """
@@ -64,7 +67,8 @@ STT_URL = "https://speech.googleapis.com/v1/speech:recognize"
 TTS_URL = "https://texttospeech.googleapis.com/v1/text:synthesize"
 CLAUDE_URL = "https://api.anthropic.com/v1/messages"
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent"
-CLAUDE_MODEL = "claude-opus-5-5"
+CLAUDE_MODEL = "claude-opus-5-5"   # default; config voice.claude_model overrides (e.g. claude-haiku-5-5)
+NO_FALLBACK_MODELS = ("claude-haiku-",)  # server-side refusal fallbacks are not offered for these
 
 INTENTS = ("aim", "fan_up", "fan_down", "why", "stop", "unknown")
 PAN_LIMIT = 180.0
@@ -85,9 +89,13 @@ DEFAULTS = {
     "cause_fresh_s": 600,        # a cause younger than this is answered at once
     "cause_wait_s": 20,          # otherwise wait this long for cause_rules
     "llm": "gemini",             # LLM for sentences without a keyword: "gemini" or "claude"
+    "claude_model": "claude-opus-5-5",
     "gemini_model": "gemini-2.5-flash",
     "player": "aplay -q",        # + " -D plughw:<card>" for the USB speaker, see README
     "volume": 1.0,
+    "wake_sound": "",            # WAV played on the wake word instead of the chime (e.g. a greeting)
+    "gtts_lang": "th",           # gTTS voice for Thai text; text without Thai letters uses "en"
+    "stt": "google_web",         # without STT_API_KEY: "google_web" (free, no key) or "gemini"
 }
 
 # Every fixed sentence the unit can say; `--prepare` turns each into a cached WAV so they work offline.
@@ -348,6 +356,117 @@ class GoogleTts(object):
         return p
 
 
+STT_PROMPT = ("Transcribe exactly what the person says in this recording. They speak Thai or English. "
+              "Reply with only their words, no quotes, labels or notes. If nobody speaks, reply with an empty line.")
+
+
+class GeminiStt(object):
+    """Speech-to-text with Gemini (the clip goes inline as a WAV), for when there is no Google Cloud STT key."""
+
+    def __init__(self, api_key, session, cfg):
+        self.api_key = api_key
+        self.session = session
+        self.c = cfg
+
+    def transcribe(self, pcm, rate):
+        if len(pcm) < rate * 2 // 5:  # under 0.2 s: Node 1 heard no speech
+            return ""
+        if not self.api_key:
+            raise CloudError("GEMINI_API_KEY not set")
+        body = {"contents": [{"role": "user", "parts": [
+                    {"text": STT_PROMPT},
+                    {"inlineData": {"mimeType": "audio/wav",
+                                    "data": base64.b64encode(wav_bytes(pcm, rate)).decode("ascii")}}]}],
+                "generationConfig": {"temperature": 0, "maxOutputTokens": 256,
+                                     "thinkingConfig": {"thinkingBudget": 0}}}
+        try:
+            r = self.session.post(GEMINI_URL % self.c["gemini_model"], json=body,
+                                  headers={"x-goog-api-key": self.api_key, "content-type": "application/json"},
+                                  timeout=self.c["llm_timeout_s"])
+            data = r.json()
+        except Exception as e:
+            raise CloudError("Gemini speech-to-text unreachable: %s" % type(e).__name__)
+        if r.status_code != 200:
+            err = (data.get("error") or {}) if isinstance(data, dict) else {}
+            raise CloudError("Gemini speech-to-text error %s: %s" % (r.status_code, err.get("message", "")[:200]))
+        for cand in data.get("candidates") or []:
+            parts = (cand.get("content") or {}).get("parts") or []
+            text = "".join(p.get("text", "") for p in parts if not p.get("thought")).strip().strip('"')
+            return text
+        return ""
+
+
+class GoogleWebStt(object):
+    """Speech-to-text with Google's free web speech service through the SpeechRecognition package (no key).
+    `language` th-TH also returns English words, so one request covers both."""
+
+    def __init__(self, cfg):
+        self.c = cfg
+
+    def transcribe(self, pcm, rate):
+        if len(pcm) < rate * 2 // 5:  # under 0.2 s: Node 1 heard no speech
+            return ""
+        try:
+            import speech_recognition as sr
+        except ImportError:
+            raise CloudError("SpeechRecognition not installed (pip3 install --user SpeechRecognition==3.8.1)")
+        audio = sr.AudioData(pcm, rate, 2)
+        try:
+            return sr.Recognizer().recognize_google(audio, language=self.c["language"]).strip()
+        except sr.UnknownValueError:
+            return ""
+        except Exception as e:  # RequestError (offline / refused), missing flac binary
+            raise CloudError("web speech-to-text failed: %s" % e)
+
+
+def has_thai(text):
+    return any(u"\u0e00" <= ch <= u"\u0e7f" for ch in text or "")
+
+
+class GttsTts(object):
+    """Text -> WAV with gTTS (Google Translate voice: free, no key, online). Cached like GoogleTts."""
+
+    def __init__(self, cfg, cache_dir):
+        self.c = cfg
+        self.cache_dir = cache_dir
+
+    def lang(self, text):
+        return self.c.get("gtts_lang", "th") if has_thai(text) else "en"
+
+    def path(self, text):
+        key = "gtts|%s|%s" % (self.lang(text), text)
+        return os.path.join(self.cache_dir, hashlib.sha1(key.encode("utf-8")).hexdigest()[:16] + ".wav")
+
+    def cached(self, text):
+        p = self.path(text)
+        return p if os.path.isfile(p) else None
+
+    def synthesize(self, text):
+        p = self.path(text)
+        if os.path.isfile(p):
+            return p
+        try:
+            from gtts import gTTS
+        except ImportError:
+            raise CloudError("gTTS not installed (pip3 install --user \"gTTS<2.3\")")
+        mp3 = io.BytesIO()
+        try:
+            gTTS(text, lang=self.lang(text)).write_to_fp(mp3)
+        except Exception as e:
+            raise CloudError("gTTS failed: %s" % type(e).__name__)
+        if not os.path.isdir(self.cache_dir):
+            os.makedirs(self.cache_dir)
+        tmp = p + ".tmp.wav"
+        try:
+            subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", "pipe:0", "-ar", "22050", "-ac", "1", tmp],
+                           input=mp3.getvalue(), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           timeout=30, check=True)
+        except Exception as e:
+            raise CloudError("cannot convert gTTS audio: %s" % type(e).__name__)
+        os.replace(tmp, p)
+        return p
+
+
 LLM_SCHEMA = {
     "type": "object",
     "properties": {
@@ -370,19 +489,25 @@ Pick the command they meant:
 - stop: stop / turn off
 - unknown: none of these
 
-reply: one short, friendly spoken sentence in Thai, at most 15 words, polite with ครับ. For a command, confirm it \
-(the unit acts on it). For unknown, answer briefly if it is a simple question about air or the purifier, \
+reply: one short, friendly spoken sentence in the language they used (Thai or English), at most 15 words; in Thai \
+be polite with ครับ. For a command, confirm it (the unit acts on it). For unknown, answer briefly if it is a simple question about air or the purifier, \
 otherwise say you can only turn, change the fan, explain the dust, or stop."""
 
 
-def build_llm_request(text):
-    return {
-        "model": CLAUDE_MODEL,
+def uses_fallbacks(model):
+    return not model.startswith(NO_FALLBACK_MODELS)
+
+
+def build_llm_request(text, model=CLAUDE_MODEL):
+    body = {
+        "model": model,
         "max_tokens": 1024,
         "output_config": {"effort": "low", "format": {"type": "json_schema", "schema": LLM_SCHEMA}},
-        "fallbacks": "default",
         "messages": [{"role": "user", "content": LLM_PROMPT % text.replace('"', "'")}],
     }
+    if uses_fallbacks(model):
+        body["fallbacks"] = "default"
+    return body
 
 
 def parse_llm_response(body):
@@ -417,10 +542,13 @@ class ClaudeIntent(object):
         if not self.api_key:
             raise CloudError("AI_API_KEY not set")
         try:
-            r = self.session.post(CLAUDE_URL, json=build_llm_request(text), timeout=self.c["llm_timeout_s"],
-                                  headers={"x-api-key": self.api_key, "anthropic-version": "2026-10-21",
-                                           "anthropic-beta": "server-side-fallback-2026-07-01",
-                                           "content-type": "application/json"})
+            model = self.c.get("claude_model") or CLAUDE_MODEL
+            headers = {"x-api-key": self.api_key, "anthropic-version": "2026-10-21",
+                       "content-type": "application/json"}
+            if uses_fallbacks(model):
+                headers["anthropic-beta"] = "server-side-fallback-2026-07-01"
+            r = self.session.post(CLAUDE_URL, json=build_llm_request(text, model), timeout=self.c["llm_timeout_s"],
+                                  headers=headers)
             body = r.json()
         except Exception as e:
             raise CloudError("LLM unreachable: %s" % e)
@@ -611,6 +739,10 @@ class Voice(object):
         log.info("wake word")
         if self.night:
             return  # quiet at night: no chime
+        sound = self.c.get("wake_sound")
+        if sound and os.path.isfile(sound):
+            threading.Thread(target=self.player.play, args=(sound,), daemon=True).start()
+            return
         threading.Thread(target=self.player.play_bytes, args=(chime_wav(), "chime.wav"), daemon=True).start()
 
     def on_audio(self, topic, msg):
@@ -890,9 +1022,18 @@ def main():
     session = requests.Session()
     stt_key = secret("STT_API_KEY") or secret("GOOGLE_API_KEY")
     tts_key = secret("TTS_API_KEY") or stt_key
-    stt = GoogleStt(stt_key, session, c)
-    tts = GoogleTts(tts_key, session, c, cache)
+    gemini_key = secret("GEMINI_API_KEY") or secret("GOOGLE_API_KEY")
+    if stt_key:
+        stt = GoogleStt(stt_key, session, c)
+    elif c.get("stt") == "gemini":
+        stt = GeminiStt(gemini_key, session, c)
+    else:
+        stt = GoogleWebStt(c)
+    tts = GoogleTts(tts_key, session, c, cache) if tts_key else GttsTts(c, os.path.join(data, "gtts_cache"))
     llm = make_llm(c, secret, session)
+    pulse = "/run/user/%d/pulse/native" % os.getuid()
+    if "PULSE_SERVER" not in os.environ and os.path.exists(pulse):
+        os.environ["PULSE_SERVER"] = "unix:" + pulse  # paplay from a system service reaches the user's speaker
     player = Player(c, os.path.join(data, "voice_tmp"))
 
     if args.prepare:
@@ -917,7 +1058,9 @@ def main():
         print(json.dumps({"text": text, "intent": intent, "llm_reply": reply}, ensure_ascii=False))
         return
 
-    for name, key in (("STT_API_KEY", stt_key), ("TTS_API_KEY", tts_key), (llm.key_name, llm.api_key)):
+    log.info("speech-to-text: %s, text-to-speech: %s, LLM: %s", type(stt).__name__, type(tts).__name__, llm.name)
+    for name, key in ((llm.key_name, llm.api_key),) + ((("GEMINI_API_KEY", gemini_key),)
+                                                         if isinstance(stt, GeminiStt) else ()):
         if not key:
             log.error("%s not set in .env", name)
     client = MqttClient("voice", cfg)

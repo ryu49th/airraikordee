@@ -121,7 +121,9 @@ cause:
 
 # --- voice/voice.py: wake word -> INMP441 clip from Node 1 -> Google STT -> command -> Google TTS (AIR-20) ---
 voice:
-  player: aplay -q                  # USB speaker: add -D plughw:<card>,0 (card number from `aplay -l`)
+  player: paplay                    # PulseAudio default output (Bluetooth headset when connected);
+                                    # aplay -q -D plughw:<card>,0 for a USB speaker without PulseAudio
+  wake_sound: voice/sounds/hello_en.wav   # greeting on the wake word (chime if the file is missing)
   volume: 1.0                       # 0-1, scales the WAV before playing
   language: th-TH
   tts_voice: th-TH-Standard-A       # th-TH-Neural2-C sounds better, smaller free quota
@@ -131,7 +133,9 @@ voice:
   cause_wait_s: 20                  # "ทำไมฝุ่นเยอะ": wait this long for cause_rules
   llm_timeout_s: 15
   llm: gemini                       # sentences without a keyword: gemini (GEMINI_API_KEY) or claude (AI_API_KEY)
-  gemini_model: gemini-2.5-flash    # any model from https://ai.google.dev/gemini-api/docs/models
+  stt: google_web                   # without STT_API_KEY: google_web (free, no key) or gemini (GEMINI_API_KEY)
+  claude_model: claude-haiku-5-5    # fast, cheap spoken replies; claude-opus-5-5 for harder questions
+  gemini_model: gemini-3.5-flash-lite # any model from https://ai.google.dev/gemini-api/docs/models
 
 # --- notify/discord.py: alerts -> Discord webhook (AIR-52); the URL is DISCORD_WEBHOOK_URL in .env ---
 notify:
