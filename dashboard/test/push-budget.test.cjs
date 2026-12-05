@@ -91,8 +91,8 @@ test("the month key follows Bangkok time", () => {
   assert.equal(monthKey(Date.parse("2026-11-30T17:00:00Z") / 1000), "2026-12");
 });
 
-test("missing settings mean enabled with a cap of 250", async () => {
-  assert.deepEqual(await setup().budget.settings(), { enabled: true, cap: 250 });
+test("missing settings mean enabled with monthly and daily defaults", async () => {
+  assert.deepEqual(await setup().budget.settings(), { enabled: true, cap: 250, dailyCap: 50 });
 });
 
 test("the global switch stops every push and counts each recipient", async () => {
@@ -103,6 +103,42 @@ test("the global switch stops every push and counts each recipient", async () =>
   assert.deepEqual(w.skipped(), { disabled: 3 });
   assert.equal(w.count(), null);
   assert.equal(w.db.get("ops/linePush/dedupe"), null);
+});
+
+test("disabled and capped pushes leave the gateway alert unchanged", async () => {
+  const alertPath = "devices/unit/alerts/gateway-key";
+  const alert = { ts: T0, type: "pm_high", level: "warn", title: "PM", text: "PM2.5 50 µg/m³" };
+  for (const [setting, value, reason] of [["enabled", false, "disabled"], ["dailyCap", 0, "daily"], ["monthlyCap", 0, "cap"]]) {
+    const w = setup({ seed: { [alertPath]: alert, ["ops/linePush/" + setting]: value } });
+    await deliverAlert({ val: w.db.val, budget: w.budget, now: () => T0 },
+      "unit", "gateway-key", await w.db.val(alertPath), async () => ({ type: "text", text: "m" }));
+    assert.deepEqual(w.db.get("devices/unit/alerts"), { "gateway-key": alert });
+    assert.deepEqual(w.sent, []);
+    assert.deepEqual(w.skipped(), { [reason]: 1 });
+  }
+});
+
+test("concurrent recipients share the Bangkok daily cap and critical pushes can exceed it", async () => {
+  const w = setup({ seed: { "ops/linePush/dailyCap": 2 }, users: 4 });
+  w.time = Date.parse("2026-12-10T16:59:59Z") / 1000;
+  const normal = w.budget.session(false);
+  await w.alert("charge_fault");
+  assert.equal(w.sent.length, 2);
+  assert.deepEqual(w.skipped(), { daily: 2 });
+  assert.equal(await w.budget.session(true)("U1", "x"), true);
+  assert.equal(w.db.get("ops/linePush/dayCount/2026-12-10"), 3);
+  assert.equal(w.count(), 3);
+  w.time += 1;
+  assert.equal(await normal("U1", "x"), true);
+  assert.equal(w.db.get("ops/linePush/dayCount/2026-12-11"), 1);
+  assert.equal(w.count(), 4);
+});
+
+test("a monthly rejection releases the daily reservation", async () => {
+  const w = setup({ seed: { ...at(250), "ops/linePush/dayCount/2026-12-10": 1 } });
+  assert.equal(await w.budget.session(false)("U1", "x"), false);
+  assert.equal(w.db.get("ops/linePush/dayCount/2026-12-10"), 1);
+  assert.deepEqual(w.skipped(), { cap: 1 });
 });
 
 test("the per-device switch still applies and uses no budget", async () => {
@@ -118,6 +154,7 @@ test("each recipient is counted and a failed send is released", async () => {
   await w.alert("pm_high");
   assert.deepEqual(w.sent.sort(), ["U1", "U3"]);
   assert.equal(w.count(), 2);
+  assert.equal(w.db.get("ops/linePush/dayCount/2026-12-10"), 2);
 });
 
 test("non-critical stops at cap - 50, critical at cap, each logged once a month", async () => {

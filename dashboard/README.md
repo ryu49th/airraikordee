@@ -65,6 +65,11 @@ Blaze plan needed):
 | `lineAlert` | new `devices/{id}/alerts/{key}` | pushes the alert with Thai advice to every linked owner of the unit; records older than 15 minutes are not pushed; `config.notify.line.enabled = false` turns it off |
 | `lineLogin` | HTTPS from the LIFF page | checks the LINE ID token and returns a Firebase custom token for the linked account |
 
+The admin console can switch LINE push and AI on or off and set the LINE push caps. LINE counts each
+recipient toward its monthly and daily usage. Its daily cap defaults to 50 and rolls over at midnight
+in Bangkok. Critical pushes can exceed the daily cap and still use the monthly budget. LINE's own quota
+is managed in the LINE console. The gateway writes in-app alerts independently of push delivery.
+
 **Linking:** the owner signs in on the dashboard, adds the unit, opens Settings > LINE and makes a code
 (`users/(uid)/linkcode`), then sends `เชื่อม <code>` in the chat. The bot uses the code once.
 

@@ -17,6 +17,7 @@ const { activeDeviceOf } = require("./devices");
 const { createPushBudget } = require("./push-budget");
 const { deliverAlert } = require("./alert-delivery");
 const accounts = require("./device-accounts");
+const admin = require("./admin");
 const { cutoffUpdates } = require("./sessions");
 const C = require("./copy");
 const { applyLineProfile, clearLineProfile } = require("./line-profile");
@@ -305,3 +306,7 @@ exports.lineLogin = onRequest({ cors: line.LOGIN_ORIGINS, region: REGION, maxIns
 
 exports.claimDevice = onCall({ region: REGION }, (request) => accounts.claimDevice(db().ref(), request));
 exports.leaveDevice = onCall({ region: REGION }, (request) => accounts.leaveDevice(db().ref(), request));
+
+exports.adminSnapshot = onCall({ region: REGION }, (request) => admin.snapshot(db().ref(), getAuth(), request));
+exports.adminMutate = onCall({ region: REGION, timeoutSeconds: 60 }, (request) => admin.mutate(db().ref(), getAuth(), request));
+exports.adminExpireClaims = onSchedule({ region: REGION, schedule: "every 5 minutes" }, () => admin.expireClaims(db().ref()));

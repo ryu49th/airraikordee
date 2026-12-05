@@ -10,6 +10,8 @@ const MESSAGES = {
   already_has_device: "บัญชีนี้ผูกกับเครื่องแล้ว",
   bad_code: "ไม่พบรหัสนี้",
   code_used: "รหัสนี้ถูกใช้ไปแล้ว",
+  code_expired: "รหัสนี้หมดอายุแล้ว",
+  device_full: "เครื่องนี้มีผู้ใช้ครบแล้ว",
   owner_has_members: "ยังมีสมาชิกในเครื่องนี้",
   not_member: "ไม่พบสมาชิกในเครื่องนี้",
 };
@@ -66,12 +68,18 @@ async function claimDevice(root, request, now = Date.now()) {
     if (!validKey(deviceId) || typeof claim.used !== "boolean") return { error: failed("bad_code") };
     if (claim.used) return sameLink ? { result: { deviceId } } : { error: failed("code_used") };
 
+    const expiresAt = state.admin_claims?.[claimKey]?.expiresAt;
+    if (typeof expiresAt === "number" && expiresAt <= now) return { error: failed("code_expired") };
+
     const device = state.devices?.[deviceId];
     const existingMembers = membersOf(state, deviceId);
+    if (!existingMembers.has(uid) && existingMembers.size >= memberCap(state, deviceId)) {
+      return { error: failed("device_full") };
+    }
     state.users ??= {};
     state.users[uid] ??= {};
     state.users[uid].devices ??= {};
-    state.users[uid].devices[deviceId] = { code: claimKey, ...(room?.trim() ? { room: room.trim() } : {}) };
+    state.users[uid].devices[deviceId] = { code: claimKey, claimedAt: now, ...(room?.trim() ? { room: room.trim() } : {}) };
     state.devices ??= {};
     state.devices[deviceId] ??= {};
     if (!device?.owner_uid && existingMembers.size <= 1) {
@@ -125,26 +133,8 @@ async function leaveDevice(root, request, now = Date.now()) {
 
     const deleteForAll = isOwner && action === "deleteForAll";
     const released = deleteForAll || members.size === 0;
-    if (device) {
-      if (released) {
-        delete device.owner_uid;
-        delete device.members;
-      } else {
-        if (device.members) delete device.members[uid];
-        if (isOwner) {
-          device.owner_uid = target;
-          device.members ??= {};
-          device.members[target] ??= true;
-        }
-      }
-    }
-
     members.add(uid);
-    for (const removedUid of deleteForAll ? members : [uid]) {
-      const user = state.users?.[removedUid];
-      if (user?.devices) delete user.devices[deviceId];
-      if (user?.selected_device === deviceId) delete user.selected_device;
-    }
+    removeDeviceLinks(state, deviceId, deleteForAll ? members : [uid], released ? null : isOwner ? target : device?.owner_uid);
 
     state.admin_audit ??= {};
     const performed = released ? (deleteForAll ? "deleteForAll" : "release") : isOwner ? "transfer" : "leave";
@@ -156,4 +146,33 @@ async function leaveDevice(root, request, now = Date.now()) {
   });
 }
 
-module.exports = { claimDevice, leaveDevice };
+function memberCap(state, deviceId) {
+  return state.admin_devices?.[deviceId]?.cap ?? 8;
+}
+
+function removeDeviceLinks(state, deviceId, removed, nextOwner) {
+  const device = state.devices?.[deviceId];
+  if (device) {
+    if (nextOwner === null) {
+      delete device.owner_uid;
+      delete device.members;
+    } else {
+      if (device.members) {
+        for (const uid of removed) delete device.members[uid];
+      }
+      if (nextOwner) {
+        device.owner_uid = nextOwner;
+        device.members ??= {};
+        device.members[nextOwner] ??= true;
+      }
+    }
+  }
+  for (const uid of removed) {
+    const user = state.users?.[uid];
+    if (user?.devices) delete user.devices[deviceId];
+    if (user?.selected_device === deviceId) delete user.selected_device;
+  }
+}
+
+module.exports = { claimDevice, leaveDevice, changeAccount, membersOf, memberCap, removeDeviceLinks, validKey,
+  RATE_WINDOW_MS, RATE_MAX };

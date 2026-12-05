@@ -47,7 +47,7 @@ test("claim uses the token UID and atomically sets membership, room and used cod
   const { root, read } = database(seedClaims());
   assert.deepEqual(await claim(root, "first", " ab12cd34 ", " ห้องนอน "), { deviceId: "one" });
   const state = read();
-  assert.deepEqual(state.users, { first: { devices: { one: { code: "AB12-CD34", room: "ห้องนอน" } } } });
+  assert.deepEqual(state.users, { first: { devices: { one: { code: "AB12-CD34", room: "ห้องนอน", claimedAt: 1000 } } } });
   assert.deepEqual(state.devices.one, { owner_uid: "first", members: { first: true } });
   assert.equal(state.claims["AB12-CD34"].used, true);
   assert.deepEqual(await claim(root, "first", "AB12-CD34", "ignore"), { deviceId: "one" });
