@@ -153,22 +153,25 @@ test("dedupe day key comes from the event time; old days are found by range", ()
   assert.equal(dayKey(now - 86400), "2026-12-02");
 });
 
-test("rich menu cells: ask prompt and the 4-cell menu definition", async () => {
+test("rich menu cells: ask prompt and the menu definitions (4 cells before, 3 after)", async () => {
   assert.deepEqual(parseCommand("ถามผู้ช่วย"), { cmd: "ask_prompt" });
   assert.deepEqual(parseCommand("ช่วยเหลือ"), { cmd: "help" });
   assert.ok(createRequire(import.meta.url)("../functions/line.js").ASK_PROMPT.includes("ห้องฝุ่นเยอะไหม"));
   process.env.LINE_CHANNEL_TOKEN = "x"; process.env.LIFF_ID = "123-abc";
   const { MENUS } = await import("../line/richmenu.mjs");
-  for (const [state, m] of Object.entries(MENUS)) {
-    assert.deepEqual(m.size, { width: 2500, height: 1686 });
-    assert.equal(m.areas.length, 4);
-    assert.deepEqual(m.areas.map((a) => [a.bounds.x, a.bounds.y]), [[0, 0], [1250, 0], [0, 843], [1250, 843]]);
-    assert.equal(m.areas[1].action.uri, "https://liff.line.me/123-abc");
-    assert.equal(m.areas[2].action.text, "ถามผู้ช่วย");
-    assert.equal(m.areas[3].action.text, "ช่วยเหลือ");
+  assert.deepEqual(MENUS.before.size, { width: 2500, height: 1686 });
+  assert.deepEqual(MENUS.before.areas.map((a) => [a.bounds.x, a.bounds.y]), [[0, 0], [1250, 0], [0, 843], [1250, 843]]);
+  assert.deepEqual(MENUS.after.size, { width: 2500, height: 843 });
+  assert.deepEqual(MENUS.after.areas.map((a) => [a.bounds.x, a.bounds.width]), [[0, 833], [833, 833], [1667, 833]]);
+  for (const m of Object.values(MENUS)) {
+    const [open, ask, help] = m.areas.slice(-3).map((a) => a.action);
+    assert.equal(open.uri, "https://liff.line.me/123-abc");
+    assert.equal(ask.text, "ถามผู้ช่วย");
+    assert.equal(help.text, "ช่วยเหลือ");
   }
-  assert.equal(MENUS.before.areas[0].action.label, "ลงทะเบียนเครื่อง");
-  assert.equal(MENUS.after.areas[0].action.label, "เพิ่มเครื่อง");
+  assert.equal(MENUS.before.areas.length, 4);
+  assert.equal(MENUS.after.areas.length, 3);
+  assert.equal(MENUS.before.areas[0].action.label, "ลงทะเบียนพัดลม");
 });
 
 const APP = "https://liff.line.me/123-abc";
