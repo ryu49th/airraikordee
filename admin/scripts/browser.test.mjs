@@ -196,3 +196,14 @@ test('the built console runs under the hosting security headers', async (t) => {
   await page.getByRole('dialog').getByRole('img').waitFor()
   assert.deepEqual(blocked, [])
 })
+
+test('clicking anywhere on a table row selects it', async (t) => {
+  const page = await demo(t)
+  const row = page.locator('.device-table tbody tr').nth(1)
+  await row.locator('td').last().click()
+  await row.locator('.row-button[aria-pressed="true"]').waitFor()
+  await page.getByRole('button', { name: 'ผู้ใช้', exact: true }).click()
+  const account = page.locator('.account-table tbody tr').nth(1)
+  await account.locator('td').nth(2).click()
+  await account.locator('.row-button[aria-pressed="true"]').waitFor()
+})

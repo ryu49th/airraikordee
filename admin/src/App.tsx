@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode, type MouseEvent } from 'react'
 import {
   Activity, ArrowRight, ClipboardList, Boxes, Check, ChevronRight, CircleOff, Download, Fan, Gauge, KeyRound, LockKeyhole,
   LogOut, Plus, QrCode, Radio, RefreshCw, Search, Settings2, Shield, Unlink, Users, X,
@@ -197,11 +197,16 @@ export function Status({ device, now }: { device: Device; now: number }) {
   return <span className={`pill status-${state}`}><span className="dot" />{statusLabels[state]}</span>
 }
 
+// the name button stays the keyboard and screen reader target; its own click must not select twice
+const rowClick = (pick: () => void) => (event: MouseEvent) => {
+  if (!(event.target as Element).closest('button, a, input, select, textarea, label')) pick()
+}
+
 function DeviceTable({ devices, selected, select, now }: { devices: Device[]; selected?: string; select: (id: string) => void; now: number }) {
   if (!devices.length) return <div className="empty"><Boxes size={24} /><p>ไม่พบเครื่อง</p></div>
   return <div className="table-scroll"><table className="device-table">
     <thead><tr><th scope="col">ID เครื่อง</th><th scope="col">สถานะ</th><th scope="col">สัญญาณล่าสุด</th><th scope="col">การผูก</th><th scope="col" className="end">ผู้ใช้</th></tr></thead>
-    <tbody>{devices.map((device) => <tr key={device.id} className={selected === device.id ? 'selected' : ''}>
+    <tbody>{devices.map((device) => <tr key={device.id} className={selected === device.id ? 'selected' : ''} onClick={rowClick(() => select(device.id))}>
       <td><button type="button" className="row-button" onClick={() => select(device.id)} aria-pressed={selected === device.id}><span className="unit-icon"><Fan size={17} /></span><strong className="mono">{device.id}</strong></button><small className="mobile-seen">{age(device.lastSeen, now)}</small></td>
       <td><Status device={device} now={now} /></td>
       <td className="muted">{age(device.lastSeen, now)}</td>
@@ -215,7 +220,7 @@ function AccountTable({ accounts, selected, select }: { accounts: Account[]; sel
   if (!accounts.length) return <div className="empty"><Users size={24} /><p>ไม่พบบัญชี</p></div>
   return <div className="table-scroll"><table className="account-table">
     <thead><tr><th scope="col">บัญชี</th><th scope="col">LINE</th><th scope="col">สถานะ</th><th scope="col" className="end">เครื่อง</th></tr></thead>
-    <tbody>{accounts.map((account) => <tr key={account.uid} className={selected === account.uid ? 'selected' : ''}>
+    <tbody>{accounts.map((account) => <tr key={account.uid} className={selected === account.uid ? 'selected' : ''} onClick={rowClick(() => select(account.uid))}>
       <td><button type="button" className="row-button account-row" onClick={() => select(account.uid)} aria-pressed={selected === account.uid}><strong>{account.name || account.email || account.uid}</strong><small>{account.email}</small></button></td>
       <td>{account.lineId ? 'เชื่อมแล้ว' : '—'}</td><td>{account.disabled ? 'ระงับแล้ว' : 'เปิดใช้งาน'}</td><td className="end">{account.links.length}</td>
     </tr>)}</tbody>

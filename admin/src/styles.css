@@ -88,6 +88,7 @@ tr.selected td { background: #173132; }
 tr:hover td { background: #1b303f; }
 tr.selected td:first-child { box-shadow: inset 3px 0 var(--green); }
 .end { text-align: right; font-variant-numeric: tabular-nums; }
+.device-table tbody tr, .account-table tbody tr { cursor: pointer; }
 .row-button { display: inline-flex; align-items: center; text-align: left; gap: 8px; padding: 2px; border-radius: 4px; }
 .row-button:hover strong { text-decoration: underline; text-underline-offset: 4px; }
 .account-row { display: grid; gap: 0; }
