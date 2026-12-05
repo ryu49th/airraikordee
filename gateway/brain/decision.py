@@ -32,6 +32,8 @@ Alerts (in ab/gw/state.alerts while active; the uploader stores each new one and
   charge_full      Node 2 in FULL
   filter_clogged   health.py's fan_rpm_ratio below `clogged_ratio` for 10 min
   stop_pressed     the stop button is held
+  node1_rebooted   Node 1 restarted (telemetry up_s went back): its head position starts again at 0 wherever the
+                   head is; ends after node1_reboot_show_s or a pan_zero command (ab/gw/ui_cmd {"cmd": "pan_zero"})
   (node_offline comes from health.py and uart_fail from uart_bridge, as one-off ab/gw/alert messages.)
 
 Publishes ab/gw/state {ts, mode, fan_pct, target {pan_deg, tilt_deg}, pm25_corrected, alerts: [...]} every second.
@@ -55,6 +57,7 @@ DEFAULTS = {
     "pm_alert": 35,
     "pm_alert_min": 10,
     "pm_recovered_show_s": 60,
+    "node1_reboot_show_s": 600,  # how long the "Node 1 restarted" alert stays (unless pan_zero is sent)
     "humidity_k": 0.5,
     "fan_table": [[15, 25], [35, 45], [55, 70], [100000, 100]],
     "fan_hysteresis_ugm3": 3,    # step the fan down only this far below a band edge
@@ -67,7 +70,9 @@ DEFAULTS = {
     "aim_deadband_deg": 3,
     "aim_max_step_deg": 10,
     "aim_gain": 0.8,
-    "aim_pan_sign": 1,           # -1 if the head turns AWAY from people (camera/stepper direction flipped)
+    "aim_pan_sign": 1,
+    "follow_person": True,       # false: aim_person mode does not turn the head (the "aim_person" button and
+                                 # "หันมาทางนี้" still turn it once)           # -1 if the head turns AWAY from people (camera/stepper direction flipped)
     "charge_person_window_s": 900,
     "charge_max_temp_c": 45,
     "charge_refresh_s": 30,
@@ -84,16 +89,17 @@ DEFAULTS = {
     "listen_fan_max": 15,
     "voice_hold_s": 600,         # a spoken fan command ("full speed") is kept this long, then the AI/table again
 }
-PAN_LIMIT = 110.0                # head range -110..+110 (same as the Node 1 firmware PAN_LIMIT)
+PAN_LIMIT = 100.0                # head range -100..+100 (same as the Node 1 firmware PAN_LIMIT)
 TILT_LIMIT = 30.0
 
 TITLES = {
     "pm_high": "PM2.5 สูง", "charge_cut_temp": "หยุดชาร์จเพราะร้อนเกิน", "charge_fault": "ที่ชาร์จขัดข้อง",
     "battery_low": "แบตเตอรี่ต่ำ", "charge_full": "ชาร์จเต็มแล้ว", "filter_clogged": "ไส้กรองอุดตัน",
-    "stop_pressed": "กดปุ่มหยุด", "pm_recovered": "ฝุ่นลดแล้ว",
+    "stop_pressed": "กดปุ่มหยุด", "pm_recovered": "ฝุ่นลดแล้ว", "node1_rebooted": "Node 1 รีสตาร์ท",
 }
 LEVELS = {"pm_high": "warn", "charge_cut_temp": "crit", "charge_fault": "crit", "battery_low": "warn",
-          "charge_full": "info", "filter_clogged": "warn", "stop_pressed": "info", "pm_recovered": "info"}
+          "charge_full": "info", "filter_clogged": "warn", "stop_pressed": "info", "pm_recovered": "info",
+          "node1_rebooted": "warn"}
 
 
 def correct_pm(pm25, rh, k):
@@ -170,6 +176,8 @@ class Brain(object):
         self._idle_centred = False
         self._pm_high_since = None
         self._recovered_until = 0
+        self._node1_up = None           # last telemetry up_s
+        self._node1_boot = None         # (time seen, reset reason) of the last Node 1 reboot, until pan_zero
         self._charge_temp_clear_since = None
         self._clogged_since = None
         self.active = {}                 # alert type -> StateAlert
@@ -203,12 +211,27 @@ class Brain(object):
     # --- inputs ---
 
     def on_node1(self, topic, msg):
+        now = self.clock()
         with self._lock:
-            self.node1 = (self.clock(), msg)
+            self.node1 = (now, msg)
+            up = msg.get("up_s")
+            if isinstance(up, (int, float)):
+                # up_s went back, or the first telemetry we see is from a fresh boot
+                if (self._node1_up is None and up < 120) or (self._node1_up is not None and up < self._node1_up - 5):
+                    self._node1_boot = (now, msg.get("reset") or "unknown")
+                    log.warning("Node 1 restarted (reset %s, up %ss): head position may be wrong",
+                                self._node1_boot[1], up)
+                self._node1_up = up
 
     def on_event(self, topic, msg):
         if msg.get("type") == "wake":
             self._listen_until = self.clock() + float(self.c["listen_quiet_s"])
+        if msg.get("type") == "power_on":
+            self._fan_sent = (None, 0.0)            # send the fan speed again at once (Node 1 dropped it while off)
+            self._idle_centred = False
+            log.info("switched on with the remote")
+        elif msg.get("type") == "power_off":
+            log.info("switched off with the remote")
         if msg.get("type") == "stop_pressed":
             log.info("stop button pressed")
 
@@ -262,6 +285,14 @@ class Brain(object):
             log.info("reset_fault sent to Node 2")
         elif cmd == "aim_person":
             self.aim_now()
+        elif cmd == "pan_zero":
+            deg = msg.get("pan_deg", 0.0)
+            deg = float(deg) if isinstance(deg, (int, float)) else 0.0
+            self._cmd1({"cmd": "pan_zero", "pan_deg": deg})
+            with self._lock:
+                self._node1_boot = None
+                self.target["pan_deg"] = deg
+            log.info("pan_zero: Node 1 now counts the head at %.1f deg", deg)
         elif cmd == "survey_now":
             self.mqtt.publish(TOPIC_VISION_CMD, {"cmd": "survey", "reason": "app"})
             log.info("survey requested from the app")
@@ -326,12 +357,16 @@ class Brain(object):
             minutes_of_day(self._setting("night_end")))
         surveying = bool(vision and vision.get("surveying"))
         recent_person = camera_seen is not None and now - camera_seen < self.c["idle_after_s"]
-        mode = "night" if night else "survey" if surveying else "aim_person" if recent_person else "idle"
+        powered_off = bool(node1) and node1.get("power") is False      # "*" on the IR remote switched it off
+        mode = ("off" if powered_off else "night" if night else "survey" if surveying
+                else "aim_person" if recent_person else "idle")
         if mode != self.mode:
             log.info("mode %s -> %s", self.mode, mode)
             self.mode = mode
 
-        if not button:
+        if powered_off:
+            self.fan_pct, self.fan_source, self.fan_reason = 0, "off", "switched off with the remote"
+        elif not button:
             self._decide_fan(now, night)
             self._decide_aim(now, mode, vision, node1)
         self._decide_charge(now, node1, node2, seen)
@@ -418,7 +453,7 @@ class Brain(object):
                 log.info("nobody for %d min: head back to the room centre", self.c["idle_after_s"] // 60)
             return
         self._idle_centred = False
-        if mode != "aim_person" or not vision or not node1:
+        if mode != "aim_person" or not self.c["follow_person"] or not vision or not node1:
             return  # night keeps the last aim; survey belongs to vision.py
         persons = vision.get("persons") or []
         if not persons:
@@ -531,6 +566,12 @@ class Brain(object):
         self._set_alert("filter_clogged", clogged, now, "รอบพัดลมเหลือ %d%% ของไส้กรองใหม่ ควรเปลี่ยนไส้กรอง"
                         % int((ratio or 0) * 100))
         self._set_alert("stop_pressed", button, now, "ปุ่มหยุดถูกกดค้างไว้ เครื่องหยุดพัดลมและมอเตอร์")
+        with self._lock:
+            boot = self._node1_boot
+        rebooted = boot is not None and now - boot[0] < float(self.c["node1_reboot_show_s"])
+        self._set_alert("node1_rebooted", rebooted, now,
+                        "Node 1 รีสตาร์ท (%s) ตำแหน่งหัวอาจคลาดเคลื่อน หมุนหัวไปด้านหน้าแล้วสั่ง pan_zero"
+                        % (boot[1] if boot else ""))
 
 
 def main():

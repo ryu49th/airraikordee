@@ -37,6 +37,8 @@
 // |               |      |      |                                           |       | setPanTarget / holdHead / haltAll      |
 // | sensorTask    | 1    | 2    | 5 ms poll                                 | 3072  | PMS5003 frames, fan RPM, 2 s watchdog  |  free 1856 (60 %)
 // | telemetryTask | 1    | 1    | vTaskDelayUntil 1000 ms (no drift)        | 4096  | build + send telemetry                 |  free 2760 (67 %)
+// | irTask        | 1    | 3    | blocks on irQueue from the IR ISR         | 3072  | remote power key: toggle powerOff,     |
+// |               |      |      |                                           |       | STOP to queue front, power_off/_on evt |
 // | micTask       | 0    | 4    | blocks in i2s.readBytes (DMA)             | 3072  | INMP441 -> 250 ms slices, double buffer|  free 2144 (69 %)
 // | wakeTask      | 0    | 1    | ulTaskNotifyTake from micTask             | 8192  | Edge Impulse model (E7), event "wake"  |  free 6104 (74 %)
 // Arduino loopTask is deleted in loop(). Core 0 = audio + model only, core 1 = control, so a slow inference never
@@ -53,13 +55,15 @@
 // |               |                              | ts are filled while holding it, so seq on the wire is always |
 // |               |                              | increasing                                                  |
 // | stopSem       | binary semaphore             | button ISR -> stopTask (ISR does nothing else, E2)          |
+// | irQueue       | queue, 4 x uint32_t          | IR ISR -> irTask: one complete, checked NEC code (E2)       |
 // | stateMux      | spinlock (critical section)  | panSteps / panTargetSteps: motorTask vs actuatorTask        |
 // | sensMux       | spinlock                     | pm1/pm25/pm10/pmsLastMs/fanRpm published as ONE struct, so  |
 // |               |                              | telemetry never reads half-updated values                   |
 // | clockMux      | spinlock                     | tsOffset is a 64-bit double: no torn read while hb writes it |
 // | (tach)        | none: PCNT hardware counter   | fan tach counted in hardware, sensorTask reads + clears      |
 // | wake notify   | direct-to-task notification  | micTask -> wakeTask "a slice is ready" (cheapest signal)    |
-// ISRs (IRAM_ATTR): onStopISR (PIN_STOP FALLING -> give stopSem + yield), fan tach counted by PCNT hardware (glitch filter), no ISR.
+// ISRs (IRAM_ATTR): onStopISR (PIN_STOP FALLING -> give stopSem + yield), onIrISR (PIN_IR FALLING: NEC decoder from the
+// time between falling edges, a full 32-bit code -> irQueue + yield), fan tach counted by PCNT hardware (glitch filter), no ISR.
 // =====================================================================================================
 //
 // Test without the Jetson: Serial Monitor 115200, "Newline", paste lines such as
@@ -71,6 +75,7 @@
 #include <ESP32Servo.h>
 #include <OneWire.h>
 #include <driver/pulse_cnt.h>
+#include <esp_system.h>
 #include <DallasTemperature.h>
 
 #define ENABLE_WAKE 1              // 1 = wake-word model on core 0 (I2S pins 16/17/18)
@@ -88,15 +93,17 @@ const int PIN_SERVO = 8;
 const int PMS_RX = 9, PMS_TX = 46; // PMS TX -> 9
 const int PIN_BATT_DS = 10;         // battery DS18B20 DATA, 4.7k to 3V3 (replaced the NTC, 5 Dec 2026)
 const int FAN_PWM = 11, FAN_TACH = 12, PIN_RELAY = 13;
+const int PIN_IR = 14;              // HW-477 IR receiver OUT (VCC 3V3!), 17-key NEC remote (5 Dec 2026)
+const uint8_t IR_POWER_KEY = 0x16;  // "*" on the remote: power off / on (NEC command byte)
 const int MIC_SCK = 16, MIC_WS = 17, MIC_SD = 18;   // INMP441, L/R -> GND
 
 // ---------- settings ----------
 const char *NODE_ID = "node1";
 const bool RELAY_ACTIVE_HIGH = true;
 const float STEPS_PER_HEAD_DEG = 2037.8864f * (89.0f / 12.0f) / 360.0f;   // ~42 full steps per head degree
-const float PAN_LIMIT = 110;        // head range -110..+110 from front (5 Dec 2026); no limit switch yet
+const float PAN_LIMIT = 100;        // head range -100..+100 from front (5 Dec 2026); no limit switch yet
 const float TILT_LIMIT = 20;        // louver travel: servo 90..130 deg
-const int STEP_PERIOD_MS = 4;      // 250 steps/s ~ 6 deg/s at the head (2 ms stalled: lost steps)
+const int STEP_PERIOD_MS = 6;      // 167 steps/s ~ 4 deg/s at the head (more torque: 4 ms stalled on the real head, 5 Dec)
 const uint32_t WATCHDOG_MS = 2000;
 const uint32_t TELEMETRY_MS = 1000;
 const uint32_t DEBOUNCE_MS = 30;
@@ -127,13 +134,14 @@ const float VAD_FACTOR = 3.0;             // speech = RMS above 3x the room nois
 const uint32_t CLIP_KEEP_MS = 15000;      // keep the clip this long for resends (audio_ack)
 
 // ---------- task stacks (bytes) / priorities ----------
+const uint32_t STK_IR = 3072;
 const uint32_t STK_STOP = 3072, STK_MOTOR = 2048, STK_RX = 4096, STK_ACT = 3072, STK_SENS = 3072,
                STK_TELEM = 4096, STK_MIC = 3072, STK_WAKE = 8192;
 enum { PRIO_TELEM = 1, PRIO_SENS = 2, PRIO_ACT = 3, PRIO_RX = 3, PRIO_MOTOR = 4, PRIO_STOP = 5 };
 enum { PRIO_WAKE = 1, PRIO_MIC = 4 };   // core 0
 
 // ---------- commands: rxTask / stopTask / sensorTask -> cmdQueue -> actuatorTask ----------
-enum CmdKind : uint8_t { CMD_FAN, CMD_AIM, CMD_SURVEY, CMD_STOP, CMD_HOLD };
+enum CmdKind : uint8_t { CMD_FAN, CMD_AIM, CMD_SURVEY, CMD_STOP, CMD_HOLD, CMD_PAN_ZERO };
 struct Cmd {
   CmdKind kind;
   bool hasPan, hasTilt;
@@ -145,10 +153,12 @@ struct Cmd {
 QueueHandle_t cmdQueue;
 SemaphoreHandle_t txMutex;         // one writer at a time on Serial
 SemaphoreHandle_t stopSem;         // button ISR -> stopTask
+QueueHandle_t irQueue;             // IR ISR -> irTask (decoded NEC codes)
 portMUX_TYPE stateMux = portMUX_INITIALIZER_UNLOCKED;   // panSteps / panTargetSteps
 portMUX_TYPE sensMux = portMUX_INITIALIZER_UNLOCKED;    // SensorShared
 portMUX_TYPE clockMux = portMUX_INITIALIZER_UNLOCKED;   // tsOffset / timeSynced
 
+TaskHandle_t hIr;
 TaskHandle_t hStop, hMotor, hRx, hAct, hSens, hTelem, hMic, hWake;
 
 // ---------- shared state ----------
@@ -157,6 +167,7 @@ volatile long panTargetSteps = 0;  // written by actuatorTask only
 volatile int tiltDeg = 0;          // written by actuatorTask only
 volatile int fanPct = 0;           // written by actuatorTask only
 volatile bool buttonDown = false;  // written by stopTask only
+volatile bool powerOff = false;    // written by irTask only: remote switched the unit off (fan 0, head held)
 volatile uint32_t lastRxMs = 0;    // written by rxTask only (32-bit store = atomic)
 
 struct SensorShared {              // written by sensorTask as one unit, read by telemetryTask as one unit
@@ -239,6 +250,30 @@ void holdHead() {
 
 void haltAll() { setFan(0); holdHead(); }
 
+// No limit switch: the step count is the only idea of where the head points (0 at boot). "pan_zero" tells Node 1
+// where the head really points now (default 0 = front) without moving it.
+void setPanHere(float deg) {
+  long steps = lroundf(constrain(deg, -PAN_LIMIT, PAN_LIMIT) * STEPS_PER_HEAD_DEG);
+  portENTER_CRITICAL(&stateMux);
+  panSteps = steps;
+  panTargetSteps = steps;
+  portEXIT_CRITICAL(&stateMux);
+}
+
+const char *resetReasonName() {                  // why this boot happened (telemetry "reset")
+  switch (esp_reset_reason()) {
+    case ESP_RST_POWERON: return "power_on";
+    case ESP_RST_SW: return "software";
+    case ESP_RST_PANIC: return "panic";
+    case ESP_RST_INT_WDT: case ESP_RST_TASK_WDT: case ESP_RST_WDT: return "watchdog";
+    case ESP_RST_BROWNOUT: return "brownout";
+    case ESP_RST_USB: return "usb";
+    case ESP_RST_DEEPSLEEP: return "deep_sleep";
+    case ESP_RST_EXT: return "external";
+    default: return "other";
+  }
+}
+
 float panDeg() { return panSteps / STEPS_PER_HEAD_DEG; }
 
 // Queue helpers. STOP / HOLD jump the queue so they overtake moves that are still waiting.
@@ -281,6 +316,7 @@ void sendDiag() {
   doc["psram_free"] = ESP.getFreePsram();
   JsonArray t = doc["tasks"].to<JsonArray>();
   addTaskDiag(t, "stop", hStop, STK_STOP);
+  addTaskDiag(t, "ir", hIr, STK_IR);
   addTaskDiag(t, "motor", hMotor, STK_MOTOR);
   addTaskDiag(t, "rx", hRx, STK_RX);
   addTaskDiag(t, "actuator", hAct, STK_ACT);
@@ -332,7 +368,7 @@ void handleLine(const char *line) {
 #if ENABLE_WAKE
   if (strcmp(cmd, "audio_ack") == 0) { clipAudioAck(doc); return; }  // voice.py: frames to resend / free
 #endif
-  if (buttonDown) return;                        // stop button held: ignore everything else (already acked)
+  if (buttonDown || powerOff) return;            // stop button held / switched off by the remote (already acked)
 
   Cmd c = {CMD_FAN, false, false, 0, 0, 0};
   if (strcmp(cmd, "fan") == 0) {
@@ -344,6 +380,9 @@ void handleLine(const char *line) {
     c.hasTilt = doc["tilt_deg"].is<float>();
     if (c.hasPan) c.pan = doc["pan_deg"].as<float>();
     if (c.hasTilt) c.tilt = doc["tilt_deg"].as<float>();
+  } else if (strcmp(cmd, "pan_zero") == 0) {
+    c.kind = CMD_PAN_ZERO;
+    c.pan = doc["pan_deg"].is<float>() ? doc["pan_deg"].as<float>() : 0.0f;
   } else if (strcmp(cmd, "survey_step") == 0) {
     if (!doc["pan_deg"].is<float>()) return;
     c.kind = CMD_SURVEY;
@@ -392,12 +431,14 @@ void actuatorTask(void *) {
       case CMD_STOP: haltAll(); break;
       case CMD_HOLD: holdHead(); break;
       default:
-        if (buttonDown) break;                   // queued before the press: dropped, the stop already won
+        if (buttonDown || powerOff) break;       // queued before the press: dropped, the stop already won
         if (c.kind == CMD_FAN) {
           setFan(c.pct);
         } else if (c.kind == CMD_AIM) {
           if (c.hasPan) setPanTarget(c.pan);
           if (c.hasTilt) setTilt(c.tilt);
+        } else if (c.kind == CMD_PAN_ZERO) {
+          setPanHere(c.pan);
         } else if (c.kind == CMD_SURVEY) {
           float d = c.pan;
           if (d > 180) d -= 360;                 // 0..360 -> -180..180
@@ -454,6 +495,71 @@ void stopTask(void *) {
     } else if (buttonDown && digitalRead(PIN_STOP) == HIGH) { // release: polled while held
       vTaskDelay(pdMS_TO_TICKS(DEBOUNCE_MS));
       if (digitalRead(PIN_STOP) == HIGH) buttonDown = false;
+    }
+  }
+}
+
+// IR remote (E2). NEC frame on the receiver output (active low): 9 ms burst + 4.5 ms space, then 32 bits LSB first,
+// each a 562 us burst + 562 us (0) or 1687 us (1) space; a held key sends 9 ms + 2.25 ms repeats. So the time between
+// two FALLING edges is 13.5 ms (start), 11.25 ms (repeat, ignored), 1.125 ms (bit 0) or 2.25 ms (bit 1). The ISR only
+// measures that, shifts bits in and, after 32 bits whose command byte matches its inverse, queues the code.
+volatile uint32_t irLastUs = 0, irBits = 0;
+volatile int irCount = -1;                       // -1 = waiting for a start
+
+void IRAM_ATTR onIrISR() {
+  uint32_t now = micros();
+  uint32_t dt = now - irLastUs;
+  irLastUs = now;
+  if (dt > 12500 && dt < 14500) {                // start of a new frame
+    irBits = 0;
+    irCount = 0;
+    return;
+  }
+  if (irCount < 0) return;
+  if (dt > 900 && dt < 1400) {
+    irCount++;                                   // bit 0
+  } else if (dt > 1900 && dt < 2600) {
+    irBits |= (1UL << irCount);                  // bit 1
+    irCount++;
+  } else {
+    irCount = -1;                                // noise: wait for the next start
+    return;
+  }
+  if (irCount == 32) {
+    irCount = -1;
+    uint32_t code = irBits;
+    uint8_t cmd = (code >> 16) & 0xFF, inv = (code >> 24) & 0xFF;
+    if ((uint8_t)(cmd ^ inv) == 0xFF) {          // NEC check: command byte + its inverse
+      BaseType_t woken = pdFALSE;
+      xQueueSendFromISR(irQueue, &code, &woken);
+      if (woken) portYIELD_FROM_ISR();
+    }
+  }
+}
+
+// Remote keys: "*" toggles power. Other keys are reported (event "ir") so their codes can be read in the logs.
+void irTask(void *) {
+  uint32_t code;
+  TickType_t lastToggle = 0;
+  for (;;) {
+    if (xQueueReceive(irQueue, &code, portMAX_DELAY) != pdTRUE) continue;
+    uint8_t cmd = (code >> 16) & 0xFF;
+    if (cmd == IR_POWER_KEY) {
+      if (xTaskGetTickCount() - lastToggle < pdMS_TO_TICKS(600)) continue;   // one toggle per press
+      lastToggle = xTaskGetTickCount();
+      if (!powerOff) {
+        powerOff = true;                         // gate first: no command can slip in after the stop
+        queueUrgent(CMD_STOP);                   // fan 0 + head held, overtakes queued moves
+        sendEvent("power_off");
+      } else {
+        powerOff = false;                        // the Jetson's next fan / aim command applies again
+        sendEvent("power_on");
+      }
+    } else {
+      JsonDocument doc;
+      doc["type"] = "ir";
+      doc["key"] = cmd;
+      sendWithHeader(doc);
     }
   }
 }
@@ -583,6 +689,9 @@ void telemetryTask(void *) {
     doc["pan_deg"] = round(panDeg() * 10) / 10.0;
     doc["tilt_deg"] = tiltDeg;
     doc["button"] = (bool)buttonDown;
+    doc["power"] = !powerOff;
+    doc["up_s"] = (uint32_t)(millis() / 1000);     // drops to ~0 after a reboot: the head position is lost
+    doc["reset"] = resetReasonName();
     float t = readBattC();
     if (!isnan(t)) doc["batt_temp_c"] = round(t * 10) / 10.0;
     else doc["batt_temp_c"] = nullptr;
@@ -809,6 +918,7 @@ void setup() {
   Serial.begin(115200);
   txMutex = xSemaphoreCreateMutex();
   stopSem = xSemaphoreCreateBinary();
+  irQueue = xQueueCreate(4, sizeof(uint32_t));
   cmdQueue = xQueueCreate(8, sizeof(Cmd));
 
   for (int p = 0; p < 4; p++) { pinMode(STEP_PINS[p], OUTPUT); digitalWrite(STEP_PINS[p], LOW); }
@@ -840,6 +950,9 @@ void setup() {
   xTaskCreatePinnedToCore(sensorTask, "sensors", STK_SENS, nullptr, PRIO_SENS, &hSens, 1);
   xTaskCreatePinnedToCore(telemetryTask, "telemetry", STK_TELEM, nullptr, PRIO_TELEM, &hTelem, 1);
   attachInterrupt(PIN_STOP, onStopISR, FALLING);   // after stopSem exists and stopTask runs
+  pinMode(PIN_IR, INPUT_PULLUP);                    // receiver output idles high
+  xTaskCreatePinnedToCore(irTask, "ir", STK_IR, nullptr, PRIO_ACT, &hIr, 1);
+  attachInterrupt(PIN_IR, onIrISR, FALLING);        // after irQueue exists and irTask runs
 #if ENABLE_WAKE
   startWake();                                   // audio + model on core 0
 #endif

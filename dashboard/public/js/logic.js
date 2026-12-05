@@ -74,6 +74,7 @@ export const UNIT_MODES = {
   survey: "สำรวจห้อง",
   night: "โหมดกลางคืน",
   idle: "พัก",
+  off: "ปิดด้วยรีโมท",
 };
 
 export const BOX_MODES = {

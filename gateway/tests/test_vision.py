@@ -184,3 +184,15 @@ def test_survey_waits_until_the_head_really_arrives(tmp_path):
         assert v._turn(-135) is True                 # arrives within the 3° tolerance
     finally:
         v.stop()
+
+
+def test_survey_stops_when_the_camera_gives_no_photo_and_turns_back(tmp_path):
+    v, mqtt = make(tmp_path, FakeCamera())
+    turns = []
+    v._turn = lambda deg: turns.append(deg) or True
+    v.snapshot = lambda tag, timeout=3.0: None        # camera unplugged
+    v._pan_deg = 20.0
+    v.surveying.set()
+    msg = v.run_survey("request")
+    assert msg["snapshots"] == [] and turns == list(SURVEY_ANGLES[:2]) + [20.0]
+    assert not v.surveying.is_set()

@@ -477,3 +477,56 @@ def test_fan_steps_down_only_below_the_band_edge_minus_hysteresis():
         b.step()
         clock.t += 1
     assert [c["pct"] for c in cmds(mqtt, "fan")] == [70, 45, 70]  # down after the hold, up again at once
+
+
+def test_node1_reboot_raises_an_alert_until_pan_zero():
+    from common.protocol import TOPIC_GW_UI_CMD
+    b, mqtt, clock = make()
+    node1(b, up_s=500)
+    assert "node1_rebooted" not in [a["type"] for a in b.step()["alerts"]]
+    clock.t += 1
+    node1(b, up_s=3, reset="brownout")                 # up_s went back: Node 1 restarted
+    alerts = b.step()["alerts"]
+    assert [a for a in alerts if a["type"] == "node1_rebooted"][0]["text"].count("brownout") == 1
+    b.on_ui_cmd(TOPIC_GW_UI_CMD, {"cmd": "pan_zero"})
+    assert cmds(mqtt, "pan_zero")[-1]["pan_deg"] == 0.0
+    clock.t += 1
+    node1(b, up_s=5)
+    assert "node1_rebooted" not in [a["type"] for a in b.step()["alerts"]]
+
+
+def test_node1_reboot_alert_ends_by_itself():
+    b, mqtt, clock = make()
+    node1(b, up_s=10)                                  # first telemetry is from a fresh boot
+    assert "node1_rebooted" in [a["type"] for a in b.step()["alerts"]]
+    clock.t += 601
+    node1(b, up_s=611)
+    assert "node1_rebooted" not in [a["type"] for a in b.step()["alerts"]]
+
+
+def test_follow_person_off_keeps_the_head_still_but_the_button_still_aims():
+    from common.protocol import TOPIC_GW_UI_CMD
+    b, mqtt, clock = make({"follow_person": False})
+    node1(b, pan_deg=0.0)
+    person(b, pan_err=20.0)
+    assert b.step()["mode"] == "aim_person" and cmds(mqtt, "aim") == []
+    b.on_ui_cmd(TOPIC_GW_UI_CMD, {"cmd": "aim_person"})
+    assert len(cmds(mqtt, "aim")) == 1
+
+
+def test_remote_power_off_stops_commands_and_power_on_resends_the_fan():
+    from common.protocol import TOPIC_NODE1_EVENT
+    b, mqtt, clock = make({"fan_table": TABLE})
+    node1(b, pm25=80)
+    assert b.step()["fan_pct"] == 100
+    sent, aims = len(cmds(mqtt, "fan")), len(cmds(mqtt, "aim"))
+    clock.t += 1
+    node1(b, pm25=80, power=False)                     # "*" on the remote
+    person(b, pan_err=30.0)
+    state = b.step()
+    assert state["mode"] == "off" and state["fan_pct"] == 0 and len(cmds(mqtt, "fan")) == sent
+    assert len(cmds(mqtt, "aim")) == aims
+    b.on_event(TOPIC_NODE1_EVENT, {"type": "power_on"})
+    clock.t += 1
+    node1(b, pm25=80, power=True)
+    assert b.step()["fan_pct"] == 100 and len(cmds(mqtt, "fan")) == sent + 1   # sent again at once
