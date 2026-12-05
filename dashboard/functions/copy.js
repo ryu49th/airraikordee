@@ -12,7 +12,7 @@ const COMMANDS = [
 const cmdLine = (say, does) => (does ? `${does} -> "${say}"` : `-> "${say}"`);
 const HELP = "พิมพ์คำสั่งได้เลย\n" + COMMANDS.map((c) => cmdLine(c.say, c.does)).join("\n") + "\n" + cmdLine("ห้องฝุ่นเยอะไหม", "ถามเป็นประโยคก็ได้ เช่น");
 const HOW_TO_LINK = "ถ้ากดปุ่มลงทะเบียนไม่ได้ ใช้รหัสแทน\nเปิดแอป ไปที่ตั้งค่า แล้วเลือก LINE\nกดสร้างรหัส แล้วพิมพ์ \"เชื่อม\" ตามด้วยรหัส 8 ตัว เช่น \"เชื่อม K7Q2M9XR\"\nรหัสใช้ได้ 10 นาที";
-const WELCOME = "ยินดีต้อนรับสู่ AirRaiKorDee\nเครื่องฟอกอากาศที่ช่วยลดฝุ่นในบ้าน\n\n" + HOW_TO_LINK;
+const WELCOME = "ยินดีต้อนรับสู่ AirRaiKorDee\nพัดลมฟอกอากาศที่ช่วยลดฝุ่นในบ้าน\n\n" + HOW_TO_LINK;
 const ASK_PROMPT = "พิมพ์คำถามได้เลย เช่น\n" + cmdLine("ห้องฝุ่นเยอะไหม") + "\n" + cmdLine("ควรเปิดพัดลมแรงไหม") + "\nผู้ช่วยจะตอบจากข้อมูลของเครื่อง ถามได้วันละ 15 ข้อ";
 
 const T = {

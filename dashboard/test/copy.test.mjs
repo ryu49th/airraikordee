@@ -69,7 +69,7 @@ test("alert cards: tone by PM2.5 band, snooze only for non-critical, reason from
   assert.equal(warn.contents.body.contents[1].text, "น่าจะมาจากการทำอาหาร");
   assert.match(mk(58, { cause: { cause: "cooking", ts: now - 7200 } }).contents.body.contents[1].text, /PM2\.5 58 µg\/m³ อยู่ในระดับไม่ดี/);   // a stale cause is not used
   assert.equal(mid.contents.body.contents[2].text, "เปิดพัดลมไว้ และเลี่ยงทำสิ่งที่ทำให้เกิดฝุ่น");
-  const off = line.flexAlert({ type: "node_offline", level: "crit", title: "x", text: "เครื่องฟอกอากาศไม่ส่งข้อมูลมา 30 วินาที", ts: now }, APP, { now });
+  const off = line.flexAlert({ type: "node_offline", level: "crit", title: "x", text: "พัดลมฟอกอากาศไม่ส่งข้อมูลมา 30 วินาที", ts: now }, APP, { now });
   assert.equal(off.contents.body.contents[0].text, "ห้องนั่งเล่น เครื่องออฟไลน์"); assert.equal(off.contents.footer.contents.length, 1);
   const rec = line.flexRecovered(35, APP, { now });
   assert.match(rec.altText, /^ดีขึ้นแล้ว · ห้องนั่งเล่น ฝุ่นลดแล้ว 35/); assert.equal(rec.contents.footer.contents.length, 1);

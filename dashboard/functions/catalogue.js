@@ -26,7 +26,7 @@ function catalogue() {
   add("cause-text", "ตอบ สาเหตุ", "text", line.formatCause({ cause: "cooking", confidence: 0.74, advice_th: "เปิดพัดลมดูดควันหรือปิดประตูครัว", ts: now - 600 }, now));
   const alert = (type, level, title, text) => line.formatAlert({ type, level, title, text });
   add("alert.pm_high", "แจ้งเตือนฝุ่นสูง (ข้อความ)", "text", alert("pm_high", "warn", "PM2.5 สูง", "PM2.5 62 µg/m³ เกิน 35 นาน 10 นาที"));
-  add("alert.node_offline", "แจ้งเตือนเครื่องออฟไลน์ (ข้อความ)", "text", alert("node_offline", "crit", "อุปกรณ์ออฟไลน์", "เครื่องฟอก ไม่ส่งข้อมูลมา 30 วินาที"));
+  add("alert.node_offline", "แจ้งเตือนเครื่องออฟไลน์ (ข้อความ)", "text", alert("node_offline", "crit", "อุปกรณ์ออฟไลน์", "พัดลมฟอกอากาศ ไม่ส่งข้อมูลมา 30 วินาที"));
   const f = line.flexStatus(snap, now, APP);
   add("flex.status.altText", "การ์ดสถานะ altText", "alt", f.altText);
   const walk = (n, id) => { if (n && n.type === "text") add(id, "การ์ดสถานะ", "flex", n.text); (n && n.contents || []).forEach((c) => walk(c, id)); };
@@ -35,7 +35,7 @@ function catalogue() {
   const alerts = {
     "pm-warn": [{ type: "pm_high", level: "warn", title: "PM2.5 สูง", text: "PM2.5 58 µg/m³ เกิน 35 นาน 10 นาที", ts: now2 }, { cause: { cause: "cooking", ts: now2 - 60 }, now: now2 }],
     "pm-danger": [{ type: "pm_high", level: "warn", title: "PM2.5 สูง", text: "PM2.5 96 µg/m³ เกิน 35 นาน 10 นาที", ts: now2 }, { now: now2 }],
-    "offline": [{ type: "node_offline", level: "crit", title: "อุปกรณ์ออฟไลน์", text: "เครื่องฟอกอากาศไม่ส่งข้อมูลมา 30 วินาที", ts: now2 }, { now: now2 }],
+    "offline": [{ type: "node_offline", level: "crit", title: "อุปกรณ์ออฟไลน์", text: "พัดลมฟอกอากาศไม่ส่งข้อมูลมา 30 วินาที", ts: now2 }, { now: now2 }],
     "filter": [{ type: "filter_clogged", level: "warn", title: "ไส้กรองอุดตัน", text: "รอบพัดลมเหลือ 62% ของไส้กรองใหม่ ควรเปลี่ยนไส้กรอง", ts: now2 }, { now: now2 }],
   };
   for (const [k2, [al, op]] of Object.entries(alerts)) {
