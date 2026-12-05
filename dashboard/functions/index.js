@@ -1,5 +1,4 @@
 // Secrets: LINE_CHANNEL_SECRET, LINE_CHANNEL_TOKEN, GEMINI_API_KEY (firebase functions:secrets:set).
-const { onSchedule } = require("firebase-functions/v2/scheduler");
 const { onCall, onRequest } = require("firebase-functions/v2/https");
 const { onValueCreated, onValueDeleted } = require("firebase-functions/v2/database");
 const { onSchedule } = require("firebase-functions/v2/scheduler");
