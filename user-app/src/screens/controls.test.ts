@@ -25,6 +25,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -93,6 +94,76 @@ it("unlocks fan controls when a write of the current mode finishes", async () =>
   act(() => strong.click());
   expect(write).toHaveBeenLastCalledWith(house.id, "strong");
   await act(async () => {});
+});
+
+it.each([["quiet", 20], ["strong", 100]] as const)("waits for newer telemetry reporting the exact %s speed", async (mode, target) => {
+  const { firebase, house } = fixture();
+  const sentTs = house.device.lastSeenTs;
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(sentTs * 1000 + 500);
+  let finish!: () => void;
+  vi.spyOn(firebase, "setFan").mockReturnValue(new Promise<void>((resolve) => { finish = resolve; }));
+  const render = () => act(() => root.render(h(Home, { be: firebase, house, paused: true, panel: null, onDetails: vi.fn(), onMembers: vi.fn() })));
+  render();
+  const control = host.querySelector<HTMLButtonElement>(`[data-id="${mode}"]`)!;
+  act(() => control.click());
+
+  Object.assign(house.device, { fanMode: mode, fanPct: target });
+  render();
+  await act(async () => finish());
+  expect(control.disabled).toBe(true);
+  expect(host.textContent).toContain("รอเครื่องยืนยัน");
+
+  Object.assign(house.device, { lastSeenTs: sentTs + 1, fanPct: target - 1 });
+  render();
+  expect(control.disabled).toBe(true);
+
+  Object.assign(house.device, { lastSeenTs: sentTs + 2, fanPct: target });
+  render();
+  expect(control.disabled).toBe(false);
+});
+
+it("shows the no-response toast and retries when only config confirms the fan request", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
+  const { firebase, house } = fixture();
+  const write = vi.spyOn(firebase, "setFan").mockResolvedValue(undefined);
+  const render = () => act(() => root.render(h(Home, { be: firebase, house, paused: true, panel: null, onDetails: vi.fn(), onMembers: vi.fn() })));
+  render();
+  const strong = host.querySelector<HTMLButtonElement>('[data-id="strong"]')!;
+  await act(async () => strong.click());
+  house.device.fanMode = "strong";
+  render();
+
+  act(() => vi.advanceTimersByTime(59_000));
+  expect(strong.disabled).toBe(true);
+  act(() => vi.advanceTimersByTime(1_000));
+  expect(host.textContent).toContain("เครื่องยังไม่ตอบ");
+  expect(strong.disabled).toBe(false);
+  await act(async () => button("ลองใหม่")!.click());
+  expect(write.mock.calls).toEqual([[house.id, "strong"], [house.id, "strong"]]);
+});
+
+it("uses a fresh fan report for auto even if the speed stays the same", async () => {
+  const { firebase, house } = fixture();
+  const sentTs = house.device.lastSeenTs;
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(sentTs * 1000);
+  vi.spyOn(firebase, "setFan").mockResolvedValue(undefined);
+  const render = () => act(() => root.render(h(Home, { be: firebase, house, paused: true, panel: null, onDetails: vi.fn(), onMembers: vi.fn() })));
+  render();
+  const auto = host.querySelector<HTMLButtonElement>('[data-id="auto"]')!;
+  await act(async () => auto.click());
+  expect(auto.disabled).toBe(true);
+  expect(host.textContent).toContain("รอข้อมูลจากเครื่อง");
+
+  Object.assign(house.device, { lastSeenTs: sentTs + 1, fanPct: null });
+  render();
+  expect(auto.disabled).toBe(true);
+
+  Object.assign(house.device, { lastSeenTs: sentTs + 2, fanPct: 25 });
+  render();
+  expect(auto.disabled).toBe(false);
 });
 
 it("keeps a cause answer locked across tab changes and acknowledges yes without claiming it was saved", async () => {
