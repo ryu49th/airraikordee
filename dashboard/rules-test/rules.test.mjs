@@ -7,7 +7,7 @@ const DEV = "airraikordee-01", OTHER = "airraikordee-02";
 const DEVMAIL = `device-${DEV}@devices.airraikordee.example`;
 let env;
 test.before(async () => {
-  env = await initializeTestEnvironment({ projectId: "demo-ab", database: { host: "127.0.0.1", port: 9000, rules: readFileSync("rules.copy.json", "utf8") } });
+  env = await initializeTestEnvironment({ projectId: "demo-ab", database: { host: "127.0.0.1", port: 9000, rules: readFileSync(new URL("../database.rules.json", import.meta.url), "utf8") } });
   await env.withSecurityRulesDisabled(async (c) => {
     const d = c.database();
     await set(ref(d, "claims/AB12CD34"), { deviceId: DEV, used: false });
@@ -96,15 +96,15 @@ test("deviceSecrets: other unit's device denied", () => assertFails(get(ref(env.
 
 // LINE linking (live rules had this before the repo file did)
 test("owner writes and reads own link code", async () => {
-  await assertSucceeds(set(ref(owner(), "users/owner1/linkcode"), "K7Q2M9"));
+  await assertSucceeds(set(ref(owner(), "users/owner1/linkcode"), "K7Q2M9XR"));
   await assertSucceeds(get(ref(owner(), "users/owner1/linkcode")));
 });
 test("another user cannot write or read someone else's link code", async () => {
-  await assertFails(set(ref(stranger(), "users/owner1/linkcode"), "XXXXXX"));
+  await assertFails(set(ref(stranger(), "users/owner1/linkcode"), "XXXXXXXX"));
   await assertFails(get(ref(stranger(), "users/owner1/linkcode")));
 });
 test("link code must be a short string", async () => {
   await assertFails(set(ref(owner(), "users/owner1/linkcode"), 12345));
   await assertFails(set(ref(owner(), "users/owner1/linkcode"), "x".repeat(65)));
 });
-test("signed-out cannot touch link codes", () => assertFails(set(ref(anon(), "users/owner1/linkcode"), "K7Q2M9")));
+test("signed-out cannot touch link codes", () => assertFails(set(ref(anon(), "users/owner1/linkcode"), "K7Q2M9XR")));
