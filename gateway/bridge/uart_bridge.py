@@ -13,7 +13,9 @@ Serial link: one JSON object per line, 115200 baud.
 Run on the Jetson from gateway/:  python3 -m bridge.uart_bridge
 """
 import logging
+import os
 import threading
+import time
 from collections import deque
 
 from common.protocol import (TOPIC_GW_ALERT, TOPIC_NODE1_ACK, TOPIC_NODE1_AUDIO, TOPIC_NODE1_CMD,
@@ -25,10 +27,11 @@ log = logging.getLogger("uart_bridge")
 # A newer command of these kinds makes any older queued one pointless (only the latest aim/fan matters).
 COALESCE = ("aim", "fan", "survey_step")
 MAX_LINE = 4096
+UART_RECOVERY_S = 60
 
 
 class UartBridge(object):
-    def __init__(self, cfg, mqtt_client, serial_factory=None):
+    def __init__(self, cfg, mqtt_client, serial_factory=None, alert_path=None, clock=time.monotonic):
         n = cfg.get("node1", {})
         self.device = n.get("device", "/dev/airraikordee-node1")
         self.baud = int(n.get("baud", 115200))
@@ -38,6 +41,10 @@ class UartBridge(object):
         self.reconnect_s = float(n.get("reconnect_s", 1.0))
 
         self.mqtt = mqtt_client
+        self._clock = clock
+        self._alert_path = alert_path
+        self._failure_alerted = bool(alert_path and os.path.isfile(alert_path))
+        self._last_failure = clock() if self._failure_alerted else None
         self._open_serial = serial_factory or self._default_serial
         self._ser = None
         self._ser_lock = threading.Lock()
@@ -227,12 +234,14 @@ class UartBridge(object):
                     log.info("no ack for %s seq %d, resend %d/%d", cmd, seq, attempt, self.retries)
                 sent = self._write(wire)
                 if acked.wait(self.ack_timeout):
+                    if self._failure_alerted and self._clock() - self._last_failure >= UART_RECOVERY_S:
+                        self._set_failure_alerted(False)
                     self.stats["cmd_ok"] += 1
                     if "seq" in msg:
                         self.mqtt.publish(TOPIC_NODE1_ACK, {"ack_seq": msg["seq"], "ts": now_ts()})
                     return True
                 if not sent and not self.connected.is_set():
-                    break  # Node 1 is gone; the disconnect alert already went out
+                    break
                 if self._superseded(cmd):
                     log.debug("%s seq %d replaced by a newer command", cmd, seq)
                     return False
@@ -240,11 +249,29 @@ class UartBridge(object):
             with self._acks_lock:
                 self._acks.pop(seq, None)
         self.stats["cmd_failed"] += 1
-        log.warning("node1 did not ack %s seq %d", cmd, seq)
-        self.mqtt.publish(TOPIC_GW_ALERT, {
-            "ts": now_ts(), "source": "uart_bridge", "type": "uart_fail", "severity": "warn",
-            "msg": "Node 1 ไม่ตอบคำสั่ง %s หลังส่งซ้ำ %d ครั้ง" % (cmd, self.retries)})
+        self._last_failure = self._clock()
+        if not self._failure_alerted:
+            log.warning("node1 did not ack %s seq %d", cmd, seq)
+            if self.mqtt.publish(TOPIC_GW_ALERT, {
+                    "ts": now_ts(), "source": "uart_bridge", "type": "uart_fail", "severity": "warn",
+                    "msg": "Node 1 ไม่ตอบคำสั่ง %s หลังส่งซ้ำ %d ครั้ง" % (cmd, self.retries)}):
+                self._set_failure_alerted(True)
         return False
+
+    def _set_failure_alerted(self, alerted):
+        self._failure_alerted = alerted
+        if not self._alert_path:
+            return
+        try:
+            if alerted:
+                with open(self._alert_path, "a"):
+                    pass
+            else:
+                os.remove(self._alert_path)
+        except FileNotFoundError:
+            return
+        except OSError as exc:
+            log.warning("cannot save UART alert state: %s", exc)
 
     def _resolve_ack(self, seq):
         with self._acks_lock:
@@ -254,7 +281,7 @@ class UartBridge(object):
 
 
 def main():
-    from common.config import load_config
+    from common.config import load_config, writable_dir
     from common.logging_setup import setup_logging
     from common.mqtt_client import MqttClient
     from common.service import run_until_signal
@@ -263,7 +290,8 @@ def main():
     setup_logging("uart_bridge", cfg)
     client = MqttClient("uart_bridge", cfg)
     client.start(wait=False)
-    bridge = UartBridge(cfg, client)
+    data_dir = writable_dir(cfg.get("data_dir"), "data")
+    bridge = UartBridge(cfg, client, alert_path=os.path.join(data_dir, "uart_fail.active"))
     bridge.start()
     log.info("uart_bridge running on %s", bridge.device)
 

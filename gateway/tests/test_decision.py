@@ -168,7 +168,36 @@ def test_charge_allowed_rules():
     b.on_node2(TOPIC_NODE2_TELEMETRY, {"docked": False})
     state = b.step()
     assert charge(mqtt)[-1] is False and b.charge_reason == "not docked"
-    assert "charge_cut_temp" not in alerts(state)
+    assert "charge_cut_temp" in alerts(state)
+    clock.t += 30
+    b.on_node2(TOPIC_NODE2_TELEMETRY, {"docked": False})
+    assert "charge_cut_temp" not in alerts(b.step())
+
+
+def test_charge_alert_hysteresis_with_immediate_cutoff():
+    b, mqtt, clock = make()
+    person(b)
+    b.on_node2(TOPIC_NODE2_TELEMETRY, {"plugged": True, "batt_temp_c": 26.7, "mode": "FIELD_TEST"})
+    node1(b, batt_temp_c=44.5)
+    b.step()
+    node1(b, batt_temp_c=45)
+    (first,) = b.step()["alerts"]
+    assert charge(mqtt) == [True, False]
+
+    for temp in (44.9, None, 45):
+        clock.t += 10
+        node1(b, batt_temp_c=temp)
+        (current,) = b.step()["alerts"]
+        assert current["since"] == first["since"]
+    assert charge(mqtt) == [True, False, True, False]
+
+    clock.t += 1
+    b.on_node2(TOPIC_NODE2_TELEMETRY, {"plugged": True})
+    node1(b, batt_temp_c=43)
+    assert "charge_cut_temp" in alerts(b.step())
+    clock.t += 30
+    node1(b, batt_temp_c=43)
+    assert "charge_cut_temp" not in alerts(b.step())
 
 
 def test_refresh_every_30_s():

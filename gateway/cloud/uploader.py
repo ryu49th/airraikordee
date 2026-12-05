@@ -44,6 +44,9 @@ ALERT_FIELDS = ("ts", "type", "level", "title", "text", "sent_to")
 HEALTH_FIELDS = ("node1_online", "node2_online", "cpu_temp_c", "pending_rows", "last_upload_ts", "filter_hours",
                  "pms_hours", "node1_last_seen", "node2_last_seen", "ram_pct", "disk_pct", "fan_rpm_ratio")
 
+CHARGE_ALERT = "charge_cut_temp"
+CHARGE_ALERT_QUIET_S = 30
+
 DEFAULT_RATES = {"telemetry/node1/latest": 2, "telemetry/node2/latest": 2, "env/latest": 2, "state": 2}
 ALERT_TITLES = {
     "pm25_high": "PM2.5 สูง", "pm_high": "PM2.5 สูง", "node_offline": "อุปกรณ์ออฟไลน์",
@@ -73,23 +76,31 @@ class Outbox(object):
                          "path TEXT NOT NULL, ts REAL NOT NULL, payload TEXT NOT NULL)")
         self._db.execute("CREATE TABLE IF NOT EXISTS dead (id INTEGER PRIMARY KEY, path TEXT, ts REAL, "
                          "payload TEXT, error TEXT, failed_at REAL)")
+        self._db.execute("CREATE TABLE IF NOT EXISTS active_alerts (kind TEXT PRIMARY KEY)")
         self._db.commit()
         self._adds = 0
 
-    def add(self, path, ts, payload):
-        with self._lock:
+    def add(self, path, ts, payload, latch=None):
+        with self._lock, self._db:
+            if latch:
+                inserted = self._db.execute("INSERT OR IGNORE INTO active_alerts VALUES (?)", (latch,))
+                if not inserted.rowcount:
+                    return False
             self._db.execute("INSERT INTO outbox (path, ts, payload) VALUES (?, ?, ?)", (path, ts, payload))
-            self._db.commit()
             self._adds += 1
             if self._adds % 1000 == 0:
                 self._trim()
+            return True
+
+    def clear_alert(self, kind):
+        with self._lock, self._db:
+            self._db.execute("DELETE FROM active_alerts WHERE kind = ?", (kind,))
 
     def _trim(self):
         (count,) = self._db.execute("SELECT COUNT(*) FROM outbox").fetchone()
         extra = count - self.max_rows
         if extra > 0:
             self._db.execute("DELETE FROM outbox WHERE id IN (SELECT id FROM outbox ORDER BY id LIMIT ?)", (extra,))
-            self._db.commit()
             log.warning("outbox full: dropped %d oldest rows", extra)
 
     def fetch(self, limit):
@@ -249,7 +260,12 @@ def build_updates(rows):
     """Rows (oldest first) -> one multi-path update. A later row for the same path wins."""
     updates = {}
     for _, path, _, payload in rows:
-        updates[path] = json.loads(payload)
+        record = json.loads(payload)
+        if path == "health":
+            for field, value in record.items():
+                updates["health/" + field] = value
+        else:
+            updates[path] = record
     return updates
 
 
@@ -322,6 +338,7 @@ class Uploader(object):
         self._health = {}      # last ab/gw/health from health.py
         self._last_seen = {}   # node -> clock() of last telemetry
         self._active_alerts = set()
+        self._charge_alert_absent_since = None
         self._alert_n = 0
         self._history = MinuteHistory()
         self._history_values = {}
@@ -360,9 +377,9 @@ class Uploader(object):
         ts = msg.get("ts")
         return float(ts) if isinstance(ts, (int, float)) else self.clock()
 
-    def _queue(self, path, ts, record):
-        self.outbox.add(path, ts, encode(record))
-        self.stats["queued"] += 1
+    def _queue(self, path, ts, record, latch=None):
+        if self.outbox.add(path, ts, encode(record), latch=latch):
+            self.stats["queued"] += 1
 
     def _throttled(self, path, record, ts):
         now = self.clock()
@@ -410,7 +427,7 @@ class Uploader(object):
         record.setdefault("ts", int(self._ts(msg)))
         self._queue("cause/latest", self._ts(msg), record)
 
-    def _on_alert(self, msg):
+    def _on_alert(self, msg, latch=None):
         """ab/gw/alert {ts, type, severity, msg} or a contract record {ts, level, title, text, sent_to}."""
         record = pick(msg, ALERT_FIELDS)
         record.setdefault("level", msg.get("severity", "warn"))
@@ -420,7 +437,7 @@ class Uploader(object):
         ts = self._ts(msg)
         record["ts"] = int(ts)
         self._alert_n = (self._alert_n + 1) % 1000
-        self._queue("alerts/%013d%03d" % (int(ts * 1000), self._alert_n), ts, record)
+        self._queue("alerts/%013d%03d" % (int(ts * 1000), self._alert_n), ts, record, latch=latch)
 
     def _state_alerts(self, msg):
         """One alerts/ entry when an item first appears in state.alerts."""
@@ -434,7 +451,16 @@ class Uploader(object):
             if item["type"] not in self._active_alerts:
                 alert = dict(item)
                 alert["ts"] = item.get("since", msg.get("ts"))
-                self._on_alert(alert)
+                self._on_alert(alert, latch=CHARGE_ALERT if item["type"] == CHARGE_ALERT else None)
+        if CHARGE_ALERT in active:
+            self._charge_alert_absent_since = None
+        elif isinstance(msg.get("alerts"), list):
+            now = self.clock()
+            if self._charge_alert_absent_since is None:
+                self._charge_alert_absent_since = now
+            elif now - self._charge_alert_absent_since >= CHARGE_ALERT_QUIET_S:
+                self.outbox.clear_alert(CHARGE_ALERT)
+                self._charge_alert_absent_since = float("inf")
         self._active_alerts = active
 
     def _on_health(self, msg):
