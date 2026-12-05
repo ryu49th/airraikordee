@@ -2,22 +2,26 @@
 //   auth:  onAuth(cb), signIn(email, pw), signUp(email, pw), signOut()
 //   data:  listen(path, cb) / listenLast(path, n, cb) -> unsubscribe,
 //          get(path), set(path, value), update(path, obj), push(path, value)
+//   calls: call(name, data) -> data returned by the Cloud Function
 // firebaseStore talks to the real project; demoStore keeps a fake tree in memory.
 
 const SDK = "https://www.gstatic.com/firebasejs/10.12.2/";
 
 export async function firebaseStore(config) {
-  const [{ initializeApp }, A, D] = await Promise.all([
+  const [{ initializeApp }, A, D, F] = await Promise.all([
     import(SDK + "firebase-app.js"),
     import(SDK + "firebase-auth.js"),
     import(SDK + "firebase-database.js"),
+    import(SDK + "firebase-functions.js"),
   ]);
   const app = initializeApp(config);
   const auth = A.getAuth(app);
   const db = D.getDatabase(app);
+  const fns = F.getFunctions(app, "asia-southeast1");
   if (config.emulator) {
     A.connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });
     D.connectDatabaseEmulator(db, "127.0.0.1", 9000);
+    F.connectFunctionsEmulator(fns, "127.0.0.1", 5001);
   }
   const r = (path) => D.ref(db, path);
 
@@ -36,6 +40,7 @@ export async function firebaseStore(config) {
     set: (path, value) => D.set(r(path), value),
     update: (path, obj) => D.update(r(path), obj),
     push: (path, value) => D.push(r(path), value),
+    call: async (name, data) => (await F.httpsCallable(fns, name)(data)).data,
   };
   D.onValue(r(".info/serverTimeOffset"), (s) => { store.serverOffsetS = Math.round((s.val() || 0) / 1000); });
   return store;
@@ -129,6 +134,16 @@ export function demoStore(seed) {
       writePath(tree, path + "/" + key, clone(value));
       changed(path);
       return { key };
+    },
+    call: async (name, data) => {
+      if (name !== "claimDevice") throw new Error("demo: " + name);
+      const c = readPath(tree, "claims/" + data.code);
+      if (!c || !c.deviceId) throw new Error("ไม่พบรหัสนี้");
+      if (c.used) throw new Error("รหัสนี้ถูกใช้ไปแล้ว");
+      writePath(tree, "users/" + user.uid + "/devices/" + c.deviceId, { code: data.code });
+      writePath(tree, "claims/" + data.code + "/used", true);
+      changed("users/" + user.uid);
+      return { deviceId: c.deviceId };
     },
     // used by demo.js to stream fake telemetry
     _write: (path, value) => {
