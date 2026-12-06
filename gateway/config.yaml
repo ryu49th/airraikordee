@@ -147,7 +147,7 @@ cause:
 voice:
   player: paplay                    # PulseAudio default output (Bluetooth headset when connected);
                                     # aplay -q -D plughw:<card>,0 for a USB speaker without PulseAudio
-  wake_sound: voice/sounds/hello_en.wav   # greeting on the wake word (chime if the file is missing)
+  wake_sound: voice/sounds/wake_th.wav    # "ว่าไงครับ" 1.4 s: short, so you can speak at once (hello_th/en.wav are ~5 s, longer than the clip)
   volume: 1.0                       # 0-1, scales the WAV before playing
   language: th-TH
   tts_voice: th-TH-Standard-A       # th-TH-Neural2-C sounds better, smaller free quota
