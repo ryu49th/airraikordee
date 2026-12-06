@@ -196,3 +196,18 @@ def test_survey_stops_when_the_camera_gives_no_photo_and_turns_back(tmp_path):
     msg = v.run_survey("request")
     assert msg["snapshots"] == [] and turns == list(SURVEY_ANGLES[:2]) + [20.0]
     assert not v.surveying.is_set()
+
+
+def test_camera_is_reopened_when_frames_stop(tmp_path):
+    class Silent(FakeCamera):
+        def read(self):
+            time.sleep(0.01)
+            return None, []                          # capture timeout: no frame, no error
+    camera = Silent()
+    mqtt = FakeMqtt()
+    v = Vision({"vision": {"camera_retry_s": 0.01, "camera_stale_s": 0.05}}, mqtt,
+               open_camera=lambda: camera, snapshot_dir=str(tmp_path))
+    v.start()
+    time.sleep(0.5)
+    v.stop()
+    assert camera.opens >= 2                         # gave up on the dead device and opened again
