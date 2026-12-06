@@ -211,3 +211,33 @@ def test_camera_is_reopened_when_frames_stop(tmp_path):
     time.sleep(0.5)
     v.stop()
     assert camera.opens >= 2                         # gave up on the dead device and opened again
+
+
+def test_camera_closes_while_a_voice_clip_streams(tmp_path):
+    from common.protocol import TOPIC_NODE1_EVENT
+    camera = FakeCamera()
+    mqtt = FakeMqtt()
+    v = Vision({"vision": {"camera_retry_s": 0.01, "listen_pause_s": 0.3}}, mqtt,
+               open_camera=lambda: camera, snapshot_dir=str(tmp_path))
+    v.start()
+    time.sleep(0.1)
+    opens = camera.opens
+    v.on_event(TOPIC_NODE1_EVENT, {"type": "wake"})
+    time.sleep(0.15)
+    assert v.listening() and camera.opens == opens       # closed, not reopened yet
+    time.sleep(0.4)
+    v.stop()
+    assert camera.opens == opens + 1                     # back after the pause
+
+
+def test_people_seen_before_the_wake_word_stay_valid_during_the_pause(tmp_path):
+    from common.protocol import TOPIC_NODE1_EVENT
+    clock = [100.0]
+    v = Vision({"vision": {"listen_pause_s": 12}}, FakeMqtt(), open_camera=lambda: FakeCamera(),
+               snapshot_dir=str(tmp_path), clock=lambda: clock[0])
+    v._persons, v._last_frame_ts = [{"pan_err_deg": 5.0, "tilt_err_deg": 0.0}], 100.0
+    v.on_event(TOPIC_NODE1_EVENT, {"type": "wake"})
+    clock[0] = 108.0                                     # 8 s later, camera still closed
+    assert v.current()["persons"]                        # "หันมาทางนี้" can still aim
+    clock[0] = 120.0                                     # pause over, no new frame: stale
+    assert v.current()["persons"] == []
