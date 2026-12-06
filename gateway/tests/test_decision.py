@@ -548,3 +548,12 @@ def test_pm_unplugged_clears_the_corrected_value():
     assert b.step()["pm25_corrected"] is not None
     node1(b, pm25=None)                              # PMS5003 unplugged: Node 1 sends pm25 null
     assert b.step()["pm25_corrected"] is None
+
+
+def test_llm_cannot_run_far_above_the_table():
+    from common.protocol import TOPIC_GW_AI_FAN
+    b, mqtt, clock = make({"fan_table": TABLE})
+    node1(b, pm25=30)                                   # table: 45 %
+    b.on_ai_fan(TOPIC_GW_AI_FAN, {"fan_pct": 70, "reason": "keep current speed"})
+    state = b.step()
+    assert state["fan_pct"] == 60 and state["fan_rule_pct"] == 45   # at most 15 points over the table

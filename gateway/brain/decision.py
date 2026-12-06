@@ -86,6 +86,7 @@ DEFAULTS = {
     "llm_fan": True,             # use ai/llm_fan.py's advice while it is fresh
     "llm_fan_valid_s": 90,       # advice older than this is ignored (Gemini down, Wi-Fi lost) -> fan_table
     "llm_fan_max_below": 20,     # the LLM may go at most this many points under the fan_table value
+    "llm_fan_max_above": 15,     # ...and at most this many over it (keeps Auto close to the owner's table)
     "listen_quiet_s": 15,        # after the wake word: fan at most listen_fan_max so the mic hears the speaker
     "listen_fan_max": 15,
     "voice_hold_s": 600,         # a spoken fan command ("full speed") is kept this long, then the AI/table again
@@ -167,6 +168,7 @@ class Brain(object):
         self.fan_base_pct = None         # fan % before the listening dip (voice steps from this)         # fan kept quiet until then (wake word: the mic is next to the fan)
         self.target = {"pan_deg": 0.0, "tilt_deg": 0.0}
         self.pm25_corrected = None
+        self.fan_rule_pct = None         # fan_table % for the current PM (sent to the LLM as its anchor)
         self.charge_allowed = None
         self.charge_reason = None
         self.charge_block = None         # why charging is refused: docked / nobody / temp_unknown / hot
@@ -374,7 +376,7 @@ class Brain(object):
         self._update_alerts(now, node1, node2, health, button)
 
         state = {"ts": int(now), "mode": self.mode, "fan_pct": self.fan_pct, "fan_source": self.fan_source,
-                 "fan_base_pct": self.fan_base_pct,
+                 "fan_base_pct": self.fan_base_pct, "fan_rule_pct": self.fan_rule_pct,
                  "fan_reason": self.fan_reason,
                  "target": {"pan_deg": round(self.target["pan_deg"], 1), "tilt_deg": round(self.target["tilt_deg"], 1)},
                  "pm25_corrected": self.pm25_corrected, "alerts": sorted(self.active.values(), key=lambda a: a["since"])}
@@ -417,12 +419,14 @@ class Brain(object):
             advice = self._fresh(self.ai_fan, now, self.c["llm_fan_valid_s"]) if self.c["llm_fan"] else None
             spoken = self.voice_fan if self.voice_fan and now - self.voice_fan[0] < self.c["voice_hold_s"] else None
         rule = None if self.pm25_corrected is None else self._table_pct(now)
+        self.fan_rule_pct = rule
         if spoken is not None:
             pct, source, reason = spoken[1], "voice", "spoken command"     # the person asked: no night cap either
         elif advice is not None:
             pct = int(clamp(int(advice["fan_pct"]), 0, 100))
             if rule is not None:
                 pct = max(pct, rule - int(self.c["llm_fan_max_below"]))  # cannot starve a dusty room
+                pct = min(pct, rule + int(self.c["llm_fan_max_above"]))  # nor run far louder than the table
             source, reason = "llm", advice.get("reason")
         elif rule is not None:
             pct, source, reason = rule, "rules", None

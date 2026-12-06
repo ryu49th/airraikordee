@@ -58,8 +58,10 @@ next minute from these live readings (null = sensor not available):
 %s
 
 Guidelines:
-- Clean air matters most. PM2.5 (µg/m³, use pm25_corrected when present): <=15 good, 15-35 moderate, 35-55 \
-unhealthy for sensitive people, >55 unhealthy. Higher PM needs more airflow; above 55 run at 85-100.
+- table_fan_pct is the owner's fan table for the current PM2.5 (pm25_corrected). Stay close to it: choose \
+between table_fan_pct - 20 and table_fan_pct + 15 (values outside are clipped). Go above it only for a reason \
+(rising PM, an active dust cause), below it only for quiet with a person present or at night.
+- Clean air matters most. PM2.5 (µg/m³): <=15 good, 15-35 moderate, >35 unhealthy for sensitive people.
 - A person in the room hears the fan: when the air is good, stay quiet (20-35). At night (mode "night") prefer quiet \
 unless PM is unhealthy.
 - Nobody in the room and good air: 20-30 keeps the air moving at low power.
@@ -83,6 +85,7 @@ def build_inputs(node1, env, state, vision, cause):
         "mode": state.get("mode"),
         "dust_cause": cause.get("cause"),
         "current_fan_pct": node1.get("fan_pct"),
+        "table_fan_pct": state.get("fan_rule_pct"),
         "fan_rpm": node1.get("fan_rpm"),
         "local_time": time.strftime("%H:%M"),
     }
