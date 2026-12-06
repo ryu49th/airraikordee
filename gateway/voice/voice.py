@@ -70,14 +70,19 @@ GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/%s:generat
 CLAUDE_MODEL = "claude-opus-5-5"   # default; config voice.claude_model overrides (e.g. claude-haiku-5-5)
 NO_FALLBACK_MODELS = ("claude-haiku-",)  # server-side refusal fallbacks are not offered for these
 
-INTENTS = ("aim", "fan_up", "fan_down", "fan_max", "fan_min", "why", "survey", "stop", "unknown")
-PAN_LIMIT = 100.0                # head range -100..+100 (same as the Node 1 firmware PAN_LIMIT)
+INTENTS = ("aim", "fan_up", "fan_down", "fan_max", "fan_min", "why", "survey", "stop",
+           "louver_up", "louver_down", "louver_swing", "louver_stop", "intro", "unknown")
+LOUVER_INTENTS = {"louver_up": "up", "louver_down": "down", "louver_swing": "swing", "louver_stop": "stop"}
+PAN_LIMIT = 60.0                 # head range -60..+60 (firmware allows ±100; ±100 pulled the cable off, 6 Dec 2026)
 TILT_LIMIT = 30.0
 
 DEFAULTS = {
     "audio_timeout_s": 8.0,      # wake -> last frame; Node 1 stops at 5 s, the rest is slack
     "audio_retry_s": 1.0,        # wait this long for resent frames before asking again
     "audio_retries": 3,
+    "wake_reply_text": "",
+    "charge_prompt_every_s": 300,  # docked but nobody seen: ask to stand in front of the camera, again after this
+    "charge_prompt_max": 3,        # ... at most this many times per docking       # what wake_sound says: removed from the start of a transcript (the mic hears it)
     "audio_min_ratio": 0.9,      # after the last retry, use the clip if at least this share of frames came in
     "language": "th-TH",
     "tts_voice": "th-TH-Standard-A",
@@ -114,14 +119,26 @@ REPLIES = {
     "survey": "กำลังสำรวจห้องครับ",
     "why_none": "ยังไม่รู้ว่าฝุ่นมาจากไหนครับ",
     "stop": "หยุดแล้วครับ",
+    "louver_up": "ปรับลมขึ้นแล้วครับ",
+    "louver_down": "ปรับลมลงแล้วครับ",
+    "louver_swing": "ส่ายลมแล้วครับ",
+    "louver_stop": "หยุดส่ายแล้วครับ",
+    "intro": ("สวัสดีครับ ผมคือ แอร์ไรก็ดี เครื่องฟอกอากาศอัจฉริยะ ผมวัดฝุ่น พีเอ็มสองจุดห้า ตลอดเวลา "
+              "ปรับแรงลมเองด้วยปัญญาประดิษฐ์ ใช้กล้องมองหาคนและหาต้นเหตุของฝุ่น "
+              "สั่งงานด้วยเสียงหรือรีโมทได้ และแจ้งเตือนทางไลน์เมื่อฝุ่นสูงครับ"),
     "unknown": "ขอโทษครับ ไม่เข้าใจคำสั่ง",
     "no_speech": "ไม่ได้ยินครับ ลองพูดใหม่อีกครั้ง",
     "offline": "ตอนนี้ไม่มีอินเทอร์เน็ต สั่งด้วยเสียงไม่ได้ ใช้ปุ่มหรือแอปแทนนะครับ",
     "busy": "รอสักครู่ครับ",
+    "charge_need_person": "เสียบสายชาร์จแล้วครับ กรุณายืนหน้ากล้อง เพื่อเริ่มชาร์จ",
+    "charge_started": "เริ่มชาร์จแล้วครับ",
 }
 
 # Keyword rules, checked in this order (Thai has no spaces, so plain substring tests; STT output is lower-cased).
 KEYWORDS = (
+    ("intro", ("แนะนำตัว", "เป็นใคร", "คือใคร", "ชื่ออะไร", "introduce", "whoareyou", "yourname")),
+    # before "stop": "หยุดส่าย" stops only the louver
+    ("louver_stop", ("หยุดส่าย", "เลิกส่าย", "ไม่ต้องส่าย", "ลมนิ่ง", "stopswing", "stopswinging")),
     ("stop", ("หยุด", "ปิดเครื่อง", "พอแล้ว", "stop")),
     ("survey", ("สำรวจ", "ดูรอบห้อง", "หมุนดูรอบ", "survey", "scantheroom", "lookaround")),
     ("why", ("ทำไมฝุ่น", "ฝุ่นมาจาก", "ฝุ่นเยอะ", "ฝุ่นเยอะจัง", "ทำไมอากาศ")),
@@ -129,10 +146,32 @@ KEYWORDS = (
     ("fan_min", ("เบาสุด", "เบาที่สุด", "ช้าสุด", "lowest", "minimum")),
     ("fan_up", ("แรงขึ้น", "แรงหน่อย", "เร่ง", "เพิ่มแรง", "เปิดแรง", "ฟอกแรง")),
     ("fan_down", ("เบาลง", "เบาหน่อย", "ลดแรง", "ช้าลง", "ค่อยลง", "เสียงดัง")),
+    # after the fan rules, so "เพิ่มแรงลมขึ้น" stays a fan command
+    ("louver_up", ("ลมขึ้น", "เป่าขึ้น", "ปรับลมขึ้น", "บานเกล็ดขึ้น", "louverup", "blowup", "airup")),
+    ("louver_down", ("ลมลง", "เป่าลง", "ปรับลมลง", "บานเกล็ดลง", "louverdown", "blowdown", "airdown")),
+    ("louver_swing", ("ส่าย", "swing")),
     ("aim", ("หันมา", "มาทางนี้", "ทางนี้", "หันหน้า", "มองมา", "ตามมา")),
 )
 # Phrases that help Speech-to-Text hear the commands right.
-PHRASES = ["หันมาทางนี้", "ฟอกแรงขึ้น", "เบาลง", "ทำไมฝุ่นเยอะ", "สำรวจห้อง", "หยุด"]
+PHRASES = ["หันมาทางนี้", "ฟอกแรงขึ้น", "เบาลง", "ทำไมฝุ่นเยอะ", "สำรวจห้อง", "หยุด", "ลมขึ้น", "ลมลง", "ส่ายลม",
+           "หยุดส่าย"]
+
+
+def strip_echo(text, reply):
+    """The mic often records the unit's own wake reply ("ว่าไงครับ") before the command: drop it from the start."""
+    if not text or not reply:
+        return text
+    t = text.strip()
+    for r in (reply, reply.replace("ครับ", "").replace("ค่ะ", "")):
+        r = r.strip()
+        if r and t.replace(" ", "").startswith(r.replace(" ", "")):
+            n, i = len(r.replace(" ", "")), 0
+            while n and i < len(t):                 # skip the reply's characters, ignoring spaces
+                if t[i] != " ":
+                    n -= 1
+                i += 1
+            return t[i:].strip()
+    return t
 
 
 def keyword_intent(text):
@@ -497,7 +536,12 @@ Pick the command they meant:
 - fan_min: fan at the lowest speed / as quiet as possible
 - why: asks why there is dust, where the dust comes from, or how the air is
 - survey: look around / scan the room with the camera now
-- stop: stop / turn off
+- stop: stop everything / turn off
+- louver_up: point the air / louver upwards
+- louver_down: point the air / louver downwards
+- louver_swing: swing / sweep the air up and down
+- louver_stop: stop swinging, keep the air direction still (not a full stop)
+- intro: asks the purifier to introduce itself / who or what it is / its name
 - unknown: none of these
 
 reply: one short, friendly spoken sentence in the language they used (Thai or English), at most 15 words; in Thai \
@@ -697,6 +741,7 @@ class Voice(object):
         self._node1 = {}
         self._fan_base = None             # decision's fan % before the listening dip (ab/gw/state fan_base_pct)
         self.last_fan_pct = None          # fan % set by the last command, reported in ab/gw/voice
+        self.last_louver = None           # louver mode set by the last command, reported in ab/gw/voice
         self._vision = None
         self._vision_at = None
         self._cause = None
@@ -706,6 +751,9 @@ class Voice(object):
         self._wake_at = {}
         self.busy = False
         self.night = False
+        self._charge_prompt_at, self._charge_prompts = None, 0   # "please stand in front of the camera"
+        self._charge_was_allowed = None
+        self._spawn = lambda fn, *a: threading.Thread(target=fn, args=a, daemon=True).start()   # never block MQTT
         self.stats = {"wakes": 0, "clips": 0, "dropped": 0, "commands": 0, "llm": 0, "errors": 0}
 
     # --- lifecycle ---
@@ -781,6 +829,28 @@ class Voice(object):
         if night != self.night:
             log.info("night mode %s: replies %s", "on" if night else "off", "muted" if night else "spoken")
         self.night = night
+        self._charge_prompt(msg)
+
+    def _charge_prompt(self, msg):
+        """Docked but charging refused because nobody was seen (rule 4.3): ask the user to stand in front of the
+        camera, and say when charging starts. Not while a clip is being heard (the speaker would be recorded)."""
+        if "charge_block" not in msg:
+            return
+        now, block, allowed = self.clock(), msg.get("charge_block"), bool(msg.get("charge_allowed"))
+        if block == "nobody":
+            due = self._charge_prompt_at is None or (
+                now - self._charge_prompt_at >= float(self.c["charge_prompt_every_s"])
+                and self._charge_prompts < int(self.c["charge_prompt_max"]))
+            if due and not self.busy:
+                self._charge_prompt_at, self._charge_prompts = now, self._charge_prompts + 1
+                log.info("docked, nobody seen: asking for someone in front of the camera (%d)", self._charge_prompts)
+                self._spawn(self.say, "charge_need_person")
+        else:
+            self._charge_prompt_at, self._charge_prompts = None, 0
+        if allowed and self._charge_was_allowed is False:
+            log.info("charging allowed: telling the user")
+            self._spawn(self.say, "charge_started")
+        self._charge_was_allowed = allowed
 
     def on_cause(self, topic, msg):
         with self._lock:
@@ -839,6 +909,9 @@ class Voice(object):
                       "ok": False}
             try:
                 text = self.stt.transcribe(pcm, rate)
+                heard, text = text, strip_echo(text, self.c.get("wake_reply_text"))
+                if heard and heard != text:
+                    log.info("echo of the wake reply removed: %r -> %r", heard, text)
             except CloudError as e:
                 log.warning("%s", e)
                 self.say("offline")
@@ -880,6 +953,9 @@ class Voice(object):
         if self.last_fan_pct is not None:
             result["fan_pct"] = self.last_fan_pct      # decision keeps this speed for voice_hold_s
             self.last_fan_pct = None
+        if self.last_louver is not None:
+            result["louver"] = self.last_louver        # decision keeps this louver mode for voice_hold_s
+            self.last_louver = None
         if wake_at is not None:
             result["latency_s"] = round(self.clock() - wake_at, 2)
         self.mqtt.publish(TOPIC_GW_VOICE, result, qos=0)
@@ -898,6 +974,11 @@ class Voice(object):
         if intent == "stop":
             self._cmd({"cmd": "stop"})
             return self.say("stop")
+        if intent == "intro":
+            return self.say("intro")
+        if intent in LOUVER_INTENTS:
+            self.last_louver = LOUVER_INTENTS[intent]   # decision moves the louver (it owns the swing)
+            return self.say(intent)
         if intent in ("fan_max", "fan_min"):
             pct = 100 if intent == "fan_max" else int(self.c["fan_min_pct"])
             self._cmd({"cmd": "fan", "pct": pct})
