@@ -80,7 +80,9 @@ DEFAULTS = {
     "audio_timeout_s": 8.0,      # wake -> last frame; Node 1 stops at 5 s, the rest is slack
     "audio_retry_s": 1.0,        # wait this long for resent frames before asking again
     "audio_retries": 3,
-    "wake_reply_text": "",       # what wake_sound says: removed from the start of a transcript (the mic hears it)
+    "wake_reply_text": "",
+    "charge_prompt_every_s": 300,  # docked but nobody seen: ask to stand in front of the camera, again after this
+    "charge_prompt_max": 3,        # ... at most this many times per docking       # what wake_sound says: removed from the start of a transcript (the mic hears it)
     "audio_min_ratio": 0.9,      # after the last retry, use the clip if at least this share of frames came in
     "language": "th-TH",
     "tts_voice": "th-TH-Standard-A",
@@ -128,6 +130,8 @@ REPLIES = {
     "no_speech": "ไม่ได้ยินครับ ลองพูดใหม่อีกครั้ง",
     "offline": "ตอนนี้ไม่มีอินเทอร์เน็ต สั่งด้วยเสียงไม่ได้ ใช้ปุ่มหรือแอปแทนนะครับ",
     "busy": "รอสักครู่ครับ",
+    "charge_need_person": "เสียบสายชาร์จแล้วครับ กรุณายืนหน้ากล้อง เพื่อเริ่มชาร์จ",
+    "charge_started": "เริ่มชาร์จแล้วครับ",
 }
 
 # Keyword rules, checked in this order (Thai has no spaces, so plain substring tests; STT output is lower-cased).
@@ -747,6 +751,9 @@ class Voice(object):
         self._wake_at = {}
         self.busy = False
         self.night = False
+        self._charge_prompt_at, self._charge_prompts = None, 0   # "please stand in front of the camera"
+        self._charge_was_allowed = None
+        self._spawn = lambda fn, *a: threading.Thread(target=fn, args=a, daemon=True).start()   # never block MQTT
         self.stats = {"wakes": 0, "clips": 0, "dropped": 0, "commands": 0, "llm": 0, "errors": 0}
 
     # --- lifecycle ---
@@ -822,6 +829,28 @@ class Voice(object):
         if night != self.night:
             log.info("night mode %s: replies %s", "on" if night else "off", "muted" if night else "spoken")
         self.night = night
+        self._charge_prompt(msg)
+
+    def _charge_prompt(self, msg):
+        """Docked but charging refused because nobody was seen (rule 4.3): ask the user to stand in front of the
+        camera, and say when charging starts. Not while a clip is being heard (the speaker would be recorded)."""
+        if "charge_block" not in msg:
+            return
+        now, block, allowed = self.clock(), msg.get("charge_block"), bool(msg.get("charge_allowed"))
+        if block == "nobody":
+            due = self._charge_prompt_at is None or (
+                now - self._charge_prompt_at >= float(self.c["charge_prompt_every_s"])
+                and self._charge_prompts < int(self.c["charge_prompt_max"]))
+            if due and not self.busy:
+                self._charge_prompt_at, self._charge_prompts = now, self._charge_prompts + 1
+                log.info("docked, nobody seen: asking for someone in front of the camera (%d)", self._charge_prompts)
+                self._spawn(self.say, "charge_need_person")
+        else:
+            self._charge_prompt_at, self._charge_prompts = None, 0
+        if allowed and self._charge_was_allowed is False:
+            log.info("charging allowed: telling the user")
+            self._spawn(self.say, "charge_started")
+        self._charge_was_allowed = allowed
 
     def on_cause(self, topic, msg):
         with self._lock:

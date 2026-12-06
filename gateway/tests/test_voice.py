@@ -520,3 +520,37 @@ def test_the_wake_reply_echo_is_not_a_command():
     v.c["wake_reply_text"] = "ว่าไงครับ"
     r = v.handle_clip(1, b"\0" * 3200, 16000)
     assert r["intent"] is None and tts.said == [REPLIES["no_speech"]]
+
+
+def test_docked_without_a_person_asks_for_the_camera_then_says_charging_started():
+    from common.protocol import TOPIC_GW_STATE
+    v, mqtt, tts, clock = make()
+    v._spawn = lambda fn, *a: fn(*a)
+    v.c.update({"charge_prompt_every_s": 300, "charge_prompt_max": 2})
+    state = lambda block, allowed: {"mode": "idle", "charge_block": block, "charge_allowed": allowed}
+    v.on_state(TOPIC_GW_STATE, state("docked", False))                 # not plugged in: nothing
+    assert tts.said == []
+    v.on_state(TOPIC_GW_STATE, state("nobody", False))                 # plugged in, nobody seen
+    v.on_state(TOPIC_GW_STATE, state("nobody", False))                 # next second: not again
+    assert tts.said == [REPLIES["charge_need_person"]]
+    clock.t += 300
+    v.on_state(TOPIC_GW_STATE, state("nobody", False))                 # reminder
+    clock.t += 300
+    v.on_state(TOPIC_GW_STATE, state("nobody", False))                 # max 2 reached
+    assert tts.said.count(REPLIES["charge_need_person"]) == 2
+    v.on_state(TOPIC_GW_STATE, state(None, True))                      # someone stood there
+    assert tts.said[-1] == REPLIES["charge_started"]
+    v.on_state(TOPIC_GW_STATE, state(None, True))
+    assert tts.said.count(REPLIES["charge_started"]) == 1
+
+
+def test_no_charge_prompt_while_listening():
+    from common.protocol import TOPIC_GW_STATE
+    v, mqtt, tts, clock = make()
+    v._spawn = lambda fn, *a: fn(*a)
+    v.busy = True
+    v.on_state(TOPIC_GW_STATE, {"mode": "idle", "charge_block": "nobody", "charge_allowed": False})
+    assert tts.said == []
+    v.busy = False
+    v.on_state(TOPIC_GW_STATE, {"mode": "idle", "charge_block": "nobody", "charge_allowed": False})
+    assert tts.said == [REPLIES["charge_need_person"]]

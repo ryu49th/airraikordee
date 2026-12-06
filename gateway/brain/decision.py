@@ -404,7 +404,9 @@ class Brain(object):
                  "fan_base_pct": self.fan_base_pct, "fan_rule_pct": self.fan_rule_pct, "louver": self.louver,
                  "fan_reason": self.fan_reason,
                  "target": {"pan_deg": round(self.target["pan_deg"], 1), "tilt_deg": round(self.target["tilt_deg"], 1)},
-                 "pm25_corrected": self.pm25_corrected, "alerts": sorted(self.active.values(), key=lambda a: a["since"])}
+                 "pm25_corrected": self.pm25_corrected, "charge_allowed": bool(self.charge_allowed),
+                 "charge_block": self.charge_block,
+                 "alerts": sorted(self.active.values(), key=lambda a: a["since"])}
         self.mqtt.publish(TOPIC_GW_STATE, state, qos=0)
         return state
 
