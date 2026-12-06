@@ -37,6 +37,7 @@ DEFAULTS = {
     "snapshot_keep": 200, "survey_every_s": 1800, "survey_step_timeout_s": 20, "survey_max_missed": 2, "survey_settle_s": 1.0,
     "survey_arrive_tol_deg": 3, "survey_move_timeout_s": 75,
     "camera_retry_s": 5,
+    "camera_stale_s": 10,        # no frame this long: close and reopen (the camera re-enumerated as videoN)
 }
 
 
@@ -178,9 +179,17 @@ class Vision(object):
                 continue
             logged = False
             log.info("camera %s open", self.c["device"])
+            opened = self.clock()
             try:
                 while not self._stop.is_set():
                     self.process(camera)
+                    # A capture timeout returns no frame and no error, so a camera that went away (USB reset, new
+                    # /dev/videoN) would be read forever. No frame for camera_stale_s: reopen, which follows the
+                    # by-id link to the new device.
+                    last = max(opened, self._last_frame_ts or 0)
+                    if self.clock() - last > float(self.c["camera_stale_s"]):
+                        log.warning("camera: no frame for %ds, reopening", int(self.clock() - last))
+                        break
             except Exception as e:
                 log.warning("camera error: %s", e)
             finally:
