@@ -488,3 +488,16 @@ def test_survey_command_starts_a_survey_and_waits_for_the_photo_answer():
             v.on_cause(TOPIC_GW_CAUSE, {"source": "rules", "reason": "survey", "confidence": 0.4, "advice_th": "r"})
     assert v.wait_survey_cause(0, wait=no_cloud)["advice_th"] == "r"     # Gemini silent: the rules' answer
     assert clock.t <= 1005 + 61
+
+
+def test_louver_commands_go_to_decision_and_do_not_stop_the_unit():
+    assert keyword_intent("หยุดส่ายหน้าหน่อยครับ") == "louver_stop"   # not the full stop
+    assert keyword_intent("หยุด") == "stop"
+    assert keyword_intent("ส่ายลมหน่อย") == "louver_swing"
+    assert keyword_intent("เป่าลมขึ้น") == "louver_up"
+    assert keyword_intent("ลมลงหน่อย") == "louver_down"
+    assert keyword_intent("เพิ่มแรงลมขึ้น") == "fan_up"               # fan rules come first
+    v, mqtt, tts, clock = make("หยุดส่าย")
+    r = v.handle_clip(1, b"\0" * 3200, 16000)
+    assert r["intent"] == "louver_stop" and r["louver"] == "stop" and tts.said == [REPLIES["louver_stop"]]
+    assert cmds(mqtt, "stop") == [] and mqtt.on(TOPIC_GW_VOICE)[0]["louver"] == "stop"

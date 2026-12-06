@@ -62,9 +62,11 @@ def test_request_and_response_parsing():
     inputs = build_inputs({"pm25": None}, None, None, None, None)
     assert inputs["pm25"] is None and inputs["person_present"] is None
     body = build_request(inputs)
-    assert body["generationConfig"]["responseSchema"]["required"] == ["fan_pct", "reason"]
+    assert body["generationConfig"]["responseSchema"]["required"] == ["fan_pct", "louver", "reason"]
     ok = {"candidates": [{"content": {"parts": [{"text": json.dumps({"fan_pct": 130.4, "reason": "smoky"})}]}}]}
-    assert parse_response(ok) == (100, "smoky")                # clamped to 0..100
+    assert parse_response(ok) == (100, "smoky", None)          # clamped to 0..100; no louver given
+    up = {"candidates": [{"content": {"parts": [{"text": json.dumps({"fan_pct": 30, "louver": "up", "reason": "r"})}]}}]}
+    assert parse_response(up) == (30, "r", "up")
     assert parse_response({"candidates": [{"content": {"parts": [{"text": "not json"}]}}]}) is None
     assert parse_response({"promptFeedback": {"blockReason": "SAFETY"}}) is None
 

@@ -557,3 +557,75 @@ def test_llm_cannot_run_far_above_the_table():
     b.on_ai_fan(TOPIC_GW_AI_FAN, {"fan_pct": 70, "reason": "keep current speed"})
     state = b.step()
     assert state["fan_pct"] == 60 and state["fan_rule_pct"] == 45   # at most 15 points over the table
+
+
+def swing_cmds(mqtt):
+    return [c["tilt_deg"] for c in cmds(mqtt, "aim") if "pan_deg" not in c]
+
+
+def test_louver_swings_while_the_fan_blows_and_reverses_at_the_limit():
+    b, mqtt, clock = make({"fan_table": TABLE, "louver_swing": True, "idle_center": False,
+                           "swing_step_deg": 10, "swing_period_s": 2, "swing_limit_deg": 20})
+    for _ in range(6):
+        node1(b, pm25=50)                                # table: 100 %
+        b.step()
+        clock.t += 2
+    assert swing_cmds(mqtt) == [10, 20, 10, 0, -10, -20]
+
+
+def test_louver_does_not_swing_when_quiet_or_off():
+    b, mqtt, clock = make({"fan_table": TABLE, "louver_swing": True, "idle_center": False})
+    for _ in range(4):
+        node1(b, pm25=5)                                 # table: 25 %, under swing_min_fan_pct
+        b.step()
+        clock.t += 2
+    node1(b, pm25=50, power=False)                       # switched off with the remote
+    b.step()
+    assert swing_cmds(mqtt) == []
+
+
+def test_llm_picks_the_louver_mode():
+    from common.protocol import TOPIC_GW_AI_FAN
+    b, mqtt, clock = make({"fan_table": TABLE, "louver_swing": True, "idle_center": False,
+                           "swing_step_deg": 40, "swing_period_s": 5, "swing_limit_deg": 20})
+    b.on_ai_fan(TOPIC_GW_AI_FAN, {"fan_pct": 50, "louver": "up", "reason": "person here"})
+    node1(b, pm25=20)
+    state = b.step()
+    assert state["louver"] == "up" and swing_cmds(mqtt) == [20]
+    clock.t += 6
+    b.on_ai_fan(TOPIC_GW_AI_FAN, {"fan_pct": 50, "louver": "up", "reason": "same"})
+    node1(b, pm25=20, tilt_deg=20)
+    b.step()
+    assert swing_cmds(mqtt) == [20]                      # already up: not sent again
+    clock.t += 6
+    b.on_ai_fan(TOPIC_GW_AI_FAN, {"fan_pct": 50, "louver": "stop", "reason": "quiet"})
+    node1(b, pm25=20, tilt_deg=20)
+    assert b.step()["louver"] == "stop" and swing_cmds(mqtt) == [20]
+    clock.t += 100                                       # advice stale -> config default: swing
+    node1(b, pm25=50, tilt_deg=20)
+    assert b.step()["louver"] == "swing" and swing_cmds(mqtt) == [20, -20]
+
+
+def test_louver_holds_still_after_a_wake_word():
+    b, mqtt, clock = make({"fan_table": TABLE, "louver_swing": True, "idle_center": False,
+                           "swing_step_deg": 40, "swing_period_s": 5, "swing_limit_deg": 20})
+    b.on_event("ab/node1/event", {"type": "wake"})
+    for _ in range(3):                                   # 10 s after the wake: still
+        node1(b, pm25=50)
+        b.step()
+        clock.t += 5
+    assert swing_cmds(mqtt) == []
+    clock.t += 10
+    node1(b, pm25=50)
+    b.step()
+    assert len(swing_cmds(mqtt)) == 1                    # swings again once the clip is over
+
+
+def test_spoken_louver_mode_beats_the_llm():
+    from common.protocol import TOPIC_GW_AI_FAN, TOPIC_GW_VOICE
+    b, mqtt, clock = make({"fan_table": TABLE, "louver_swing": True, "idle_center": False,
+                           "swing_step_deg": 40, "swing_period_s": 5, "swing_limit_deg": 20})
+    b.on_ai_fan(TOPIC_GW_AI_FAN, {"fan_pct": 50, "louver": "swing", "reason": "r"})
+    b.on_voice(TOPIC_GW_VOICE, {"intent": "louver_stop", "louver": "stop"})
+    node1(b, pm25=50)
+    assert b.step()["louver"] == "stop" and swing_cmds(mqtt) == []

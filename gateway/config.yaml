@@ -95,6 +95,10 @@ decision:
   aim_gain: 0.8                     # P-controller gain on the person's pan/tilt error
   aim_pan_sign: -1                  # head turned AWAY from people with +1 (tested 5 Dec 2026)
   follow_person: false              # no automatic following; the app button / "หันมาทางนี้" still aim once
+  louver_swing: true                # louver sweeps -20..+20 while the fan runs >= swing_min_fan_pct (not at night)
+  swing_step_deg: 40                # = full swing: +20 <-> -20
+  swing_period_s: 5.0
+  swing_min_fan_pct: 45
   idle_center: false                # head stays where it is when nobody is around (no automatic pan 0)
   clogged_ratio: 0.7                # filter_clogged when health's fan_rpm_ratio stays below this
   clogged_for_s: 600

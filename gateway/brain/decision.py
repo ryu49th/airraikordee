@@ -71,6 +71,12 @@ DEFAULTS = {
     "aim_max_step_deg": 10,
     "aim_gain": 0.8,
     "aim_pan_sign": 1,
+    "louver_swing": False,       # true: while the fan runs, the louver sweeps up and down (tilt only, pan stays)
+    "swing_step_deg": 5,         # tilt change per step
+    "swing_period_s": 2.0,       # one step this often
+    "swing_limit_deg": 20,       # sweep between -limit and +limit (Node 1 allows +-20)
+    "swing_min_fan_pct": 45,     # no swing below this fan speed (quiet / low air)
+    "swing_pause_s": 60,         # after aiming at a person the louver stays put this long
     "idle_center": True,         # false: idle mode never turns the head back to pan 0 by itself
     "follow_person": True,       # false: aim_person mode does not turn the head (the "aim_person" button and
                                  # "หันมาทางนี้" still turn it once)           # -1 if the head turns AWAY from people (camera/stepper direction flipped)
@@ -165,6 +171,7 @@ class Brain(object):
         self.fan_reason = None
         self._listen_until = 0.0
         self.voice_fan = None            # (time, pct) from ab/gw/voice
+        self.voice_louver = None         # (time, mode) from ab/gw/voice
         self.fan_base_pct = None         # fan % before the listening dip (voice steps from this)         # fan kept quiet until then (wake word: the mic is next to the fan)
         self.target = {"pan_deg": 0.0, "tilt_deg": 0.0}
         self.pm25_corrected = None
@@ -184,7 +191,13 @@ class Brain(object):
         self._charge_temp_clear_since = None
         self._clogged_since = None
         self.active = {}                 # alert type -> StateAlert
-        self.stats = {"ticks": 0, "fan_cmds": 0, "aim_cmds": 0, "charge_cmds": 0}
+        self.stats = {"ticks": 0, "fan_cmds": 0, "aim_cmds": 0, "charge_cmds": 0, "swing_cmds": 0}
+        self._swing_tilt = None          # louver angle last sent by the swing (None = start from Node 1's)
+        self._swing_dir = 1
+        self._swing_at = 0.0
+        self._swing_pause_until = 0.0
+        self.louver = None               # louver mode in use: swing / up / down / stop (LLM advice, else config)
+        self._louver_sent = (None, 0.0)  # (tilt, time) last sent for up/down
 
     # --- lifecycle ---
 
@@ -229,6 +242,9 @@ class Brain(object):
     def on_event(self, topic, msg):
         if msg.get("type") == "wake":
             self._listen_until = self.clock() + float(self.c["listen_quiet_s"])
+            # louver still while someone speaks: servo commands during a clip cost audio frames (6 Dec 14:40)
+            self._swing_pause_until = max(self._swing_pause_until,
+                                          self.clock() + max(15.0, float(self.c["listen_quiet_s"])))
         if msg.get("type") == "power_on":
             self._fan_sent = (None, 0.0)            # send the fan speed again at once (Node 1 dropped it while off)
             self._idle_centred = False
@@ -257,6 +273,10 @@ class Brain(object):
             self.health = (self.clock(), msg)
 
     def on_voice(self, topic, msg):
+        if msg.get("louver") in ("swing", "up", "down", "stop"):
+            with self._lock:
+                self.voice_louver = (self.clock(), msg["louver"])
+            log.info("voice: louver %s for %d min", msg["louver"], int(self.c["voice_hold_s"]) // 60)
         pct = msg.get("fan_pct")
         if isinstance(pct, (int, float)) and not isinstance(pct, bool):
             with self._lock:
@@ -318,6 +338,7 @@ class Brain(object):
         self.target = {"pan_deg": round(pan, 1), "tilt_deg": round(tilt, 1)}
         self._cmd1({"cmd": "aim", "pan_deg": self.target["pan_deg"], "tilt_deg": self.target["tilt_deg"]})
         self.stats["aim_cmds"] += 1
+        self._pause_swing(now)
         return self.target
 
     # --- helpers ---
@@ -372,11 +393,12 @@ class Brain(object):
         elif not button:
             self._decide_fan(now, night)
             self._decide_aim(now, mode, vision, node1)
+            self._decide_swing(now, mode, node1)
         self._decide_charge(now, node1, node2, seen)
         self._update_alerts(now, node1, node2, health, button)
 
         state = {"ts": int(now), "mode": self.mode, "fan_pct": self.fan_pct, "fan_source": self.fan_source,
-                 "fan_base_pct": self.fan_base_pct, "fan_rule_pct": self.fan_rule_pct,
+                 "fan_base_pct": self.fan_base_pct, "fan_rule_pct": self.fan_rule_pct, "louver": self.louver,
                  "fan_reason": self.fan_reason,
                  "target": {"pan_deg": round(self.target["pan_deg"], 1), "tilt_deg": round(self.target["tilt_deg"], 1)},
                  "pm25_corrected": self.pm25_corrected, "alerts": sorted(self.active.values(), key=lambda a: a["since"])}
@@ -448,6 +470,54 @@ class Brain(object):
             self._fan_sent = (pct, now)
             self.stats["fan_cmds"] += 1
 
+    def _pause_swing(self, now):
+        self._swing_pause_until = now + float(self.c["swing_pause_s"])
+        self._swing_tilt = None          # resume from wherever the aim left the louver
+
+    def _decide_swing(self, now, mode, node1):
+        """Louver (tilt servo): the LLM's mode while its advice is fresh, else swing when louver_swing is on.
+        swing = step -limit..+limit and back (only with the fan at swing_min_fan_pct or more); up / down = hold
+        +limit / -limit; stop = leave it. Never at night, off, survey or stop, nor right after aiming at a person."""
+        c = self.c
+        with self._lock:
+            advice = self._fresh(self.ai_fan, now, c["llm_fan_valid_s"]) if c["llm_fan"] else None
+            spoken = self.voice_louver if self.voice_louver and now - self.voice_louver[0] < c["voice_hold_s"] else None
+        # spoken command (voice_hold_s) > LLM advice > config default
+        wanted, why = (spoken[1], "voice") if spoken else ((advice or {}).get("louver"), "LLM")
+        if wanted not in ("swing", "up", "down", "stop"):
+            wanted, why = ("swing" if c["louver_swing"] else None), "config"
+        if wanted != self.louver:
+            log.info("louver %s -> %s (%s)", self.louver, wanted, why)
+            self.louver, self._swing_tilt, self._louver_sent = wanted, None, (None, 0.0)
+        if (wanted in (None, "stop") or not node1 or mode not in ("idle", "aim_person")
+                or now < self._swing_pause_until or now - self._swing_at < float(c["swing_period_s"])):
+            return
+        limit = float(c["swing_limit_deg"])
+        if wanted in ("up", "down"):
+            t = limit if wanted == "up" else -limit
+            sent_t, sent_at = self._louver_sent
+            # once, and again if Node 1 reports another angle (it rebooted, or someone aimed it) - at most every 30 s
+            if sent_t == t and (float(node1.get("tilt_deg") or 0.0) == t or now - sent_at < 30):
+                return
+            self._louver_sent = (t, now)
+        else:
+            if (self.fan_pct or 0) < int(c["swing_min_fan_pct"]):
+                return
+            if self._swing_tilt is None:             # (re)start: from Node 1's angle, towards the far side
+                t = float(node1.get("tilt_deg") or 0.0)
+                self._swing_dir = -1 if t > 0 else 1
+            else:
+                t = self._swing_tilt
+            t += self._swing_dir * float(c["swing_step_deg"])
+            if t >= limit or t <= -limit:
+                t = clamp(t, -limit, limit)
+                self._swing_dir = -self._swing_dir
+            self._swing_tilt = t
+        self._swing_at = now
+        self.target = dict(self.target, tilt_deg=round(t, 1))
+        self._cmd1({"cmd": "aim", "tilt_deg": round(t, 1)})   # tilt only: the pan stays where it is
+        self.stats["swing_cmds"] += 1
+
     def _decide_aim(self, now, mode, vision, node1):
         if mode == "idle":
             if not self._idle_centred and self.c["idle_center"]:
@@ -477,6 +547,7 @@ class Brain(object):
         self.target = {"pan_deg": round(pan, 1), "tilt_deg": round(tilt, 1)}
         self._cmd1({"cmd": "aim", "pan_deg": self.target["pan_deg"], "tilt_deg": self.target["tilt_deg"]})
         self.stats["aim_cmds"] += 1
+        self._pause_swing(now)
 
     def _decide_charge(self, now, node1, node2, seen):
         docked = bool(node2 and (node2.get("docked") or node2.get("plugged")))

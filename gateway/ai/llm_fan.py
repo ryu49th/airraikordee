@@ -2,9 +2,12 @@
 
 Every `period_s` this module gathers the latest readings (PM2.5 and the humidity-corrected value, temperature,
 humidity, whether a person is in the room, mode, the dust cause, current fan % and rpm) and asks Gemini for a
-fan speed. The answer is forced to JSON {fan_pct, reason}. It publishes
+fan speed and a louver mode. The answer is forced to JSON {fan_pct, louver, reason}. It publishes
 
-  ab/gw/ai/fan {ts, fan_pct, reason, model, inputs}
+  ab/gw/ai/fan {ts, fan_pct, louver, reason, model, inputs}
+
+louver is one of LOUVER_MODES: swing (sweep up and down), up, down, stop (stay where it is). decision.py moves
+the louver servo (tilt) accordingly, never at night, when switched off, while stopped or during a survey.
 
 decision.py uses that fan % while it is fresh (`llm_fan_valid_s`) and falls back to its PM table otherwise, so a
 lost connection, a slow answer or a refusal never leaves the fan without a rule. Safety stays in decision.py and
@@ -46,14 +49,17 @@ DEFAULTS = {
     "gemini_model": "gemini-3.5-flash-lite",
 }
 
+LOUVER_MODES = ("swing", "up", "down", "stop")
+
 SCHEMA = {
     "type": "OBJECT",
-    "properties": {"fan_pct": {"type": "INTEGER"}, "reason": {"type": "STRING"}},
-    "required": ["fan_pct", "reason"],
+    "properties": {"fan_pct": {"type": "INTEGER"}, "louver": {"type": "STRING", "enum": list(LOUVER_MODES)},
+                   "reason": {"type": "STRING"}},
+    "required": ["fan_pct", "louver", "reason"],
 }
 
-PROMPT = """You control the fan of a small home air purifier (HEPA filter, 140 mm fan). Pick the fan speed for the \
-next minute from these live readings (null = sensor not available):
+PROMPT = """You control the fan of a small home air purifier (HEPA filter, 140 mm fan) and its louver (air direction). Pick \
+the fan speed and the louver mode for the next minute from these live readings (null = sensor not available):
 
 %s
 
@@ -69,7 +75,16 @@ unless PM is unhealthy.
 - PM2.5 unknown: decide from the other readings; 40-50 is a safe middle.
 - Do not change the speed for small reading changes; keep near current_fan_pct unless there is a reason.
 
-fan_pct: integer 0-100. reason: one short English sentence (max 15 words) explaining the choice."""
+Louver (current_louver is the mode now):
+- "swing": sweeps up and down, spreads clean air around the room. Good when PM2.5 is above the good range or \
+nobody is in the room.
+- "up": blows over people's heads. A person is present and the air is good: no draft on them.
+- "down": blows low, for dust near the floor (cleaning, sweeping).
+- "stop": keeps the louver still and silent. Good air and nothing to gain from moving air around.
+- Keep current_louver unless there is a reason to change it.
+
+fan_pct: integer 0-100. louver: swing, up, down or stop. reason: one short English sentence (max 15 words) \
+explaining both choices."""
 
 
 def build_inputs(node1, env, state, vision, cause):
@@ -85,6 +100,7 @@ def build_inputs(node1, env, state, vision, cause):
         "mode": state.get("mode"),
         "dust_cause": cause.get("cause"),
         "current_fan_pct": node1.get("fan_pct"),
+        "current_louver": state.get("louver"),
         "table_fan_pct": state.get("fan_rule_pct"),
         "fan_rpm": node1.get("fan_rpm"),
         "local_time": time.strftime("%H:%M"),
@@ -100,7 +116,7 @@ def build_request(inputs):
 
 
 def parse_response(body):
-    """generateContent JSON -> (fan_pct 0-100, reason) or None."""
+    """generateContent JSON -> (fan_pct 0-100, reason, louver mode or None) or None."""
     if (body.get("promptFeedback") or {}).get("blockReason"):
         return None
     for cand in body.get("candidates") or []:
@@ -111,7 +127,8 @@ def parse_response(body):
             pct = int(round(float(data["fan_pct"])))
         except (ValueError, KeyError, TypeError):
             continue
-        return max(0, min(100, pct)), str(data.get("reason") or "").strip()[:160]
+        louver = data.get("louver") if data.get("louver") in LOUVER_MODES else None
+        return max(0, min(100, pct)), str(data.get("reason") or "").strip()[:160], louver
     return None
 
 
@@ -219,19 +236,22 @@ class LlmFan(object):
         self.stats["asked"] += 1
         self._asked_at = now
         try:
-            pct, reason = self.llm.ask(inputs)
+            answer = self.llm.ask(inputs)
+            pct, reason = answer[0], answer[1]
+            louver = answer[2] if len(answer) > 2 else None
         except Exception as e:
             self.stats["failed"] += 1
             self._retry_at = now + float(self.c["error_wait_s"])
             log.warning("no fan advice (next try in %ss): %s", self.c["error_wait_s"], e)
             return None
         self._asked_with = inputs
-        msg = {"ts": now_ts(), "fan_pct": pct, "reason": reason, "model": self.c["gemini_model"], "inputs": inputs,
+        msg = {"ts": now_ts(), "fan_pct": pct, "louver": louver, "reason": reason, "model": self.c["gemini_model"],
+               "inputs": inputs,
                "asked_because": why}
         self.mqtt.publish(TOPIC_GW_AI_FAN, msg, qos=0)
         self.stats["published"] += 1
-        if not self.last or self.last["fan_pct"] != pct:
-            log.info("fan advice %d%% (%s; PM2.5 %s, person %s): %s", pct, why,
+        if not self.last or self.last["fan_pct"] != pct or self.last.get("louver") != louver:
+            log.info("fan advice %d%%, louver %s (%s; PM2.5 %s, person %s): %s", pct, louver, why,
                      inputs["pm25_corrected"] or inputs["pm25"], inputs["person_present"], reason)
         self.last = msg
         return msg
