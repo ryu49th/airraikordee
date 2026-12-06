@@ -22,7 +22,7 @@ Filter: third-party Xiaomi Air Purifier 4 Compact filter (Shopee, ~฿289), Φ17
 It is closed on ONE end (solid cap with a pull handle and 4 rubber feet) and open on the other:
 install handle-end DOWN, open end UP toward the fan. Measure the real centre-hole diameter before printing seats.
 Grade (H13) is not stated by the seller, so measure CADR ourselves.
-Battery: 3S2P 18650 Li-ion, 6 genuine cells of one model and batch (LG MJ1 3500 mAh preferred, ≈78 Wh), spot-welded
+Battery: 3S2P 18650 Li-ion, 6 cells of one model and batch (as built: 3.7 V 1200 mAh → 2.4 Ah, ≈26.6 Wh), spot-welded
 by a battery shop (never soldered), 3S 20 A BMS, XT60 lead. Pack sits in a LiPo fire-safe bag or on a thin metal tray
 (PETG burns). Separate buck: 5 V 5 A for Jetson, ~6 V 3 A for servos.
 Depth items: E1 FreeRTOS, E2 interrupts, E4 ACK/retry + store-and-forward, E5 TLS + no secrets in Git, E7 on-device AI.
