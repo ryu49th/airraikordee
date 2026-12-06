@@ -48,6 +48,10 @@ from common.protocol import (TOPIC_GW_AI_FAN, TOPIC_GW_VOICE, TOPIC_GW_CONFIG, T
                              TOPIC_GW_VISION, TOPIC_NODE1_CMD, TOPIC_NODE1_EVENT, TOPIC_NODE1_TELEMETRY,
                              TOPIC_NODE2_CMD, TOPIC_NODE2_TELEMETRY, SeqCounter, now_ts)
 
+# NEC command byte of the remote's "0" key (Node 1 reports keys other than "*" as event "ir"): pan_zero, i.e.
+# "the head faces the front now". "*" is handled on Node 1 itself (power off / on).
+IR_KEY_PAN_ZERO = 0x19
+
 log = logging.getLogger("decision")
 
 TOPIC_VISION_CMD = "ab/gw/vision/cmd"
@@ -246,6 +250,10 @@ class Brain(object):
                 self._node1_up = up
 
     def on_event(self, topic, msg):
+        if msg.get("type") == "ir" and msg.get("key") == IR_KEY_PAN_ZERO:
+            log.info("remote 0: pan_zero")       # the head faces the front now (turned by hand)
+            self.on_ui_cmd(topic, {"cmd": "pan_zero", "pan_deg": 0.0, "source": "remote"})
+            return
         if msg.get("type") == "wake":
             self._listen_until = self.clock() + float(self.c["listen_quiet_s"])
             # louver still while someone speaks: servo commands during a clip cost audio frames (6 Dec 14:40)
@@ -279,6 +287,13 @@ class Brain(object):
             self.health = (self.clock(), msg)
 
     def on_voice(self, topic, msg):
+        if msg.get("fan_auto"):          # "ออโต้": drop the held spoken fan speed and louver mode now
+            with self._lock:
+                self.voice_fan = None
+                self.voice_louver = None
+            self._listen_until = 0.0
+            log.info("voice: fan and louver back to automatic")
+            return
         if msg.get("louver") in ("swing", "up", "down", "stop"):
             with self._lock:
                 self.voice_louver = (self.clock(), msg["louver"])

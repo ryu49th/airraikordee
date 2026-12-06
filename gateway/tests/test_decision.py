@@ -663,3 +663,27 @@ def test_charge_fault_alert_text_is_thai():
     from brain.decision import FAULT_TH
     assert FAULT_TH["ina_lost"] == "วัดกระแสไม่ได้ (INA226 หลุด)"
     assert set(FAULT_TH) == {"over_current", "over_temp", "timer", "ina_lost"}
+
+
+def test_spoken_auto_drops_the_held_fan_at_once():
+    from common.protocol import TOPIC_GW_AI_FAN, TOPIC_GW_VOICE
+    b, mqtt, clock = make({"fan_table": TABLE})
+    node1(b, pm25=10)
+    b.on_ai_fan(TOPIC_GW_AI_FAN, {"fan_pct": 35, "reason": "moderate"})
+    b.on_voice(TOPIC_GW_VOICE, {"intent": "fan_max", "fan_pct": 100})
+    assert b.step()["fan_source"] == "voice"
+    b.on_voice(TOPIC_GW_VOICE, {"intent": "auto", "fan_auto": True})
+    clock.t += 1
+    node1(b, pm25=10)
+    b.on_ai_fan(TOPIC_GW_AI_FAN, {"fan_pct": 35, "reason": "moderate"})
+    state = b.step()
+    assert state["fan_pct"] == 35 and state["fan_source"] != "voice"
+
+
+def test_remote_zero_key_is_pan_zero():
+    from common.protocol import TOPIC_NODE1_EVENT
+    b, mqtt, clock = make()
+    b.on_event(TOPIC_NODE1_EVENT, {"type": "ir", "key": 0x19})
+    assert cmds(mqtt, "pan_zero")[-1]["pan_deg"] == 0.0
+    b.on_event(TOPIC_NODE1_EVENT, {"type": "ir", "key": 0x45})   # other keys: logged only
+    assert len(cmds(mqtt, "pan_zero")) == 1
