@@ -73,13 +73,14 @@ NO_FALLBACK_MODELS = ("claude-haiku-",)  # server-side refusal fallbacks are not
 INTENTS = ("aim", "fan_up", "fan_down", "fan_max", "fan_min", "why", "survey", "stop",
            "louver_up", "louver_down", "louver_swing", "louver_stop", "intro", "unknown")
 LOUVER_INTENTS = {"louver_up": "up", "louver_down": "down", "louver_swing": "swing", "louver_stop": "stop"}
-PAN_LIMIT = 100.0                # head range -100..+100 (same as the Node 1 firmware PAN_LIMIT)
+PAN_LIMIT = 60.0                 # head range -60..+60 (firmware allows ±100; ±100 pulled the cable off, 6 Dec 2026)
 TILT_LIMIT = 30.0
 
 DEFAULTS = {
     "audio_timeout_s": 8.0,      # wake -> last frame; Node 1 stops at 5 s, the rest is slack
     "audio_retry_s": 1.0,        # wait this long for resent frames before asking again
     "audio_retries": 3,
+    "wake_reply_text": "",       # what wake_sound says: removed from the start of a transcript (the mic hears it)
     "audio_min_ratio": 0.9,      # after the last retry, use the clip if at least this share of frames came in
     "language": "th-TH",
     "tts_voice": "th-TH-Standard-A",
@@ -150,6 +151,23 @@ KEYWORDS = (
 # Phrases that help Speech-to-Text hear the commands right.
 PHRASES = ["หันมาทางนี้", "ฟอกแรงขึ้น", "เบาลง", "ทำไมฝุ่นเยอะ", "สำรวจห้อง", "หยุด", "ลมขึ้น", "ลมลง", "ส่ายลม",
            "หยุดส่าย"]
+
+
+def strip_echo(text, reply):
+    """The mic often records the unit's own wake reply ("ว่าไงครับ") before the command: drop it from the start."""
+    if not text or not reply:
+        return text
+    t = text.strip()
+    for r in (reply, reply.replace("ครับ", "").replace("ค่ะ", "")):
+        r = r.strip()
+        if r and t.replace(" ", "").startswith(r.replace(" ", "")):
+            n, i = len(r.replace(" ", "")), 0
+            while n and i < len(t):                 # skip the reply's characters, ignoring spaces
+                if t[i] != " ":
+                    n -= 1
+                i += 1
+            return t[i:].strip()
+    return t
 
 
 def keyword_intent(text):
@@ -862,6 +880,9 @@ class Voice(object):
                       "ok": False}
             try:
                 text = self.stt.transcribe(pcm, rate)
+                heard, text = text, strip_echo(text, self.c.get("wake_reply_text"))
+                if heard and heard != text:
+                    log.info("echo of the wake reply removed: %r -> %r", heard, text)
             except CloudError as e:
                 log.warning("%s", e)
                 self.say("offline")

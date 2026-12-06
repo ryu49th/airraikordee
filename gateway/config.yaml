@@ -84,7 +84,7 @@ decision:
   night_fan_max: 35
   fan_hysteresis_ugm3: 3            # step the fan down only once PM is this far below the band edge (no flapping)
   fan_min_hold_s: 60                # ...and only after this long at the current speed (steps up are immediate)
-  idle_after_s: 600
+  idle_after_s: 10                  # mode aim_person -> idle after this long without a person in view (was 600)
   aim_deadband_deg: 3
   aim_max_step_deg: 10
   charge_person_window_s: 900
@@ -94,8 +94,10 @@ decision:
   fan_resend_s: 60                  # repeat the fan command (Node 1 forgets it after a reset)
   aim_gain: 0.8                     # P-controller gain on the person's pan/tilt error
   aim_pan_sign: -1                  # head turned AWAY from people with +1 (tested 5 Dec 2026)
-  follow_person: false              # no automatic following; the app button / "หันมาทางนี้" still aim once
-  louver_swing: true                # louver sweeps -20..+20 while the fan runs >= swing_min_fan_pct (not at night)
+  follow_person: true               # head follows the nearest person (turned back on 6 Dec 2026 16:40)
+  louver_swing: false               # default off (6 Dec 17:25); voice "ส่าย" turns it on for swing_max_s
+  llm_louver: false                 # Gemini does not move the louver; only voice does
+  swing_max_s: 300                  # a swing (voice "ส่าย") stops by itself after 5 min
   swing_step_deg: 40                # = full swing: +20 <-> -20
   swing_period_s: 5.0
   swing_min_fan_pct: 45
@@ -147,13 +149,14 @@ cause:
 voice:
   player: paplay                    # PulseAudio default output (Bluetooth headset when connected);
                                     # aplay -q -D plughw:<card>,0 for a USB speaker without PulseAudio
+  wake_reply_text: "ว่าไงครับ"        # said by wake_sound; stripped from transcripts (speaker echo into the mic)
   wake_sound: voice/sounds/wake_th.wav    # "ว่าไงครับ" 1.4 s: short, so you can speak at once (hello_th/en.wav are ~5 s, longer than the clip)
   volume: 1.0                       # 0-1, scales the WAV before playing
   language: th-TH
   tts_voice: th-TH-Standard-A       # th-TH-Neural2-C sounds better, smaller free quota
   fan_step_pct: 25                  # "ฟอกแรงขึ้น / เบาลง"
-  audio_timeout_s: 8                # wake -> end of clip; Node 1 stops recording at 5 s
-  audio_retries: 3                  # rounds of asking Node 1 for missing frames
+  audio_timeout_s: 10               # wake -> end of clip; Node 1 stops recording at 5 s (frames can trickle in late)
+  audio_retries: 6                  # rounds of asking Node 1 for missing frames (3 lost clips on 6 Dec)
   cause_wait_s: 20                  # "ทำไมฝุ่นเยอะ": wait this long for cause_rules
   llm_timeout_s: 15
   llm: gemini                       # sentences without a keyword: gemini (GEMINI_API_KEY) or claude (AI_API_KEY)

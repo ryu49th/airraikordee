@@ -72,6 +72,8 @@ DEFAULTS = {
     "aim_gain": 0.8,
     "aim_pan_sign": 1,
     "louver_swing": False,       # true: while the fan runs, the louver sweeps up and down (tilt only, pan stays)
+    "llm_louver": True,          # false: Gemini's louver choice is ignored (only voice moves the louver)
+    "swing_max_s": 0,            # > 0: a swing stops by itself after this long (until swing is asked for again)
     "swing_step_deg": 5,         # tilt change per step
     "swing_period_s": 2.0,       # one step this often
     "swing_limit_deg": 20,       # sweep between -limit and +limit (Node 1 allows +-20)
@@ -97,7 +99,7 @@ DEFAULTS = {
     "listen_fan_max": 15,
     "voice_hold_s": 600,         # a spoken fan command ("full speed") is kept this long, then the AI/table again
 }
-PAN_LIMIT = 100.0                # head range -100..+100 (same as the Node 1 firmware PAN_LIMIT)
+PAN_LIMIT = 60.0                 # head range -60..+60 (firmware allows ±100; ±100 pulled the cable off, 6 Dec 2026)
 TILT_LIMIT = 30.0
 
 TITLES = {
@@ -196,6 +198,7 @@ class Brain(object):
         self._swing_dir = 1
         self._swing_at = 0.0
         self._swing_pause_until = 0.0
+        self._swing_key, self._swing_started = None, 0.0   # what asked for the swing, and since when
         self.louver = None               # louver mode in use: swing / up / down / stop (LLM advice, else config)
         self._louver_sent = (None, 0.0)  # (tilt, time) last sent for up/down
 
@@ -483,9 +486,18 @@ class Brain(object):
             advice = self._fresh(self.ai_fan, now, c["llm_fan_valid_s"]) if c["llm_fan"] else None
             spoken = self.voice_louver if self.voice_louver and now - self.voice_louver[0] < c["voice_hold_s"] else None
         # spoken command (voice_hold_s) > LLM advice > config default
-        wanted, why = (spoken[1], "voice") if spoken else ((advice or {}).get("louver"), "LLM")
+        llm = (advice or {}).get("louver") if c.get("llm_louver", True) else None
+        wanted, why = (spoken[1], "voice") if spoken else (llm, "LLM")
         if wanted not in ("swing", "up", "down", "stop"):
             wanted, why = ("swing" if c["louver_swing"] else None), "config"
+        if wanted == "swing" and float(c["swing_max_s"]) > 0:
+            key = (why, spoken[0] if spoken and why == "voice" else None)   # a new "ส่าย" starts a new period
+            if self._swing_key != key:
+                self._swing_key, self._swing_started = key, now
+            if now - self._swing_started >= float(c["swing_max_s"]):
+                wanted, why = "stop", "swing %d min over" % (int(c["swing_max_s"]) // 60)
+        else:
+            self._swing_key = None
         if wanted != self.louver:
             log.info("louver %s -> %s (%s)", self.louver, wanted, why)
             self.louver, self._swing_tilt, self._louver_sent = wanted, None, (None, 0.0)
@@ -525,7 +537,7 @@ class Brain(object):
                 self._cmd1({"cmd": "aim", "pan_deg": 0.0, "tilt_deg": 0.0})
                 self.stats["aim_cmds"] += 1
                 self._idle_centred = True
-                log.info("nobody for %d min: head back to the room centre", self.c["idle_after_s"] // 60)
+                log.info("nobody for %d s: head back to the room centre", self.c["idle_after_s"])
             return
         self._idle_centred = False
         if mode != "aim_person" or not self.c["follow_person"] or not vision or not node1:

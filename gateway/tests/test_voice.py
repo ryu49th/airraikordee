@@ -508,3 +508,15 @@ def test_intro_introduces_the_unit_in_thai():
     v, mqtt, tts, clock = make("แนะนำตัวหน่อยครับ")
     r = v.handle_clip(1, b"\0" * 3200, 16000)
     assert r["intent"] == "intro" and tts.said == [REPLIES["intro"]] and cmds(mqtt, "stop") == []
+
+
+def test_the_wake_reply_echo_is_not_a_command():
+    from voice.voice import strip_echo
+    assert strip_echo("ว่าไงครับ", "ว่าไงครับ") == ""
+    assert strip_echo("ว่าไง ครับ หยุดส่าย", "ว่าไงครับ") == "หยุดส่าย"
+    assert strip_echo("ว่าไงเบาลง", "ว่าไงครับ") == "เบาลง"
+    assert strip_echo("เบาลง", "ว่าไงครับ") == "เบาลง"
+    v, mqtt, tts, clock = make("ว่าไงครับ")
+    v.c["wake_reply_text"] = "ว่าไงครับ"
+    r = v.handle_clip(1, b"\0" * 3200, 16000)
+    assert r["intent"] is None and tts.said == [REPLIES["no_speech"]]

@@ -629,3 +629,31 @@ def test_spoken_louver_mode_beats_the_llm():
     b.on_voice(TOPIC_GW_VOICE, {"intent": "louver_stop", "louver": "stop"})
     node1(b, pm25=50)
     assert b.step()["louver"] == "stop" and swing_cmds(mqtt) == []
+
+
+def test_llm_louver_off_ignores_gemini_swing():
+    from common.protocol import TOPIC_GW_AI_FAN
+    b, mqtt, clock = make({"fan_table": TABLE, "louver_swing": False, "llm_louver": False, "idle_center": False})
+    b.on_ai_fan(TOPIC_GW_AI_FAN, {"fan_pct": 100, "louver": "swing", "reason": "r"})
+    node1(b, pm25=50)
+    assert b.step()["louver"] is None and swing_cmds(mqtt) == []
+
+
+def test_a_spoken_swing_stops_by_itself_after_swing_max_s():
+    from common.protocol import TOPIC_GW_VOICE
+    b, mqtt, clock = make({"fan_table": TABLE, "louver_swing": False, "llm_louver": False, "idle_center": False,
+                           "swing_max_s": 300, "swing_step_deg": 40, "swing_period_s": 5, "swing_limit_deg": 20})
+    b.on_voice(TOPIC_GW_VOICE, {"intent": "louver_swing", "louver": "swing"})
+    node1(b, pm25=50)
+    assert b.step()["louver"] == "swing" and len(swing_cmds(mqtt)) == 1
+    clock.t += 301
+    node1(b, pm25=50)
+    assert b.step()["louver"] == "stop"
+    n = len(swing_cmds(mqtt))
+    clock.t += 10
+    node1(b, pm25=50)
+    b.step()
+    assert len(swing_cmds(mqtt)) == n                    # stays still
+    b.on_voice(TOPIC_GW_VOICE, {"intent": "louver_swing", "louver": "swing"})   # asked again: 5 more min
+    node1(b, pm25=50)
+    assert b.step()["louver"] == "swing"
