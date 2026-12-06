@@ -71,6 +71,7 @@ DEFAULTS = {
     "aim_max_step_deg": 10,
     "aim_gain": 0.8,
     "aim_pan_sign": 1,
+    "idle_center": True,         # false: idle mode never turns the head back to pan 0 by itself
     "follow_person": True,       # false: aim_person mode does not turn the head (the "aim_person" button and
                                  # "หันมาทางนี้" still turn it once)           # -1 if the head turns AWAY from people (camera/stepper direction flipped)
     "charge_person_window_s": 900,
@@ -445,7 +446,7 @@ class Brain(object):
 
     def _decide_aim(self, now, mode, vision, node1):
         if mode == "idle":
-            if not self._idle_centred:
+            if not self._idle_centred and self.c["idle_center"]:
                 self.target = {"pan_deg": 0.0, "tilt_deg": 0.0}
                 self._cmd1({"cmd": "aim", "pan_deg": 0.0, "tilt_deg": 0.0})
                 self.stats["aim_cmds"] += 1

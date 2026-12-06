@@ -530,3 +530,13 @@ def test_remote_power_off_stops_commands_and_power_on_resends_the_fan():
     clock.t += 1
     node1(b, pm25=80, power=True)
     assert b.step()["fan_pct"] == 100 and len(cmds(mqtt, "fan")) == sent + 1   # sent again at once
+
+
+def test_idle_center_off_never_sends_the_head_to_zero():
+    b, mqtt, clock = make({"idle_center": False})
+    node1(b, pan_deg=40.0)
+    assert b.step()["mode"] == "idle" and cmds(mqtt, "aim") == []
+    clock.t += 700
+    node1(b, pan_deg=40.0)
+    b.step()
+    assert cmds(mqtt, "aim") == []
