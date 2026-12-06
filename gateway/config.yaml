@@ -76,8 +76,8 @@ decision:
   humidity_k: 0.5                   # pm25_corrected = pm25 / (1 + k * max(0, rh - 60) / 40); calibrate later
   fan_table:                        # [pm25_corrected upper bound, fan %]
     - [15, 25]
-    - [35, 45]
-    - [55, 70]
+    - [40, 45]                      # 15-40 -> 45 % (was 35; changed 6 Dec 2026)
+    - [45, 70]                      # PM2.5 above 45 -> 100 % (was 55; lowered 6 Dec 2026)
     - [100000, 100]
   night_start: "22:00"
   night_end: "06:00"
@@ -93,8 +93,9 @@ decision:
   pm_alert_min: 10                  # pm_high after this many minutes above pm_alert
   fan_resend_s: 60                  # repeat the fan command (Node 1 forgets it after a reset)
   aim_gain: 0.8                     # P-controller gain on the person's pan/tilt error
-  aim_pan_sign: -1
-  follow_person: false              # no automatic following; the app button / "หันมาทางนี้" still aim once                  # head turned AWAY from people with +1 (tested 5 Dec 2026)
+  aim_pan_sign: -1                  # head turned AWAY from people with +1 (tested 5 Dec 2026)
+  follow_person: false              # no automatic following; the app button / "หันมาทางนี้" still aim once
+  idle_center: false                # head stays where it is when nobody is around (no automatic pan 0)
   clogged_ratio: 0.7                # filter_clogged when health's fan_rpm_ratio stays below this
   clogged_for_s: 600
   battery_low_pct: 25

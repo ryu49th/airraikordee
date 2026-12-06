@@ -530,3 +530,30 @@ def test_remote_power_off_stops_commands_and_power_on_resends_the_fan():
     clock.t += 1
     node1(b, pm25=80, power=True)
     assert b.step()["fan_pct"] == 100 and len(cmds(mqtt, "fan")) == sent + 1   # sent again at once
+
+
+def test_idle_center_off_never_sends_the_head_to_zero():
+    b, mqtt, clock = make({"idle_center": False})
+    node1(b, pan_deg=40.0)
+    assert b.step()["mode"] == "idle" and cmds(mqtt, "aim") == []
+    clock.t += 700
+    node1(b, pan_deg=40.0)
+    b.step()
+    assert cmds(mqtt, "aim") == []
+
+
+def test_pm_unplugged_clears_the_corrected_value():
+    b, mqtt, clock = make()
+    node1(b, pm25=50)
+    assert b.step()["pm25_corrected"] is not None
+    node1(b, pm25=None)                              # PMS5003 unplugged: Node 1 sends pm25 null
+    assert b.step()["pm25_corrected"] is None
+
+
+def test_llm_cannot_run_far_above_the_table():
+    from common.protocol import TOPIC_GW_AI_FAN
+    b, mqtt, clock = make({"fan_table": TABLE})
+    node1(b, pm25=30)                                   # table: 45 %
+    b.on_ai_fan(TOPIC_GW_AI_FAN, {"fan_pct": 70, "reason": "keep current speed"})
+    state = b.step()
+    assert state["fan_pct"] == 60 and state["fan_rule_pct"] == 45   # at most 15 points over the table

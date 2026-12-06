@@ -537,7 +537,9 @@ void IRAM_ATTR onIrISR() {
   }
 }
 
-// Remote keys: "*" toggles power. Other keys are reported (event "ir") so their codes can be read in the logs.
+// Remote keys: "*" works like the stop button, latched: first press = stop (fan 0, head held, commands ignored,
+// telemetry "button": true, event stop_pressed -> the gateway's stop alert and LINE message), second press =
+// release. Other keys are reported (event "ir") so their codes can be read in the logs.
 void irTask(void *) {
   uint32_t code;
   TickType_t lastToggle = 0;
@@ -550,6 +552,7 @@ void irTask(void *) {
       if (!powerOff) {
         powerOff = true;                         // gate first: no command can slip in after the stop
         queueUrgent(CMD_STOP);                   // fan 0 + head held, overtakes queued moves
+        sendEvent("stop_pressed");               // same as the physical stop button
         sendEvent("power_off");
       } else {
         powerOff = false;                        // the Jetson's next fan / aim command applies again
@@ -688,7 +691,7 @@ void telemetryTask(void *) {
     doc["fan_pct"] = fanPct;
     doc["pan_deg"] = round(panDeg() * 10) / 10.0;
     doc["tilt_deg"] = tiltDeg;
-    doc["button"] = (bool)buttonDown;
+    doc["button"] = (bool)(buttonDown || powerOff);   // remote "*" counts as the stop button
     doc["power"] = !powerOff;
     doc["up_s"] = (uint32_t)(millis() / 1000);     // drops to ~0 after a reboot: the head position is lost
     doc["reset"] = resetReasonName();
