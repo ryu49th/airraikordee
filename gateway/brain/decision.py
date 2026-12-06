@@ -51,6 +51,9 @@ from common.protocol import (TOPIC_GW_AI_FAN, TOPIC_GW_VOICE, TOPIC_GW_CONFIG, T
 log = logging.getLogger("decision")
 
 TOPIC_VISION_CMD = "ab/gw/vision/cmd"
+# Node 2 fault codes -> words for the LINE / app alert ("กล่องชาร์จหยุดเพราะ...")
+FAULT_TH = {"over_current": "กระแสเกิน", "over_temp": "ร้อนเกิน", "timer": "ชาร์จนานเกินเวลา",
+            "ina_lost": "วัดกระแสไม่ได้ (INA226 หลุด)"}
 TOPIC_CAUSE_REQUEST = "ab/gw/cause/request"
 
 DEFAULTS = {
@@ -640,7 +643,7 @@ class Brain(object):
                     self._set_alert("charge_cut_temp", False, now)
             else:
                 self._charge_temp_clear_since = None
-        self._set_alert("charge_fault", mode2 == "FAULT" and not hot_fault, now, "กล่องชาร์จหยุดเพราะ %s" % fault)
+        self._set_alert("charge_fault", mode2 == "FAULT" and not hot_fault, now, "กล่องชาร์จหยุดเพราะ%s" % FAULT_TH.get(fault, " " + str(fault)))
         pct = (node2 or {}).get("est_percent")
         self._set_alert("battery_low", isinstance(pct, (int, float)) and pct < self.c["battery_low_pct"], now,
                         "แบตเหลือ %s%%" % pct)

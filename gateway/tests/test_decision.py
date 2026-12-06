@@ -657,3 +657,9 @@ def test_a_spoken_swing_stops_by_itself_after_swing_max_s():
     b.on_voice(TOPIC_GW_VOICE, {"intent": "louver_swing", "louver": "swing"})   # asked again: 5 more min
     node1(b, pm25=50)
     assert b.step()["louver"] == "swing"
+
+
+def test_charge_fault_alert_text_is_thai():
+    from brain.decision import FAULT_TH
+    assert FAULT_TH["ina_lost"] == "วัดกระแสไม่ได้ (INA226 หลุด)"
+    assert set(FAULT_TH) == {"over_current", "over_temp", "timer", "ina_lost"}
