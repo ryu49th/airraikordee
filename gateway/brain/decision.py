@@ -349,8 +349,8 @@ class Brain(object):
         if node1 and isinstance(node1.get("pm25"), (int, float)):
             rh = env.get("rh") if env and isinstance(env.get("rh"), (int, float)) else None
             self.pm25_corrected = round(correct_pm(node1["pm25"], rh, float(self.c["humidity_k"])), 1)
-        elif node1 is None:
-            self.pm25_corrected = None
+        else:
+            self.pm25_corrected = None   # Node 1 silent or PMS5003 unplugged (pm25 null): never keep a stale value
 
         # mode
         night = self._setting("night_enabled") is not False and in_window(

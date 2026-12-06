@@ -540,3 +540,11 @@ def test_idle_center_off_never_sends_the_head_to_zero():
     node1(b, pan_deg=40.0)
     b.step()
     assert cmds(mqtt, "aim") == []
+
+
+def test_pm_unplugged_clears_the_corrected_value():
+    b, mqtt, clock = make()
+    node1(b, pm25=50)
+    assert b.step()["pm25_corrected"] is not None
+    node1(b, pm25=None)                              # PMS5003 unplugged: Node 1 sends pm25 null
+    assert b.step()["pm25_corrected"] is None
