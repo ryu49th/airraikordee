@@ -501,3 +501,10 @@ def test_louver_commands_go_to_decision_and_do_not_stop_the_unit():
     r = v.handle_clip(1, b"\0" * 3200, 16000)
     assert r["intent"] == "louver_stop" and r["louver"] == "stop" and tts.said == [REPLIES["louver_stop"]]
     assert cmds(mqtt, "stop") == [] and mqtt.on(TOPIC_GW_VOICE)[0]["louver"] == "stop"
+
+
+def test_intro_introduces_the_unit_in_thai():
+    assert keyword_intent("แนะนำตัวหน่อย") == "intro" and keyword_intent("คุณเป็นใคร") == "intro"
+    v, mqtt, tts, clock = make("แนะนำตัวหน่อยครับ")
+    r = v.handle_clip(1, b"\0" * 3200, 16000)
+    assert r["intent"] == "intro" and tts.said == [REPLIES["intro"]] and cmds(mqtt, "stop") == []

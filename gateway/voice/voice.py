@@ -71,7 +71,7 @@ CLAUDE_MODEL = "claude-opus-5-5"   # default; config voice.claude_model override
 NO_FALLBACK_MODELS = ("claude-haiku-",)  # server-side refusal fallbacks are not offered for these
 
 INTENTS = ("aim", "fan_up", "fan_down", "fan_max", "fan_min", "why", "survey", "stop",
-           "louver_up", "louver_down", "louver_swing", "louver_stop", "unknown")
+           "louver_up", "louver_down", "louver_swing", "louver_stop", "intro", "unknown")
 LOUVER_INTENTS = {"louver_up": "up", "louver_down": "down", "louver_swing": "swing", "louver_stop": "stop"}
 PAN_LIMIT = 100.0                # head range -100..+100 (same as the Node 1 firmware PAN_LIMIT)
 TILT_LIMIT = 30.0
@@ -120,6 +120,9 @@ REPLIES = {
     "louver_down": "ปรับลมลงแล้วครับ",
     "louver_swing": "ส่ายลมแล้วครับ",
     "louver_stop": "หยุดส่ายแล้วครับ",
+    "intro": ("สวัสดีครับ ผมคือ แอร์ไรก็ดี เครื่องฟอกอากาศอัจฉริยะ ผมวัดฝุ่น พีเอ็มสองจุดห้า ตลอดเวลา "
+              "ปรับแรงลมเองด้วยปัญญาประดิษฐ์ ใช้กล้องมองหาคนและหาต้นเหตุของฝุ่น "
+              "สั่งงานด้วยเสียงหรือรีโมทได้ และแจ้งเตือนทางไลน์เมื่อฝุ่นสูงครับ"),
     "unknown": "ขอโทษครับ ไม่เข้าใจคำสั่ง",
     "no_speech": "ไม่ได้ยินครับ ลองพูดใหม่อีกครั้ง",
     "offline": "ตอนนี้ไม่มีอินเทอร์เน็ต สั่งด้วยเสียงไม่ได้ ใช้ปุ่มหรือแอปแทนนะครับ",
@@ -128,6 +131,7 @@ REPLIES = {
 
 # Keyword rules, checked in this order (Thai has no spaces, so plain substring tests; STT output is lower-cased).
 KEYWORDS = (
+    ("intro", ("แนะนำตัว", "เป็นใคร", "คือใคร", "ชื่ออะไร", "introduce", "whoareyou", "yourname")),
     # before "stop": "หยุดส่าย" stops only the louver
     ("louver_stop", ("หยุดส่าย", "เลิกส่าย", "ไม่ต้องส่าย", "ลมนิ่ง", "stopswing", "stopswinging")),
     ("stop", ("หยุด", "ปิดเครื่อง", "พอแล้ว", "stop")),
@@ -515,6 +519,7 @@ Pick the command they meant:
 - louver_down: point the air / louver downwards
 - louver_swing: swing / sweep the air up and down
 - louver_stop: stop swinging, keep the air direction still (not a full stop)
+- intro: asks the purifier to introduce itself / who or what it is / its name
 - unknown: none of these
 
 reply: one short, friendly spoken sentence in the language they used (Thai or English), at most 15 words; in Thai \
@@ -919,6 +924,8 @@ class Voice(object):
         if intent == "stop":
             self._cmd({"cmd": "stop"})
             return self.say("stop")
+        if intent == "intro":
+            return self.say("intro")
         if intent in LOUVER_INTENTS:
             self.last_louver = LOUVER_INTENTS[intent]   # decision moves the louver (it owns the swing)
             return self.say(intent)
