@@ -19,6 +19,7 @@ Commands (Linear AIR-20 "done when"):
   "ฟอกแรงขึ้น/เบาลง" fan   -> fan +/- fan_step_pct
   "ทำไมฝุ่นเยอะ"    why   -> latest dust cause, or ask cause_rules (and a survey) for a fresh one, then say its advice
   "หยุด"           stop  -> stop fan and motors
+  "ออโต้"          auto  -> fan and louver back to automatic now (drops a held spoken speed / louver mode)
 
 Audio frames, Node 1 -> Jetson, one JSON object per line on the serial link:
   {"audio": <sid>, "i": <frame index from 0>, "pcm": "<base64 of 16-bit little-endian mono PCM>"}
@@ -29,7 +30,8 @@ Audio frames, Node 1 -> Jetson, one JSON object per line on the serial link:
 
 Night mode (ab/gw/state mode "night", from decision.py): no chime and no spoken reply; commands still run.
 
-Publishes ab/gw/voice {ts, sid, text, intent, source, reply, ok, latency_s} after each command (metrics).
+Publishes ab/gw/voice {ts, sid, text, intent, source, reply, ok, latency_s} after each command (metrics), plus
+fan_pct / louver for a spoken fan or louver command and fan_auto: true for "auto" (decision.py acts on these).
 
 Keys in .env: STT_API_KEY and TTS_API_KEY (one Google Cloud API key may serve both, with the Speech-to-Text and
 Text-to-Speech APIs enabled), and the key of the LLM fallback picked by `voice.llm` in config.yaml:
@@ -71,7 +73,7 @@ CLAUDE_MODEL = "claude-opus-5-5"   # default; config voice.claude_model override
 NO_FALLBACK_MODELS = ("claude-haiku-",)  # server-side refusal fallbacks are not offered for these
 
 INTENTS = ("aim", "fan_up", "fan_down", "fan_max", "fan_min", "why", "survey", "stop",
-           "louver_up", "louver_down", "louver_swing", "louver_stop", "intro", "unknown")
+           "louver_up", "louver_down", "louver_swing", "louver_stop", "intro", "auto", "unknown")
 LOUVER_INTENTS = {"louver_up": "up", "louver_down": "down", "louver_swing": "swing", "louver_stop": "stop"}
 PAN_LIMIT = 60.0                 # head range -60..+60 (firmware allows ±100; ±100 pulled the cable off, 6 Dec 2026)
 TILT_LIMIT = 30.0
@@ -115,6 +117,7 @@ REPLIES = {
     "fan_down": "ลดแรงลมแล้วครับ",
     "fan_max": "แรงสุดแล้วครับ",
     "fan_min": "เบาสุดแล้วครับ",
+    "auto": "กลับเป็นโหมดอัตโนมัติแล้วครับ",
     "why_wait": "กำลังดูให้ครับ",
     "survey": "กำลังสำรวจห้องครับ",
     "why_none": "ยังไม่รู้ว่าฝุ่นมาจากไหนครับ",
@@ -137,6 +140,8 @@ REPLIES = {
 # Keyword rules, checked in this order (Thai has no spaces, so plain substring tests; STT output is lower-cased).
 KEYWORDS = (
     ("intro", ("แนะนำตัว", "เป็นใคร", "คือใคร", "ชื่ออะไร", "introduce", "whoareyou", "yourname")),
+    # before the fan rules: "เปิดพัดลมอัตโนมัติ" means automatic, not a speed
+    ("auto", ("ออโต้", "อัตโนมัติ", "auto")),
     # before "stop": "หยุดส่าย" stops only the louver
     ("louver_stop", ("หยุดส่าย", "เลิกส่าย", "ไม่ต้องส่าย", "ลมนิ่ง", "stopswing", "stopswinging")),
     ("stop", ("หยุด", "ปิดเครื่อง", "พอแล้ว", "stop")),
@@ -153,7 +158,7 @@ KEYWORDS = (
     ("aim", ("หันมา", "มาทางนี้", "ทางนี้", "หันหน้า", "มองมา", "ตามมา")),
 )
 # Phrases that help Speech-to-Text hear the commands right.
-PHRASES = ["หันมาทางนี้", "ฟอกแรงขึ้น", "เบาลง", "ทำไมฝุ่นเยอะ", "สำรวจห้อง", "หยุด", "ลมขึ้น", "ลมลง", "ส่ายลม",
+PHRASES = ["ออโต้", "อัตโนมัติ", "หันมาทางนี้", "ฟอกแรงขึ้น", "เบาลง", "ทำไมฝุ่นเยอะ", "สำรวจห้อง", "หยุด", "ลมขึ้น", "ลมลง", "ส่ายลม",
            "หยุดส่าย"]
 
 
@@ -542,6 +547,7 @@ Pick the command they meant:
 - louver_swing: swing / sweep the air up and down
 - louver_stop: stop swinging, keep the air direction still (not a full stop)
 - intro: asks the purifier to introduce itself / who or what it is / its name
+- auto: put the fan (and air direction) back on automatic, let the purifier decide again
 - unknown: none of these
 
 reply: one short, friendly spoken sentence in the language they used (Thai or English), at most 15 words; in Thai \
@@ -741,6 +747,7 @@ class Voice(object):
         self._node1 = {}
         self._fan_base = None             # decision's fan % before the listening dip (ab/gw/state fan_base_pct)
         self.last_fan_pct = None          # fan % set by the last command, reported in ab/gw/voice
+        self.last_fan_auto = False        # "auto": decision drops the held spoken fan / louver
         self.last_louver = None           # louver mode set by the last command, reported in ab/gw/voice
         self._vision = None
         self._vision_at = None
@@ -953,6 +960,9 @@ class Voice(object):
         if self.last_fan_pct is not None:
             result["fan_pct"] = self.last_fan_pct      # decision keeps this speed for voice_hold_s
             self.last_fan_pct = None
+        if self.last_fan_auto:
+            result["fan_auto"] = True                  # decision: back to the AI / PM table at once
+            self.last_fan_auto = False
         if self.last_louver is not None:
             result["louver"] = self.last_louver        # decision keeps this louver mode for voice_hold_s
             self.last_louver = None
@@ -976,6 +986,11 @@ class Voice(object):
             return self.say("stop")
         if intent == "intro":
             return self.say("intro")
+        if intent == "auto":
+            with self._lock:
+                self._fan_base = None     # the next "stronger" steps from decision's speed again
+            self.last_fan_auto = True
+            return self.say("auto")
         if intent in LOUVER_INTENTS:
             self.last_louver = LOUVER_INTENTS[intent]   # decision moves the louver (it owns the swing)
             return self.say(intent)

@@ -554,3 +554,14 @@ def test_no_charge_prompt_while_listening():
     v.busy = False
     v.on_state(TOPIC_GW_STATE, {"mode": "idle", "charge_block": "nobody", "charge_allowed": False})
     assert tts.said == [REPLIES["charge_need_person"]]
+
+
+def test_auto_tells_decision_to_drop_the_held_fan_and_louver():
+    v, mqtt, tts, _ = make("เปิดพัดลมอัตโนมัติ")       # "อัตโนมัติ" wins over the fan words
+    v.handle_clip(1, b"", 16000)
+    rec = mqtt.on(TOPIC_GW_VOICE)[-1]
+    assert rec["intent"] == "auto" and rec["fan_auto"] is True and "fan_pct" not in rec
+    assert tts.said == [REPLIES["auto"]] and cmds(mqtt, "fan") == []
+    v.stt.text = "หยุด"
+    v.handle_clip(2, b"", 16000)
+    assert "fan_auto" not in mqtt.on(TOPIC_GW_VOICE)[-1]  # only on the "auto" record
