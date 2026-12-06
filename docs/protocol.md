@@ -249,7 +249,7 @@ interface Node1Record {
 interface Node2Record {
   ts: unix_seconds;
   mode: "IDLE" | "DOCKED" | "CHARGING" | "FULL" | "FAULT" | "FIELD_TEST" | null;
-  fault: "over_current" | "over_temp" | "timer" | null;
+  fault: "over_current" | "over_temp" | "timer" | "ina_lost" | null;
   voltage: float | null;
   current_a: float | null;
   temp_c: float | null;
@@ -565,7 +565,7 @@ interface Feedback {
 
 These add to the MQTT table above and leave it unchanged.
 
-1. **`ab/node2/telemetry` + `mode`, `fault`.** `mode` ∈ `IDLE` · `DOCKED` · `CHARGING` · `FULL` · `FAULT` · `FIELD_TEST`; `fault` ∈ `null` · `over_current` · `over_temp` · `timer`.
+1. **`ab/node2/telemetry` + `mode`, `fault`.** `mode` ∈ `IDLE` · `DOCKED` · `CHARGING` · `FULL` · `FAULT` · `FIELD_TEST`; `fault` ∈ `null` · `over_current` · `over_temp` · `timer` · `ina_lost` (INA226 not answering: at boot, or 3 failed reads in a row while running; MOSFET off, latched).
 2. **`ab/node1/telemetry` + `batt_temp_c`, `fan_pct`.** `batt_temp_c` feeds the charge rule. `fan_pct` lets health compare RPM against the commanded speed.
 3. **`ab/gw/cause` + `id`, `source`.** `source` ∈ `rules` · `cloud`. `id` links the "ไม่ใช่" feedback to one result.
 4. **`ab/gw/state.alerts[]` item** = `StateAlert` (types in the table above).
