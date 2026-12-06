@@ -318,7 +318,7 @@ function renderCharge() {
   const fault = $("box-fault");
   fault.hidden = !(n2 && n2.mode === "FAULT");
   if (!fault.hidden) {
-    const why = { over_current: "กระแสเกิน", over_temp: "ร้อนเกิน", timer: "ชาร์จนานเกิน 4 ชั่วโมง" }[n2.fault];
+    const why = { over_current: "กระแสเกิน", over_temp: "ร้อนเกิน", ina_lost: "วัดกระแสไม่ได้ (INA226 หลุด)", timer: "ชาร์จนานเกิน 4 ชั่วโมง" }[n2.fault];
     fault.textContent = "หยุดชาร์จ" + (why ? "เพราะ" + why : "") + " แก้สาเหตุก่อน แล้วกดรีเซ็ตกล่องชาร์จ";
   }
   $("btn-reset-fault").hidden = fault.hidden;
