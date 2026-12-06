@@ -77,11 +77,14 @@ enum Mode { IDLE, DOCKED, CHARGING, FULL, FAULT, FIELD_TEST };
 const char *MODE_NAME[] = {"IDLE", "DOCKED", "CHARGING", "FULL", "FAULT", "FIELD_TEST"};
 
 volatile Mode mode = IDLE;
-volatile const char *faultName = nullptr;      // "over_current" | "over_temp" | "timer"
+volatile const char *faultName = nullptr;      // "over_current" | "over_temp" | "timer" | "ina_lost"
 volatile bool mosOn = false;
 volatile bool alertFired = false;
 volatile bool docked = false;
 volatile float vBus = 0, iBus = 0, boxTemp = NAN;
+uint8_t inaFails = 0;                          // failed INA226 reads in a row (I2C error)
+const uint8_t INA_LOST_READS = 3;              // 3 x 100 ms steps: a pulled SDA/SCL or a dead INA226 -> FAULT ina_lost
+bool inaLost() { return inaFails >= INA_LOST_READS; }
 DeviceAddress dsAddr;
 bool dsOk = false;
 uint32_t lastGoodTemp = 0;
@@ -154,9 +157,18 @@ bool inaInit() {
   inaRead(0x06);
   return true;
 }
+// A failed I2C read returns 0xFFFF. Bit 15 of the bus voltage register is always 0, so 0xFFFF there can only be
+// an error. Without this check a pulled SDA read as ~82 V / 0 A: CHARGING looked "full" and charged blind for 60 s.
 void inaSample() {
-  vBus = inaRead(0x02) * 1.25e-3f * VBUS_SCALE;
-  iBus = (int16_t)inaRead(0x01) * 2.5e-6f / R_SHUNT;
+  uint16_t rv = inaRead(0x02), ri = inaRead(0x01);
+  if (rv == 0xFFFF || rv & 0x8000) {
+    if (inaFails < 255) inaFails++;
+    if (inaLost()) { vBus = NAN; iBus = NAN; }          // never act on (or report) a made-up value
+    return;                                            // keep the last good value for the first 2 misses
+  }
+  inaFails = 0;
+  vBus = rv * 1.25e-3f * VBUS_SCALE;
+  iBus = (int16_t)ri * 2.5e-6f / R_SHUNT;
 }
 
 // ---------- helpers ----------
@@ -212,6 +224,20 @@ void chargeStep() {
 
   inaSample();
 
+  // INA226 lost while running (E2 rule: never charge blind). In FIELD_TEST there is no battery (rule 4.3), so the
+  // unit keeps its power and the fault is only reported; every other mode latches FAULT with the MOSFET off.
+  if (inaLost() && mode != FAULT) {
+    static bool warned = false;
+    if (mode == FIELD_TEST) {
+      if (!warned) { warned = true; Serial.println("[ina] INA226 not answering (field test: power stays on)"); }
+    } else {
+      warned = false;
+      Serial.println("[ina] INA226 not answering -> FAULT ina_lost");
+      probing = false;
+      setMode(FAULT, "ina_lost");
+    }
+  }
+
     if (mosTestUntil) {
     if ((int32_t)(millis() - mosTestUntil) >= 0 || alertFired || iBus > OVER_CURRENT_A || boxHot()) {
       mosTestUntil = 0; setMos(false); Serial.println("[mos] test end, MOSFET OFF");
@@ -241,7 +267,10 @@ void chargeStep() {
   if (resetRequest) {
     resetRequest = false;
     if (mode == FAULT) {
-      if (boxHot() || battHot()) Serial.println("[node2] fault not reset: still too hot");
+      if (inaLost()) Serial.println("[node2] fault not reset: INA226 still not answering");
+      else if (boxHot() || battHot()) Serial.println("[node2] fault not reset: still too hot");
+      else if (faultName && strcmp((const char *)faultName, "ina_lost") == 0 && !inaInit())
+        Serial.println("[node2] fault not reset: INA226 answers but did not take its settings");
       else { setMode(IDLE); probeMisses = 0; }
     }
   }
@@ -437,8 +466,12 @@ void publishTelemetry() {
   bool on = mosOn;
   doc["docked"] = (bool)docked;
   doc["charging"] = mode == CHARGING;
-  doc["voltage"] = on ? round(vBus * 100) / 100.0 : 0.0;     // only meaningful while the MOSFET is on
-  doc["current_a"] = on ? round(max(0.0f, (float)iBus) * 100) / 100.0 : 0.0;
+  if (inaLost()) { doc["voltage"] = nullptr; doc["current_a"] = nullptr; }   // unknown, never 0
+  else {
+    doc["voltage"] = on ? round(vBus * 100) / 100.0 : 0.0;     // only meaningful while the MOSFET is on
+    doc["current_a"] = on ? round(max(0.0f, (float)iBus) * 100) / 100.0 : 0.0;
+  }
+  doc["ina_ok"] = !inaLost();
   if (isnan(boxTemp)) doc["temp_c"] = nullptr; else doc["temp_c"] = round(boxTemp * 10) / 10.0;
   if (mode == FULL) doc["est_percent"] = 100; else doc["est_percent"] = nullptr;   // no gauge on the box side
   doc["mode"] = MODE_NAME[mode];
@@ -480,7 +513,8 @@ void setup() {
   Wire.begin(PIN_SDA, PIN_SCL);
   if (!inaInit()) {
     Serial.println("INA226 not found - charging blocked. Check 3V3/GND/SDA(4)/SCL(5).");
-    mode = FAULT; faultName = "over_current";                // fail safe: never charge blind
+    mode = FAULT; faultName = "ina_lost";                    // fail safe: never charge blind
+    inaFails = INA_LOST_READS;                               // a reset is refused until it answers
   }
   attachInterrupt(digitalPinToInterrupt(PIN_ALERT), onAlert, FALLING);
   ds.begin();

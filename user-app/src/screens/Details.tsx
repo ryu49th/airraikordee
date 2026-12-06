@@ -23,7 +23,7 @@ const METRICS: { id: Metric; label: string; unit: string }[] = [
   { id: "rh", label: "ความชื้น", unit: "%" }, { id: "fanPct", label: "พัดลม", unit: "%" },
 ];
 const RANGES: { id: Range; label: string }[] = [{ id: "1h", label: "1 ชม." }, { id: "24h", label: "24 ชม." }, { id: "7d", label: "7 วัน" }];
-const FAULTS: Record<string, string> = { over_current: "กระแสสูงเกิน", over_temp: "อุณหภูมิสูงเกิน", timer: "ชาร์จนานเกินเวลา" };
+const FAULTS: Record<string, string> = { over_current: "กระแสสูงเกิน", over_temp: "อุณหภูมิสูงเกิน", timer: "ชาร์จนานเกินเวลา", ina_lost: "วัดกระแสไม่ได้ (INA226 หลุด)" };
 const SLOTS = Array.from({ length: 48 }, (_, i) => String(Math.floor(i / 2)).padStart(2, "0") + ":" + (i % 2 ? "30" : "00"));
 const tab = "min-h-11 flex-1 border-b-2 border-transparent px-2 text-[15px] text-ink-dim data-[state=active]:border-white data-[state=active]:font-semibold data-[state=active]:text-ink";
 
