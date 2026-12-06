@@ -21,7 +21,7 @@ import threading
 import time
 
 from common.protocol import (TOPIC_GW_CAUSE, TOPIC_GW_STATE, TOPIC_GW_VISION, TOPIC_NODE1_ACK, TOPIC_NODE1_CMD,
-                             TOPIC_NODE1_TELEMETRY, SeqCounter, now_ts)
+                             TOPIC_NODE1_EVENT, TOPIC_NODE1_TELEMETRY, SeqCounter, now_ts)
 
 log = logging.getLogger("vision")
 
@@ -30,14 +30,16 @@ TOPIC_VISION_SNAPSHOT = "ab/gw/vision/snapshot"
 TOPIC_VISION_SURVEY = "ab/gw/vision/survey"
 TOPIC_CAUSE_REQUEST = "ab/gw/cause/request"
 PERSON_CLASS = 1  # "person" in ssd_coco_labels.txt
-SURVEY_ANGLES = (-100, -65, -35, 0, 35, 65, 100)  # one sweep, inside the ±100° pan range (5 Dec 2026)
+SURVEY_ANGLES = (-60, -30, 0, 30, 60)  # one sweep, inside the ±60° pan range (6 Dec 2026: ±100 pulled the cable off)
 DEFAULTS = {
     "device": "/dev/video0", "width": 640, "height": 480, "fps": 10, "hfov_deg": 60, "vfov_deg": 45,
     "publish_hz": 5, "model": "ssd-mobilenet-v2", "threshold": 0.5, "person_height_m": 1.7,
     "snapshot_keep": 200, "survey_every_s": 1800, "survey_step_timeout_s": 20, "survey_max_missed": 2, "survey_settle_s": 1.0,
     "survey_arrive_tol_deg": 3, "survey_move_timeout_s": 75,
     "camera_retry_s": 5,
-    "camera_stale_s": 10,        # no frame this long: close and reopen (the camera re-enumerated as videoN)
+    "camera_stale_s": 10,
+    "listen_pause_s": 12,        # camera closed this long after a wake word: Node 1 and the camera share a USB hub,
+                                 # and the video stream cost the voice clip most of its frames (6 Dec A/B test)        # no frame this long: close and reopen (the camera re-enumerated as videoN)
 }
 
 
@@ -138,12 +140,14 @@ class Vision(object):
         self._pan_deg = 0.0
         self._mode = None
         self.surveying = threading.Event()
+        self._listen_until = 0.0          # camera closed until then (a voice clip is streaming)
         self._last_survey = clock()
 
     def start(self):
         self.mqtt.subscribe(TOPIC_VISION_CMD, self.on_cmd)
         self.mqtt.subscribe(TOPIC_NODE1_ACK, self.on_ack)
         self.mqtt.subscribe(TOPIC_NODE1_TELEMETRY, self.on_telemetry)
+        self.mqtt.subscribe(TOPIC_NODE1_EVENT, self.on_event)
         self.mqtt.subscribe(TOPIC_GW_STATE, self.on_state)
         self.mqtt.subscribe(TOPIC_GW_CAUSE, self.on_cause)
         for target in (self._camera_loop, self._publish_loop, self._schedule_loop):
@@ -182,6 +186,9 @@ class Vision(object):
             opened = self.clock()
             try:
                 while not self._stop.is_set():
+                    if self.listening():
+                        log.info("wake word: camera closed for %ss (voice clip needs the USB)", self.c["listen_pause_s"])
+                        break
                     self.process(camera)
                     # A capture timeout returns no frame and no error, so a camera that went away (USB reset, new
                     # /dev/videoN) would be read forever. No frame for camera_stale_s: reopen, which follows the
@@ -194,9 +201,21 @@ class Vision(object):
                 log.warning("camera error: %s", e)
             finally:
                 camera.close()
-                with self._lock:
-                    self._persons = []
+                if not self.listening():          # paused for a voice clip: keep who was there for "หันมาทางนี้"
+                    with self._lock:
+                        self._persons = []
+            if self.listening():                     # paused for a voice clip: reopen as soon as it ends
+                while self.listening() and not self._stop.is_set():
+                    self._stop.wait(0.2)
+                continue
             self._stop.wait(self.c["camera_retry_s"])
+
+    def on_event(self, topic, msg):
+        if isinstance(msg, dict) and msg.get("type") == "wake" and not self.surveying.is_set():
+            self._listen_until = self.clock() + float(self.c["listen_pause_s"])
+
+    def listening(self):
+        return self.clock() < self._listen_until
 
     def process(self, camera):
         """Read one frame, update the person list, and serve waiting snapshot requests."""
@@ -241,7 +260,9 @@ class Vision(object):
 
     def current(self):
         with self._lock:
-            fresh = self._last_frame_ts is not None and self.clock() - self._last_frame_ts < 2.0
+            age = None if self._last_frame_ts is None else self.clock() - self._last_frame_ts
+            # during a voice pause the last people seen stay valid (the camera is closed on purpose)
+            fresh = age is not None and (age < 2.0 or (self.listening() and age < float(self.c["listen_pause_s"]) + 2.0))
             persons = list(self._persons) if fresh else []
         return {"ts": now_ts(), "persons": persons, "person_present": bool(persons),
                 "surveying": self.surveying.is_set()}
