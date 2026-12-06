@@ -76,6 +76,7 @@
 #include <OneWire.h>
 #include <driver/pulse_cnt.h>
 #include <esp_system.h>
+#include <soc/gpio_reg.h>
 #include <DallasTemperature.h>
 
 #define ENABLE_WAKE 1              // 1 = wake-word model on core 0 (I2S pins 16/17/18)
@@ -503,22 +504,28 @@ void stopTask(void *) {
 // each a 562 us burst + 562 us (0) or 1687 us (1) space; a held key sends 9 ms + 2.25 ms repeats. So the time between
 // two FALLING edges is 13.5 ms (start), 11.25 ms (repeat, ignored), 1.125 ms (bit 0) or 2.25 ms (bit 1). The ISR only
 // measures that, shifts bits in and, after 32 bits whose command byte matches its inverse, queues the code.
+// A falling edge < 400 us after the last one cannot be NEC (shortest gap 1.125 ms): it is a spike, e.g. the fan's
+// 25 kHz PWM coupling into the wire as it does into the tach. It is skipped and the timing kept from the real edge,
+// so one spike no longer throws the whole press away. A real burst keeps the line low for 562 us, so an edge whose
+// line is already high when the ISR reads it is a spike too (GPIO_IN_REG: PIN_IR < 32). Windows are wide (±25 %) for cheap remotes.
 volatile uint32_t irLastUs = 0, irBits = 0;
 volatile int irCount = -1;                       // -1 = waiting for a start
 
 void IRAM_ATTR onIrISR() {
   uint32_t now = micros();
   uint32_t dt = now - irLastUs;
+  if (dt < 400) return;                          // spike: ignore, keep irLastUs
+  if ((REG_READ(GPIO_IN_REG) >> PIN_IR) & 1) return;   // line already high again: a spike, not a 562 us burst
   irLastUs = now;
-  if (dt > 12500 && dt < 14500) {                // start of a new frame
+  if (dt > 12000 && dt < 15000) {                // start of a new frame
     irBits = 0;
     irCount = 0;
     return;
   }
   if (irCount < 0) return;
-  if (dt > 900 && dt < 1400) {
+  if (dt > 800 && dt < 1500) {
     irCount++;                                   // bit 0
-  } else if (dt > 1900 && dt < 2600) {
+  } else if (dt > 1700 && dt < 2800) {
     irBits |= (1UL << irCount);                  // bit 1
     irCount++;
   } else {
@@ -543,19 +550,26 @@ void IRAM_ATTR onIrISR() {
 void irTask(void *) {
   uint32_t code;
   TickType_t lastToggle = 0;
+  int pctBeforeOff = 0;                          // fan speed to restore at once on "on"
   for (;;) {
     if (xQueueReceive(irQueue, &code, portMAX_DELAY) != pdTRUE) continue;
     uint8_t cmd = (code >> 16) & 0xFF;
     if (cmd == IR_POWER_KEY) {
-      if (xTaskGetTickCount() - lastToggle < pdMS_TO_TICKS(600)) continue;   // one toggle per press
+      // 1.5 s: some remotes resend the whole frame while the key is held, and a second press right after "on"
+      // (before the fan was heard) used to switch it straight off again (7 Dec 2026)
+      if (xTaskGetTickCount() - lastToggle < pdMS_TO_TICKS(1500)) continue;   // one toggle per press
       lastToggle = xTaskGetTickCount();
       if (!powerOff) {
+        pctBeforeOff = fanPct;
         powerOff = true;                         // gate first: no command can slip in after the stop
         queueUrgent(CMD_STOP);                   // fan 0 + head held, overtakes queued moves
         sendEvent("stop_pressed");               // same as the physical stop button
         sendEvent("power_off");
       } else {
         powerOff = false;                        // the Jetson's next fan / aim command applies again
+        // fan back at once (the last speed, at least 30 %) so "on" is seen and heard; the gateway corrects it
+        Cmd c = {CMD_FAN, false, false, 0, 0, max(pctBeforeOff, 30)};
+        xQueueSendToFront(cmdQueue, &c, pdMS_TO_TICKS(20));
         sendEvent("power_on");
       }
     } else {
