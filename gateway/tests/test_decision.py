@@ -685,5 +685,24 @@ def test_remote_zero_key_is_pan_zero():
     b, mqtt, clock = make()
     b.on_event(TOPIC_NODE1_EVENT, {"type": "ir", "key": 0x19})
     assert cmds(mqtt, "pan_zero")[-1]["pan_deg"] == 0.0
-    b.on_event(TOPIC_NODE1_EVENT, {"type": "ir", "key": 0x45})   # other keys: logged only
+    b.on_event(TOPIC_NODE1_EVENT, {"type": "ir", "key": 0x47})   # other keys: logged only
     assert len(cmds(mqtt, "pan_zero")) == 1
+
+
+def test_remote_1_and_2_switch_node2_field_test():
+    from common.protocol import TOPIC_NODE1_EVENT, TOPIC_NODE2_CMD, TOPIC_NODE2_TELEMETRY
+    b, mqtt, clock = make()
+    b.on_node2(TOPIC_NODE2_TELEMETRY, {"mode": "IDLE", "ina_ok": True})
+    b.on_event(TOPIC_NODE1_EVENT, {"type": "ir", "key": 0x45})
+    assert mqtt.on(TOPIC_NODE2_CMD)[-1]["field_test"] is True
+    b.on_event(TOPIC_NODE1_EVENT, {"type": "ir", "key": 0x46})
+    sent = mqtt.on(TOPIC_NODE2_CMD)[-1]
+    assert sent["field_test"] is False and "seq" in sent
+
+
+def test_remote_2_keeps_field_test_while_ina226_is_lost():
+    from common.protocol import TOPIC_NODE1_EVENT, TOPIC_NODE2_CMD, TOPIC_NODE2_TELEMETRY
+    b, mqtt, clock = make()
+    b.on_node2(TOPIC_NODE2_TELEMETRY, {"mode": "FIELD_TEST", "ina_ok": False})
+    b.on_event(TOPIC_NODE1_EVENT, {"type": "ir", "key": 0x46})
+    assert not [m for m in mqtt.on(TOPIC_NODE2_CMD) if "field_test" in m]
