@@ -37,7 +37,7 @@
 // |               |      |      |                                           |       | setPanTarget / holdHead / haltAll      |
 // | sensorTask    | 1    | 2    | 5 ms poll                                 | 3072  | PMS5003 frames, fan RPM, 2 s watchdog  |  free 1856 (60 %)
 // | telemetryTask | 1    | 1    | vTaskDelayUntil 1000 ms (no drift)        | 4096  | build + send telemetry                 |  free 2760 (67 %)
-// | irTask        | 1    | 3    | blocks on irQueue from the IR ISR         | 3072  | remote power key: toggle powerOff,     |
+// | irTask        | 1    | 5    | blocks on irQueue from the IR ISR         | 3072  | remote power key: toggle powerOff,     |
 // |               |      |      |                                           |       | STOP to queue front, power_off/_on evt |
 // | micTask       | 0    | 4    | blocks in i2s.readBytes (DMA)             | 3072  | INMP441 -> 250 ms slices, double buffer|  free 2144 (69 %)
 // | wakeTask      | 0    | 1    | ulTaskNotifyTake from micTask             | 8192  | Edge Impulse model (E7), event "wake"  |  free 6104 (74 %)
@@ -968,7 +968,7 @@ void setup() {
   xTaskCreatePinnedToCore(telemetryTask, "telemetry", STK_TELEM, nullptr, PRIO_TELEM, &hTelem, 1);
   attachInterrupt(PIN_STOP, onStopISR, FALLING);   // after stopSem exists and stopTask runs
   pinMode(PIN_IR, INPUT_PULLUP);                    // receiver output idles high
-  xTaskCreatePinnedToCore(irTask, "ir", STK_IR, nullptr, PRIO_ACT, &hIr, 1);
+  xTaskCreatePinnedToCore(irTask, "ir", STK_IR, nullptr, PRIO_STOP, &hIr, 1);   // the remote is the stop now
   attachInterrupt(PIN_IR, onIrISR, FALLING);        // after irQueue exists and irTask runs
 #if ENABLE_WAKE
   startWake();                                   // audio + model on core 0
