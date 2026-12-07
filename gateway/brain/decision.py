@@ -51,6 +51,11 @@ from common.protocol import (TOPIC_GW_AI_FAN, TOPIC_GW_VOICE, TOPIC_GW_CONFIG, T
 # NEC command byte of the remote's "0" key (Node 1 reports keys other than "*" as event "ir"): pan_zero, i.e.
 # "the head faces the front now". "*" is handled on Node 1 itself (power off / on).
 IR_KEY_PAN_ZERO = 0x19
+# Remote "1" / "2": Node 2 field test on / off (dock powers the unit with no battery; saved in Node 2's flash).
+# "2" is refused while Node 2 reports ina_ok false: leaving field test would latch FAULT ina_lost and switch the
+# dock's MOSFET off, which cuts a battery-less unit's power (7 Dec 2026).
+IR_KEY_FIELD_ON = 0x45
+IR_KEY_FIELD_OFF = 0x46
 
 log = logging.getLogger("decision")
 
@@ -254,6 +259,9 @@ class Brain(object):
             log.info("remote 0: pan_zero")       # the head faces the front now (turned by hand)
             self.on_ui_cmd(topic, {"cmd": "pan_zero", "pan_deg": 0.0, "source": "remote"})
             return
+        if msg.get("type") == "ir" and msg.get("key") in (IR_KEY_FIELD_ON, IR_KEY_FIELD_OFF):
+            self._remote_field_test(msg["key"] == IR_KEY_FIELD_ON)
+            return
         if msg.get("type") == "wake":
             self._listen_until = self.clock() + float(self.c["listen_quiet_s"])
             # louver still while someone speaks: servo commands during a clip cost audio frames (6 Dec 14:40)
@@ -267,6 +275,17 @@ class Brain(object):
             log.info("switched off with the remote")
         if msg.get("type") == "stop_pressed":
             log.info("stop button pressed")
+
+    def _remote_field_test(self, on):
+        with self._lock:
+            node2 = self._fresh(self.node2, self.clock())
+        if not on and node2 and node2.get("ina_ok") is False:
+            log.warning("remote 2: field test stays ON - Node 2 cannot read its INA226 (ina_ok false); "
+                        "leaving it would latch FAULT ina_lost and cut the dock's power")
+            return
+        self.mqtt.publish(TOPIC_NODE2_CMD, {"seq": self._seq2.next(), "ts": now_ts(), "field_test": on,
+                                            "reason": "remote"})
+        log.info("remote %s: Node 2 field test %s", "1" if on else "2", "on" if on else "off")
 
     def on_node2(self, topic, msg):
         with self._lock:
