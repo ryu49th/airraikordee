@@ -87,6 +87,7 @@ export interface Backend {
   rename(houseId: string, v: { house?: string; room?: string }): Promise<void>;
   causeFeedback(houseId: string, causeTs: number, correct: boolean): Promise<boolean>;
   resetFilter(houseId: string): Promise<void>;
+  resetFault(houseId: string): Promise<void>;
 
   createInvite(houseId: string): Promise<{ code: string; expiresTs: number }>;
   removeMember(houseId: string, personId: string): Promise<void>;

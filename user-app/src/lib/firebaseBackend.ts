@@ -192,10 +192,12 @@ export class FirebaseBackend implements Backend {
     await push(ref(this.db, `devices/${id}/feedback`), feedbackRecord({ ts: causeTs }, false));
     return true;
   }
-  async resetFilter(id: string) {
+  private async uiCmd(id: string, cmd: "reset_filter" | "reset_fault") {
     const key = push(ref(this.db, `devices/${id}/ui_cmd`)).key;
-    await this.write(id, { [`ui_cmd/${key}`]: uiCmdRecord("reset_filter", this.uid, Math.floor(Date.now() / 1000)) });
+    await this.write(id, { [`ui_cmd/${key}`]: uiCmdRecord(cmd, this.uid, Math.floor(Date.now() / 1000)) });
   }
+  async resetFilter(id: string) { await this.uiCmd(id, "reset_filter"); }
+  async resetFault(id: string) { await this.uiCmd(id, "reset_fault"); }
 
   async createInvite(): Promise<{ code: string; expiresTs: number }> { throw householdUnavailable(); }
   async removeMember(): Promise<void> { throw householdUnavailable(); }

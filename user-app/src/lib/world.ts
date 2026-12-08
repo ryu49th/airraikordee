@@ -266,6 +266,7 @@ export function mockBackend(world: World, personId: string): Backend {
       if (v.room) h.device.room = v.room.trim().slice(0, 30);
     }),
     causeFeedback: async () => { await delay(null, 300); return false; },
+    resetFault: async (id) => world.mutate(id, personId, "รีเซ็ตที่ชาร์จ", (h) => { if (h.device.charger) h.device.charger = { ...h.device.charger, mode: "พร้อมชาร์จ", fault: null }; }),
     resetFilter: async (id) => world.mutate(id, personId, "เปลี่ยนไส้กรองใหม่", (h) => { h.device.filterPct = 100; h.device.filterClogging = false; }),
 
     createInvite: async (id) => {

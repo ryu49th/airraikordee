@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import { DetachDevice, type Detach } from "./DetachDevice";
+import { ResetFault } from "./ResetFault";
 import { SignOutButton } from "../ui/SignOutButton";
 import { useCommand } from "../lib/command";
 import { boxMode } from "../lib/logic.js";
@@ -203,16 +204,17 @@ function Settings({ be, house, onDetach }: { be: Backend; house: House; onDetach
   const nightEnd = useCommand(be, house.id, "night-end");
   const filter = useCommand(be, house.id, "reset-filter");
   const link = useCommand(be, house.id, "line-link");
-  const save = (command: ReturnType<typeof useCommand>, write: () => Promise<unknown>, revert?: () => void) =>
+  const fault = useCommand(be, house.id, "reset-fault");
+  const save = (command: ReturnType<typeof useCommand>, write: () => Promise<unknown>, revert?: () => void, done = "บันทึกแล้ว") =>
     void command.run(async () => {
       try {
         await write();
         reportFetch(true);
-        setNote({ ok: true, text: "บันทึกแล้ว" });
+        setNote({ ok: true, text: done });
       } catch {
         reportFetch(false);
         revert?.();
-        setNote({ ok: false, text: "บันทึกไม่สำเร็จ", retry: () => { setNote(null); save(command, write, revert); } });
+        setNote({ ok: false, text: "บันทึกไม่สำเร็จ", retry: () => { setNote(null); save(command, write, revert, done); } });
       }
     });
   const field = "min-h-11 w-full rounded-xl border border-glass-line bg-black/25 px-3 text-[16px] disabled:opacity-70";
@@ -265,6 +267,7 @@ function Settings({ be, house, onDetach }: { be: Backend; house: House; onDetach
         {linkCode ? <p className="mt-3 text-center text-[20px] font-semibold tracking-widest">เชื่อม {linkCode}</p>
           : <button disabled={link.status === "pending"} onClick={() => void link.run(() => be.lineLinkCode!()).then((code) => { if (code) setLinkCode(code); }, () => setNote({ ok: false, text: "สร้างรหัสไม่สำเร็จ" }))} className="mt-3 min-h-11 w-full rounded-full border border-glass-line">สร้างรหัส</button>}
       </Card>}
+      {(d.charger?.mode === "FAULT" || d.charger?.fault) && <ResetFault busy={fault.status === "pending"} onConfirm={() => save(fault, () => be.resetFault(house.id), undefined, "ส่งคำสั่งรีเซ็ตแล้ว")} />}
       <DetachDevice house={house} uid={be.me().id} onDetach={onDetach} label="ถอดพัดลมฟอกอากาศนี้ออกจากบัญชี" />
       {be.signOut && <SignOutButton signOut={be.signOut} />}
       <div className="sticky bottom-2 z-10">
