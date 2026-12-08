@@ -52,7 +52,11 @@ function Entry({ be, route }: { be: Backend; route: Route }) {
 export default function App() {
   const world = useMemo(() => {
     const w = new World({ tickMs: 0 });
-    if (q.get("seed") === "home") w.createHouse("p-mai", DEMO_CODE, "ห้องนั่งเล่น");
+    const seed = q.get("seed");
+    if (seed === "home" || seed === "fault") {
+      const house = w.createHouse("p-mai", DEMO_CODE, "ห้องนั่งเล่น");
+      if (seed === "fault") w.mutate(house.id, "p-mai", null, (h) => { if (h.device.charger) h.device.charger.mode = "FAULT"; });
+    }
     return w;
   }, []);
   useEffect(() => {

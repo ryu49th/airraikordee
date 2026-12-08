@@ -335,3 +335,23 @@ it("uses only 24-hour PM2.5 samples and leaves missing intervals blank", () => {
     rows[1], rows[2], point(end - 180, null), rows[3], rows[4],
   ]);
 });
+
+it("offers the charger reset only while the charger is in fault, above the detach button", async () => {
+  const { demo, house } = fixture();
+  const reset = vi.spyOn(demo, "resetFault");
+  const show = (mode: string) => act(async () => root.render(h(SheetHost.Provider, { value: { el: host, inline: true, modal: false, focusOnOpen: false } },
+    h(Details, { be: demo, house: { ...house, device: { ...house.device, charger: { mode, batteryPct: 74, fault: null } } }, initialTab: "settings", onDetach: vi.fn() }),
+  )));
+
+  await show("CHARGING");
+  expect(button("รีเซ็ตที่ชาร์จ")).toBeUndefined();
+
+  await show("FAULT");
+  const open = button("รีเซ็ตที่ชาร์จ")!;
+  expect(open.compareDocumentPosition(button("ถอดพัดลมฟอกอากาศนี้ออกจากบัญชี")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  await act(async () => open.click());
+  expect(reset).not.toHaveBeenCalled();
+  const confirm = [...document.querySelectorAll("button")].find((el) => el.textContent === "ตรวจแล้ว รีเซ็ต")!;
+  await act(async () => confirm.click());
+  expect(reset).toHaveBeenCalledExactlyOnceWith(house.id);
+});

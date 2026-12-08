@@ -56,6 +56,14 @@ describe("Firebase writes", () => {
     expect(push).toHaveBeenCalledExactlyOnceWith("devices/device/ui_cmd");
   });
 
+  it("sends the charger fault reset as a ui_cmd", async () => {
+    await be.resetFault("device");
+
+    expect(vi.mocked(update).mock.calls[0][1]).toEqual({
+      "devices/device/ui_cmd/entry": { ts: expect.any(Number), by: "uid", cmd: "reset_fault" },
+    });
+  });
+
   it("writes either night toggle value on its own with config metadata", async () => {
     await be.setNight("device", { enabled: false });
     await be.setNight("device", { enabled: true });
